@@ -22,9 +22,8 @@ export async function openMaterial(
   )
     throw Error("工作区文件路径或格式不受支持");
   const base = await realpath(root);
-  if (path.relative(root,base) !== "") throw Error("资料目录已变更，请重新选择");
-  const
-    target = await realpath(path.resolve(base, relative)),
+  if (path.relative(root, base) !== "") throw Error("资料目录已变更，请重新选择");
+  const target = await realpath(path.resolve(base, relative)),
     rel = path.relative(base, target);
   if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
     throw Error("文件越出工作区");
@@ -45,7 +44,7 @@ export async function material(root: string, relative: string) {
   }
 }
 export async function listMaterials(root: string, excel = false) {
-  if (path.relative(await realpath(root),root) !== "") throw Error("资料目录已变更，请重新选择");
+  if (path.relative(await realpath(root), root) !== "") throw Error("资料目录已变更，请重新选择");
   return (await readdir(root, { withFileTypes: true }))
     .filter(
       (f) =>

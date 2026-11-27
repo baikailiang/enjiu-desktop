@@ -1,4 +1,5 @@
 import test from "node:test";
+import { agent } from "../packages/agent-engine/agents";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -323,6 +324,23 @@ for (const withProject of [false,true]) test(
               ["artifact.created", "interaction.approval"].includes(e.type),
           ),
       );
+      if (withProject) {
+        const spec = agent("research");
+        const context = { spec, version: "1", kind: "builtin" as const,
+          selection: { id: spec.id, name: spec.name, prompt: spec.prompt, previous: { id: "general", name: "通用助手" } } };
+        const request = { workspace, session, agentId: "research", requestId: "switch",
+          prompt: "在同一项目中切换专家", bases: [] };
+        const dir = engine.projects!.taskDir(session);
+        assert.throws(() => engine.start({ ...request, skills: ["word-report"] }, context), /技能/);
+        assert.equal(engine.store.sessionExpertState(request)?.agentId, "general");
+        seen.clear();
+        engine.start(request, context);
+        await engine.active!.done;
+        assert.equal(engine.store.sessionExpertState(request)?.agentId, "research");
+        assert.equal(engine.store.sessionExpertState(request)?.previousExpertId, "general");
+        assert.equal(engine.projects!.taskDir(session), dir);
+        assert.deepEqual([...seen].sort(), ["list_materials", "read_text"]);
+      }
       const next = engine.start({
         workspace,
         session,

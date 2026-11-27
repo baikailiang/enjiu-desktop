@@ -187,7 +187,7 @@ export class Store {
       .get(session)?.owner as string | undefined;
   }
 
-  begin(input: Start, owner?: string, selectionKey?: string, documents?: ConnectorSource[], plazaDocuments?: PlazaSource[], bind?: (id: string)=>void) {
+  begin(input: Start, owner?: string, selectionKey?: string, documents?: ConnectorSource[], plazaDocuments?: PlazaSource[], prepareSession?: (id: string) => void) {
     const session = input.session ?? randomUUID(),
       id = randomUUID(),
       workspace = this.workspaceOf(input);
@@ -215,8 +215,8 @@ export class Store {
           );
       if (!input.session) {
         if (input.projectId) this.db.prepare("UPDATE sessions SET projectId=? WHERE id=?").run(input.projectId,session);
-        bind?.(session);
       }
+      prepareSession?.(session);
       if (owner)
         this.db.prepare("INSERT OR IGNORE INTO connector_session_owners(session,owner) VALUES (?,?)")
           .run(session, owner);

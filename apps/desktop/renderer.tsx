@@ -320,6 +320,7 @@ function App() {
     [prompt, setPrompt] = useState(""),
     [composerVersion, setComposerVersion] = useState(0),
     [newProject, setNewProject] = useState(""),
+    [nextSessionExpert, setNextSessionExpert] = useState(""),
     [scheduleProject,setScheduleProject] = useState(""),
     [workspace, setWorkspace] = useState(""),
     [session, setSession] = useState(""),
@@ -1298,7 +1299,12 @@ function App() {
     setCaps(value);
     const expert = value.experts.find((item) => item.id === id);
     if (!expert?.hired) throw Error("专家尚未聘用，请重新聘用后再开工");
-    const switchingSession = Boolean(session);
+    const switchingSession = Boolean(sessionObj && sessionObj.agentId !== "expert-builder" && !sessionObj.trial);
+    if (switchingSession) {
+      setNextSessionExpert(id === sessionObj?.agentId ? "" : id);
+    } else if (session) {
+      newTask();
+    }
     setMode("do");
     setExpertId(id);
     setSkillsList(skillIdsFor(expert));
@@ -1310,7 +1316,7 @@ function App() {
     setDetail(null);
     setPicker(null);
     setError("");
-    if (!switchingSession) remember(workspace, "");
+    if (!switchingSession && !session) remember(workspace, "");
   }
   async function skillPackage(
     action: Parameters<typeof api.skillPackage>[0],
@@ -1361,6 +1367,7 @@ function App() {
     setPrompt(createPrompts[tab]);
   }
   function selectSession(item: Session, runs = data.runs) {
+    setNextSessionExpert("");
     if (connectorDraftSession.current !== item.id) resetConnectorDraft();
     connectorDraftSession.current = item.id;
     const navigation = ++draftNavigation.current;
@@ -1395,6 +1402,7 @@ function App() {
 
   function newTask() {
     setNewProject("");
+    setNextSessionExpert("");
     setWorkspace("");
     resetConnectorDraft();
     draftNavigation.current++;
@@ -1406,7 +1414,6 @@ function App() {
     setPicker(null);
     setDetail(null);
     setPrompt("");
-    if (workspaceObj?.kind === "ask") setWorkspace("");
     setComposerVersion((value) => value + 1);
     setError("");
     remember("", "");
@@ -1492,7 +1499,8 @@ function App() {
       await api.start({
         requestId: crypto.randomUUID(),
         mode: lastRun?.mode ?? "do",
-        agentId: sessionObj.agentId,
+        agentId: nextSessionExpert || sessionObj.agentId,
+        skills: nextSessionExpert ? skillsList : undefined,
         workspace: sessionObj.workspace,
         session: sessionObj.id,
         prompt: followPrompt.trim(),
@@ -1501,6 +1509,7 @@ function App() {
         plazaRefs: connectorDraftSession.current === sessionObj.id && plazaRefs.length ? plazaRefs.map((item) => item.ref) : undefined,
       });
       setFollowPrompt("");
+      setNextSessionExpert("");
       await refresh();
       remember(sessionObj.workspace, sessionObj.id);
     } catch (e) {
@@ -2445,7 +2454,7 @@ function App() {
           {!creating && sessionObj && !sessionObj.trial && <button className="quiet" onClick={()=>void act(()=>api.projects.openTask(sessionObj.id))}>打开任务文件夹</button>}
           {!creating && (
             <button type="button" className="quiet" onClick={() => goDirectory("专家")}>
-              切换专家
+              {nextSessionExpert ? "下一轮使用 " + expertName(caps, nextSessionExpert) : "切换专家"}
             </button>
           )}
           <div>

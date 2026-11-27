@@ -102,6 +102,21 @@ test("错过多个触发点只补跑一次，暂停恢复不补跑暂停期间�
   });
 });
 
+test("恢复定时执行记录时发布已完成且无需审核的成果", async () => {
+  await fixture(async ({ service, store, published }) => {
+    const planId = service.save(draft());
+    const executionId = service.runNow(planId);
+    await service.tick();
+    const execution = service.snapshot().runs.find(row => row.id === executionId)!;
+    assert.ok(execution.runId);
+    store.db.prepare("UPDATE schedule_runs SET status='starting',run_id=NULL,session=NULL WHERE id=?").run(executionId);
+
+    await service.tick();
+    assert.deepEqual(published, [execution.runId]);
+    assert.equal(service.canExport(execution.runId), true);
+  });
+});
+
 test("自动重试单独留痕，授权失效进入待恢复，失败重试不会消耗有效期次数", async () => {
   await fixture(async ({ service, fail, clock }) => {
     const id = service.save(draft({ options: { ...configuration, retries: 1 }, validity: "count", limit: 3 }));

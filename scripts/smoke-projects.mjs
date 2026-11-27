@@ -57,8 +57,27 @@ try {
   await reopened.getByText("工作区 · 采购项目", { exact: true }).waitFor();
   const storage = await reopened.evaluate(() => window.desk.projects.storage());
   assert.equal(storage.root, paths[2]);
+  const planId = await reopened.evaluate(async () => {
+    const api = window.desk;
+    const project = (await api.state()).projects.find(p => p.name === "采购项目");
+    const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+    return api.saveSchedule({
+      name: "采购周报", prompt: "汇总采购资料", expertId: "general", projectId: project.id,
+      skills: ["markdown-report"], documents: [], browseConnector: false,
+      frequency: "daily", clock: "08:30", startsOn: date, weekdays: [], monthDay: 1,
+      intervalDays: 1, semesterWeek: 1, semesterStarts: [], validity: "long", remind: false,
+    });
+  });
+  await reopened.getByRole("button", { name: "工作区", exact: true }).click();
+  await reopened.locator(".project-tile").filter({ hasText: "采购项目" }).click();
+  await reopened.getByRole("button", { name: "目录", exact: true }).click();
+  await reopened.getByRole("button", { name: "归档工作区", exact: true }).click();
+  await reopened.getByRole("button", { name: "恢复工作区", exact: true }).waitFor();
+  const plan = await reopened.evaluate(async id => (await window.desk.schedules()).plans.find(p => p.id === id), planId);
+  assert.equal(plan.state, "paused");
+  assert.match(plan.reason, /工作区/);
   console.log(
-    "Windows Electron 工作区创建、资料授权、任务选择、定时工作入口、存储设置与重启恢复通过",
+    "Windows Electron 工作区创建、资料授权、任务选择、存储设置、重启恢复和归档后定时计划暂停通过",
   );
 } finally {
   if (app) await app.close().catch(() => {});

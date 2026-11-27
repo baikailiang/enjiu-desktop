@@ -357,7 +357,8 @@ export function createScheduleService(options: {
       const state = authError ? "authorization" : actual.status === "completed"
         ? parseDraft(row).options?.confirm ? "review" : "completed"
         : actual.status === "cancelled" ? "cancelled" : "failed";
-      settle(row, state, authError ? "连接器授权已变化，请重新授权并检查计划绑定" : actual.result, actual.session);
+      settle({ ...row, run_id: actual.id }, state,
+        authError ? "连接器授权已变化，请重新授权并检查计划绑定" : actual.result, actual.session);
     }
   }
   function checkValidity(stamp: number) {

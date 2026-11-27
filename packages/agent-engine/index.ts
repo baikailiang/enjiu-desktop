@@ -224,7 +224,9 @@ export class Engine {
     if (!input.workspace) throw Error("缺少工作区");
     const settings = this.options.settings();
     if (!providerReady(settings)) throw Error("请先在设置中填写模型 API Key");
-    const sessionAgentId = this.store.sessionAgent({
+    const priorExpert = expert?.selection && this.store.sessionExpertState(input);
+    const switchingExpert = priorExpert && expert.selection?.previous?.id === priorExpert.agentId;
+    const sessionAgentId = switchingExpert ? expert.spec.id : this.store.sessionAgent({
       ...input,
       agentId: input.expertId ?? input.agentId,
     });
@@ -232,7 +234,7 @@ export class Engine {
     if (expert && spec.id !== sessionAgentId)
       throw Error("专家与会话不一致");
     const priorAbilities = input.session ? this.store.lastAbilities(input.session) : undefined;
-    const previousAbilities = input.skills === undefined && input.connectors === undefined ? priorAbilities : undefined;
+    const previousAbilities = !switchingExpert && input.skills === undefined && input.connectors === undefined ? priorAbilities : undefined;
     const mode = input.mode ?? previousAbilities?.mode ?? "do";
     const skills = input.skills ?? previousAbilities?.skills;
     const connectors = this.options.legacyConnectors === false
@@ -389,7 +391,13 @@ export class Engine {
     if (previous) return previous;
     const state = this.store.begin(normalized, knowledge?.owner ?? connector?.owner ?? scheduled?.owner, selectionKey,
       tools.includes("github_read_document") ? connector?.documents : undefined, knowledge?.documents,
-      this.projects && !expert?.builder && !normalized.trial ? id => this.projects!.bind(id,input.projectId) : undefined);
+      id => {
+        if (priorExpert && expert)
+          this.store.bindSessionExpert(normalized, spec.id, expert.version,
+            switchingExpert ? {id: priorExpert.agentId, version: priorExpert.expertVersion} : undefined);
+        else if (!normalized.session && !expert?.builder && !normalized.trial)
+          this.projects?.bind(id, projectId);
+      });
     const active: Active = {
       ...state,
       workspace: input.workspace,

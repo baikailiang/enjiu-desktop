@@ -33,6 +33,8 @@ const child = spawn(
     "--user-data-dir=" + profile,
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
   ],
   { stdio: "ignore", windowsHide: true },
 );
@@ -58,8 +60,15 @@ try {
   assert.ok(target, "未找到工作台窗口");
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, "open");
-  const response = once(socket, "message", {
-    signal: AbortSignal.timeout(60000),
+  const response = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("等待桌面冒烟结果超时")), 60000);
+    socket.addEventListener("message", function receive(event) {
+      const payload = JSON.parse(event.data);
+      if (payload.id !== 1) return;
+      clearTimeout(timer);
+      socket.removeEventListener("message", receive);
+      resolve(payload);
+    });
   });
   socket.send(
     JSON.stringify({
@@ -173,8 +182,7 @@ return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts
       },
     }),
   );
-  const [event] = await response;
-  const payload = JSON.parse(event.data);
+  const payload = await response;
   assert.deepEqual(
     payload.result?.result?.value,
     [0, 3, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],

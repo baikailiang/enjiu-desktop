@@ -1119,15 +1119,6 @@ else {
               ? { id: before.agentId, name: previousName }
               : undefined,
         };
-        if (input.session)
-          engine.store.bindSessionExpert(
-            { ...input, workspace },
-            expertId,
-            version,
-            switching && before
-              ? { id: before.agentId, version: before.expertVersion }
-              : undefined,
-          );
         const context = resolved
           ? {
               spec,
