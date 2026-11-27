@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>网页助手</title>
+    <link rel="stylesheet" href="web-prompt.css" />
+  </head>
+  <body>
+    <main>
+      <p class="brand">恩久 · 网页助手</p>
+      <h1 id="title">登录网站</h1>
+      <p class="site">凭据接收地址 <strong id="origin"></strong></p>
+      <p class="muted" id="pageOrigin"></p>
+      <form id="credentials">
+        <label>账号<input id="username" autocomplete="off" spellcheck="false" maxlength="300" /></label>
+        <label>密码<input id="password" type="password" autocomplete="off" spellcheck="false" maxlength="2000" /></label>
+        <p class="warning">账号和密码只发送给上方地址，不会进入聊天、模型请求或任务记录。</p>
+        <p class="error" id="error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" id="cancel">取消</button>
+          <button class="primary" id="submit">登录</button>
+        </div>
+      </form>
+      <section id="takeover" hidden>
+        <p id="reason"></p>
+        <p class="warning">完成后点击继续，助手会在同一个浏览器会话中接着查询。</p>
+        <div class="actions">
+          <button type="button" id="takeoverCancel">取消</button>
+          <button class="primary" id="continue">完成验证，继续</button>
+        </div>
+      </section>
+    </main>
+    <script src="web-prompt.js" defer></script>
+  </body>
+</html>

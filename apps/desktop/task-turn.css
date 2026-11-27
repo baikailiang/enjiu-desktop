@@ -1,0 +1,46 @@
+.task-activity,.task-card,.task-output,.task-status{max-width:660px;margin:12px 0;color:#293337}
+.task-summary{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;background:transparent;border:0;text-align:left;padding:5px 0;color:#526267}
+.task-summary:hover,.receipt-toggle:hover{color:#193f39}
+.task-summary b{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-summary>span{width:19px;text-align:center;font-size:18px}
+.task-summary small,.task-track em,.task-output small{color:#606d71;font-size:12px;font-style:normal}
+.task-summary small{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.task-track{margin:4px 0 8px 9px;border-left:2px solid #dce4e2;padding-left:17px}
+.task-track>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;padding:6px 0;align-items:baseline;font-size:13px}
+.task-track small,.task-track p{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:#616e73}
+.task-track p{grid-column:1/-1;margin:0}.task-track [data-step=failed] em,.task-card [role=alert]{color:#994734}
+.task-card,.task-output{border:1px solid #dce2e1;border-radius:13px;background:#fff;padding:16px 18px;overflow-wrap:anywhere}
+.task-card.awaiting{border-color:#a6c8bf;background:linear-gradient(130deg,#f4faf7,#fff 60%);box-shadow:0 2px 8px #203f330a}
+.task-card-head,.task-actions,.task-output{display:flex;align-items:center;gap:9px}
+.task-card-head{font-size:12px;font-weight:600;color:#516762}
+.task-mark{width:25px;height:25px;display:inline-grid;place-items:center;border-radius:7px;background:#eaf2ef;color:#366957;font-size:16px;flex:none}
+.task-badge{margin-left:auto;font-size:11px;background:#f0f3f2;border-radius:16px;padding:1px 8px;color:#51605c}
+.awaiting .task-badge{color:#26614d;background:#def0e7}
+.task-card h3{font-size:15px;line-height:1.5;margin:10px 0 5px;color:#22362e}
+.task-card p,.task-card dd{font-size:13px;margin:5px 0;color:#53615c;white-space:pre-wrap}
+.task-card details{border:0;padding:4px 0;font-size:13px}
+.task-card summary,.task-card button,.task-output button,.task-summary{cursor:pointer}
+.task-card pre{background:#f5f7f6;border:1px solid #e1e6e2;border-radius:8px;padding:12px;font:inherit}
+.task-decisions{padding:0;border:0;margin:14px 0 0;min-width:0}
+.task-decisions form{width:100%;padding:0;margin:0;background:transparent;border:0;box-shadow:none}
+.task-decisions .task-option{display:flex;width:100%;margin:6px 0;min-height:38px;justify-content:space-between}
+.task-decisions .task-option input{flex:0 0 16px;width:16px;height:16px;padding:0;margin:0}
+.task-decisions .task-free{display:grid;width:100%;margin:12px 0}
+.task-actions{flex-wrap:wrap}
+.task-card button,.task-output button,.task-jump{min-height:34px;border:1px solid #d4deda;border-radius:8px;padding:5px 12px;background:white;color:#314b40;font-weight:550}
+.task-card button.primary{color:white;background:#285742;border-color:#285742}
+.task-card button:disabled{opacity:.48;cursor:default}
+.task-card .receipt-toggle{padding:3px 0;background:none;border:0;color:#53675b;font-size:12px;min-height:24px}
+.task-option{display:flex;align-items:center;gap:9px;border:1px solid #dbe3de;background:white;border-radius:8px;margin:5px 0;padding:7px 10px;font-size:13px;cursor:pointer}
+.task-option:has(:checked){border-color:#62977c;background:#edf6ef}
+.task-option input{accent-color:#285742}
+.task-free{display:grid;gap:4px;margin:10px 0;font-size:12px;color:#52645a}
+.task-free textarea{resize:vertical;max-height:140px;min-height:42px;font:inherit;border:1px solid #cbd8cf;border-radius:7px;padding:8px}
+.task-card :focus-visible,.task-summary:focus-visible,.task-jump:focus-visible{outline:2px solid #427b62;outline-offset:2px}
+.scope-lines{margin:10px 0}.scope-lines>div{padding:5px 0}.scope-lines dt{font-size:13px;font-weight:600}
+.scope-lines dt span{margin-right:8px;font-size:11px;color:#356851}.scope-lines [data-level=unsupported]{color:#9b4436}.scope-lines [data-level=conditional]{color:#81601c}
+.task-output>div{min-width:0;flex:1}.task-output strong,.task-output small{display:block}
+.task-output button{flex:none}.task-status{border-left:3px solid #ca9f70;padding-left:12px}
+.task-jump{margin-bottom:6px;font-size:12px}
+.task-revise{display:block;margin:6px 0 0;padding:2px 0;color:#285742;background:none;border:0;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:650px){.task-card,.task-output{padding:12px}.task-summary{gap:4px}.task-actions button{flex:1}}

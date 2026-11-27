@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · 工作区与存储 — 原型</title>
+<style>
+  :root {
+    --ink: #1f2124;
+    --muted: #6b6d73;
+    --faint: #9a9ca1;
+    --line: #e7e7e9;
+    --line-soft: #f0f0f1;
+    --paper: #ffffff;
+    --wash: #fafafa;
+    --hover: #f5f5f6;
+    --ok: #2e7d5f;
+    --ok-soft: #eef4f0;
+    --warn: #8a6a2f;
+    --warn-soft: #f6f1e6;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font: 14px "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #ececee;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+  }
+  button, input { font: inherit; }
+  button {
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: #fff;
+    color: inherit;
+    padding: 8px 13px;
+    cursor: pointer;
+    transition: background .12s ease, border-color .12s ease, opacity .12s ease;
+  }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid #b9bcc1; outline-offset: 1px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:disabled:hover { background: #fff; }
+  button.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+  button.primary:hover { background: #000; }
+  button.primary:disabled { background: var(--ink); }
+  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 6px 9px; }
+  button.quiet:hover { background: var(--hover); color: var(--ink); }
+  button.link { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  button.link:hover { color: var(--ink); background: none; }
+
+  /* ── 窗口 ───────────────────────────────────────────── */
+  .frame {
+    width: min(1180px, 100%);
+    height: min(806px, calc(100vh - 56px));
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    border: 1px solid #d9d9dc;
+    border-radius: 10px;
+    box-shadow: 0 24px 60px -28px rgba(20, 24, 30, .45), 0 2px 6px rgba(20,24,30,.06);
+    overflow: hidden;
+  }
+  .titlebar {
+    flex: 0 0 38px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px 0 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--wash);
+    -webkit-app-region: drag;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #dcdcde; }
+  .titlebar strong { font-size: 12.5px; font-weight: 600; color: #4a4c51; }
+  .titlebar .sep { color: #c8c9cc; }
+  .titlebar .where { font-size: 12.5px; color: var(--muted); }
+  .win-actions { margin-left: auto; display: flex; gap: 2px; }
+  .win-actions span {
+    width: 30px; height: 24px; display: grid; place-items: center;
+    color: #8d8f94; font-size: 12px; border-radius: 4px;
+  }
+
+  /* ── 设置页骨架（对齐 .settings-page） ─────────────── */
+  .settings-page {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .settings-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 22px 12px;
+    border-right: 1px solid var(--line);
+    background: var(--wash);
+  }
+  .settings-menu .group-label {
+    padding: 6px 12px 4px;
+    font-size: 11px;
+    color: var(--faint);
+    letter-spacing: .04em;
+  }
+  .settings-menu button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    text-align: left;
+    font-size: 13.5px;
+    color: #3c3e42;
+  }
+  .settings-menu button:hover { background: #eef0f1; }
+  .settings-menu button.on { background: #e9ebed; font-weight: 600; }
+  .settings-menu button .tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--muted);
+    border: 1px solid #dcdde0;
+    border-radius: 999px;
+    padding: 1px 6px;
+    background: #fff;
+  }
+  .settings-main {
+    min-width: 0;
+    overflow: auto;
+    padding: 26px clamp(20px, 4vw, 48px) 40px;
+  }
+  .settings-content { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+
+  .page-head { margin-bottom: 2px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 21px; letter-spacing: -.01em; }
+  .page-head p { margin: 0; color: var(--muted); font-size: 12.8px; line-height: 1.7; }
+  .page-head .aside-link { margin-top: 8px; }
+
+  /* ── 卡片（对齐 .settings-card） ───────────────────── */
+  .card { padding: 18px 20px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  .card > h3 { margin: 0 0 6px; font-size: 15px; }
+  .card > p.desc { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .card-head .meta { font-size: 12px; color: var(--faint); }
+
+  /* 默认工作区 */
+  .path-box {
+    margin-top: 13px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 9px;
+    background: #fcfcfc;
+  }
+  .path-box .glyph { flex: 0 0 auto; color: #b7b9bd; }
+  .path-main { min-width: 0; flex: 1; }
+  .path-value {
+    font-family: "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+    font-size: 12.5px;
+    color: #2b2d31;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .path-sub { margin-top: 3px; font-size: 11.5px; color: var(--faint); }
+  .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .card-actions .spacer { flex: 1; }
+
+  .rows { margin-top: 14px; border-top: 1px solid var(--line-soft); }
+  .row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+  .row:last-child { border-bottom: 0; padding-bottom: 0; }
+  .row .row-main { min-width: 0; flex: 1; }
+  .row .row-title { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .row .row-sub {
+    margin-top: 3px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--faint);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .row .row-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+  .row .row-time { flex: 0 0 auto; font-size: 11.5px; color: var(--faint); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; line-height: 1.6;
+    padding: 1px 7px; border-radius: 999px;
+    border: 1px solid #e2e3e6; color: var(--muted); background: #fbfbfc;
+  }
+  .badge .dot2 { width: 5px; height: 5px; border-radius: 50%; background: #b9bcc1; }
+  .badge.ok { color: var(--ok); border-color: #d6e5dd; background: var(--ok-soft); }
+  .badge.ok .dot2 { background: var(--ok); }
+  .badge.warn { color: var(--warn); border-color: #e8ddc7; background: var(--warn-soft); }
+  .badge.warn .dot2 { background: var(--warn); }
+
+  /* 存储空间 */
+  .total-line { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; }
+  .total-line strong { font-size: 22px; letter-spacing: -.02em; }
+  .total-line span { font-size: 12px; color: var(--muted); }
+  .total-line .refresh { margin-left: auto; }
+  .bar { display: flex; height: 8px; margin-top: 10px; border-radius: 999px; overflow: hidden; background: #f4f4f5; }
+  .bar i { display: block; height: 100%; transition: width .45s cubic-bezier(.4,0,.2,1); }
+  .seg-artifacts { background: #2f3237; }
+  .seg-runtime { background: #85878c; }
+  .seg-skills { background: #b7b9bd; }
+  .seg-temp { background: #d2d4d7; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 9px; font-size: 11.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 7px; height: 7px; border-radius: 2px; }
+
+  .usage { margin-top: 14px; border-top: 1px solid var(--line-soft); }
+  .usage .row .row-title strong { font-weight: 600; font-size: 13px; }
+  .usage .row .size { font-variant-numeric: tabular-nums; font-size: 12.5px; color: #3c3e42; }
+  .usage .row.cleanable .size { color: var(--ok); }
+  .usage .row .row-sub { font-family: inherit; font-size: 11.5px; }
+
+  .details-toggle {
+    margin-top: 14px;
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 0; background: none; padding: 4px 2px;
+    font-size: 12px; color: var(--muted);
+  }
+  .details-toggle:hover { background: none; color: var(--ink); }
+  .details-toggle .chev { transition: transform .15s ease; display: inline-block; color: #b0b2b6; }
+  .details-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .details-body { margin-top: 10px; padding: 12px 14px; border-radius: 9px; background: #fbfbfc; border: 1px solid var(--line-soft); }
+  .details-body dl { margin: 0; display: grid; grid-template-columns: 132px minmax(0,1fr); gap: 8px 14px; font-size: 12px; }
+  .details-body dt { color: var(--muted); }
+  .details-body dd { margin: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: #4a4c51; word-break: break-all; }
+  .details-body p { margin: 10px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.7; }
+
+  .footnote { margin: 4px 2px 0; font-size: 11.5px; color: var(--faint); line-height: 1.75; }
+
+  /* ── 弹层 ───────────────────────────────────────────── */
+  .scrim {
+    position: fixed; inset: 0; z-index: 40;
+    background: rgba(25, 27, 31, .28);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+    opacity: 0; pointer-events: none; transition: opacity .16s ease;
+  }
+  .scrim.open { opacity: 1; pointer-events: auto; }
+  .dialog {
+    width: min(520px, 100%);
+    background: #fff;
+    border-radius: 13px;
+    border: 1px solid #e3e4e7;
+    box-shadow: 0 26px 60px -20px rgba(20,24,30,.5);
+    padding: 20px 22px 18px;
+    transform: translateY(6px) scale(.995);
+    transition: transform .16s ease;
+  }
+  .scrim.open .dialog { transform: none; }
+  .dialog h2 { margin: 0 0 6px; font-size: 16px; }
+  .dialog p.lead { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+  .dialog .close { position: absolute; }
+  .dialog-head { display: flex; align-items: flex-start; gap: 12px; }
+  .dialog-head > div { flex: 1; }
+  .dialog-head .x {
+    flex: 0 0 auto; border: 0; background: none; color: var(--faint);
+    font-size: 17px; line-height: 1; padding: 4px 6px; border-radius: 6px;
+  }
+  .dialog-head .x:hover { background: var(--hover); color: var(--ink); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .dialog-actions .left { margin-right: auto; }
+
+  .options { display: flex; flex-direction: column; gap: 6px; }
+  .option {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
+    cursor: pointer; background: #fff;
+  }
+  .option:hover { background: #fcfcfc; border-color: #dcdde0; }
+  .option.sel { border-color: #31343a; box-shadow: inset 0 0 0 1px #31343a; background: #fcfcfd; }
+  .option.bad { border-color: #e2d3d3; background: #fdf8f8; }
+  .option input { margin: 3px 0 0; accent-color: #202124; }
+  .option .opt-main { min-width: 0; flex: 1; }
+  .option .opt-title { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .option .opt-path {
+    margin-top: 3px; font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px; color: var(--faint); word-break: break-all;
+  }
+  .option .opt-note { margin-top: 3px; font-size: 11.5px; color: var(--warn); }
+
+  .field-error {
+    margin-top: 10px; padding: 9px 11px; border-radius: 8px;
+    background: #fdf6f6; border: 1px solid #e8d6d6; color: #8a4a44;
+    font-size: 12px; line-height: 1.65;
+  }
+  .hint { margin-top: 10px; font-size: 11.5px; color: var(--faint); line-height: 1.7; }
+
+  .check-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0; }
+  .check {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 4px; border-bottom: 1px solid var(--line-soft);
+    font-size: 12.5px; cursor: pointer;
+  }
+  .check:last-child { border-bottom: 0; }
+  .check input { accent-color: #202124; }
+  .check .grow { flex: 1; min-width: 0; }
+  .check .num { font-variant-numeric: tabular-nums; color: #3c3e42; }
+  .excluded {
+    margin-top: 12px; padding: 10px 12px; border-radius: 9px;
+    background: #fbfbfc; border: 1px solid var(--line-soft);
+    font-size: 11.5px; color: var(--muted); line-height: 1.75;
+  }
+  .excluded b { color: #3c3e42; font-weight: 600; }
+
+  .progress { height: 6px; border-radius: 999px; background: #f0f0f1; overflow: hidden; margin-top: 6px; }
+  .progress i { display: block; height: 100%; width: 0; background: #2f3237; transition: width .25s ease; }
+  .progress-line { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 12px; }
+
+  .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-top: 4px; }
+  .summary-grid div { padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 9px; background: #fcfcfc; }
+  .summary-grid dt { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
+  .summary-grid dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+  /* ── 产物卡演示 ─────────────────────────────────────── */
+  .chat { display: flex; flex-direction: column; gap: 14px; }
+  .bubble-user {
+    align-self: flex-end; max-width: 84%;
+    background: #f2f3f4; border-radius: 12px 12px 4px 12px;
+    padding: 10px 13px; font-size: 13px; line-height: 1.7;
+  }
+  .grant {
+    align-self: flex-end; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--muted); margin-top: -6px;
+  }
+  .grant .chip {
+    border: 1px solid #e2e3e6; border-radius: 999px; padding: 2px 8px; background: #fbfbfc;
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px;
+  }
+  .bubble-ai { max-width: 92%; font-size: 13px; line-height: 1.75; color: #2b2d31; }
+  .artifact {
+    margin-top: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fff;
+    overflow: hidden;
+  }
+  .artifact-head { display: flex; align-items: center; gap: 10px; padding: 11px 13px; }
+  .artifact-head .ico {
+    flex: 0 0 26px; width: 26px; height: 26px; border-radius: 6px;
+    display: grid; place-items: center; background: #f1f2f3; color: #55585e; font-size: 12px;
+  }
+  .artifact-head .a-main { flex: 1; min-width: 0; }
+  .artifact-head .a-name { font-size: 12.8px; font-weight: 600; }
+  .artifact-head .a-meta { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+  .artifact-path {
+    padding: 0 13px 10px 49px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px; color: var(--faint); word-break: break-all;
+  }
+  .artifact-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 13px 12px 49px; }
+  .artifact-actions button { padding: 5px 10px; font-size: 12px; border-radius: 6px; }
+  .artifact.hold { background: #fffdf9; border-color: #eaddc6; }
+  .artifact.hold .artifact-actions { color: var(--muted); font-size: 11.5px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 30px; transform: translate(-50%, 12px);
+    background: #23252a; color: #fff; font-size: 12.5px;
+    padding: 9px 15px; border-radius: 8px; max-width: min(560px, 90vw);
+    opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease;
+    z-index: 60; line-height: 1.6;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  @media (max-width: 900px) {
+    body { padding: 0; }
+    .frame { height: 100vh; border-radius: 0; border: 0; }
+    .settings-page { grid-template-columns: 150px minmax(0,1fr); }
+    .settings-main { padding: 20px 16px 32px; }
+  }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="titlebar">
+    <span class="dot"></span>
+    <strong>恩久工作台</strong>
+    <span class="sep">/</span>
+    <span class="where">设置</span>
+    <div class="win-actions" aria-hidden="true"><span>—</span><span>▢</span><span>✕</span></div>
+  </div>
+
+  <div class="settings-page">
+    <nav class="settings-menu" aria-label="设置分类">
+      <div class="group-label">偏好</div>
+      <button type="button">通用</button>
+      <button type="button">连接</button>
+      <button type="button">记忆</button>
+      <button type="button" class="on" aria-current="page">工作区与存储<span class="tag">新</span></button>
+      <div class="group-label" style="margin-top:10px">应用</div>
+      <button type="button">关于</button>
+    </nav>
+
+    <main class="settings-main">
+      <div class="settings-content">
+        <div class="page-head">
+          <h1>工作区与存储</h1>
+          <p>决定新任务的成果保存在哪里，查看并清理软件占用的空间。智能体的运行目录与临时目录由客户端自动管理。</p>
+          <div class="aside-link"><button type="button" class="link" id="openArtifact">查看任务中的产物卡形态 →</button></div>
+        </div>
+
+        <!-- 1. 默认工作区 -->
+        <section class="card">
+          <h3>默认工作区</h3>
+          <p class="desc">新任务生成的报告和文档会按任务保存在这里。已有任务不会因为修改此项而移动。</p>
+
+          <div class="path-box">
+            <svg class="glyph" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h7A1.5 1.5 0 0 1 19 9.5v7A1.5 1.5 0 0 1 17.5 18h-13A1.5 1.5 0 0 1 3 16.5z"/></svg>
+            <div class="path-main">
+              <div class="path-value" id="rootPath">C:\Users\w\Documents\恩久工作台</div>
+              <div class="path-sub" id="rootSub">C 盘 · 剩余 61.2 GB / 237 GB · 128 个任务</div>
+            </div>
+            <span class="badge ok" id="rootBadge"><i class="dot2"></i>可用</span>
+          </div>
+
+          <div class="card-actions">
+            <button type="button" id="openRoot">打开文件夹</button>
+            <button type="button" class="primary" id="changeRoot">更改位置</button>
+            <span class="spacer"></span>
+            <button type="button" class="quiet" id="migrateBtn">迁移已有任务成果…</button>
+          </div>
+          <div class="hint" id="migrateHint">已有成果 128 个任务 · 3.4 GB，仍在原位置。</div>
+        </section>
+
+        <!-- 2. 资料文件夹 -->
+        <section class="card">
+          <h3>已使用的资料文件夹</h3>
+          <p class="desc">在任务里选择过的目录。移除只影响这里的候选列表，不会删除磁盘文件，也不影响已有会话和定时计划。</p>
+          <div class="rows" id="folderRows"></div>
+          <div class="hint">新任务仍需在输入框明确选用资料；默认工作区不会被自动加入可读取范围。</div>
+        </section>
+
+        <!-- 3. 存储空间 -->
+        <section class="card">
+          <div class="card-head">
+            <h3>存储空间</h3>
+            <span class="meta">只统计软件管理的内容</span>
+          </div>
+          <p class="desc">你选择过的资料目录不计入这里；清理不会动会话、报告、专家技能和原始资料。</p>
+
+          <div class="total-line">
+            <strong id="totalUsed">6.8 GB</strong>
+            <span id="totalSub">共 4 类占用</span>
+            <span class="refresh"><button type="button" class="quiet" id="refreshUsage">刷新</button></span>
+          </div>
+          <div class="bar" id="bar">
+            <i class="seg-artifacts" style="width:31%"></i>
+            <i class="seg-runtime" style="width:47%"></i>
+            <i class="seg-skills" style="width:16%"></i>
+            <i class="seg-temp" style="width:6%"></i>
+          </div>
+          <div class="legend">
+            <span><i class="seg-artifacts"></i>任务成果</span>
+            <span><i class="seg-runtime"></i>会话与运行数据</span>
+            <span><i class="seg-skills"></i>专家与技能</span>
+            <span><i class="seg-temp"></i>可清理临时文件</span>
+          </div>
+
+          <div class="usage" id="usageRows"></div>
+
+          <div class="card-actions">
+            <span class="spacer"></span>
+            <button type="button" class="primary" id="cleanBtn">清理临时文件…</button>
+          </div>
+
+          <button type="button" class="details-toggle" id="detailsToggle" aria-expanded="false">
+            <span class="chev">›</span>由软件自动管理，不提供修改
+          </button>
+          <div class="details-body" id="detailsBody" hidden>
+            <dl>
+              <dt>会话与运行数据</dt><dd id="dshPath">%APPDATA%\enjiu-desktop\dsh\&lt;工作区ID&gt;\&lt;会话ID&gt;</dd>
+              <dt>报告与任务索引</dt><dd id="dbPath">%APPDATA%\enjiu-desktop\desktop.sqlite</dd>
+              <dt>专家、技能与记忆</dt><dd id="dataPath">%APPDATA%\enjiu-desktop\（experts / skills / memory）</dd>
+            </dl>
+            <p>这些目录承载登录状态、会话恢复和专家版本，开放修改会让一次换盘牵动过多依赖，因此只做只读展示。清理时也会整体排除。</p>
+          </div>
+        </section>
+
+        <p class="footnote">路径与容量为示例数据。原型仅演示「设置 → 工作区与存储」的交互，不代表已实现。</p>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ── 更改位置 ───────────────────────────────────────── -->
+<div class="scrim" id="dlgRoot" role="dialog" aria-modal="true" aria-labelledby="dlgRootTitle">
+  <div class="dialog">
+    <div class="dialog-head">
+      <div>
+        <h2 id="dlgRootTitle">更改默认工作区</h2>
+        <p class="lead">只影响此后新建的任务。正在运行的任务和已有成果留在原位置。</p>
+      </div>
+      <button type="button" class="x" data-close aria-label="关闭">✕</button>
+    </div>
+    <div class="options" id="rootOptions"></div>
+    <div class="field-error" id="rootError" hidden></div>
+    <div class="hint">选择后会检查目录可写性，并排除安装目录、应用私有目录和其他任务成果目录。</div>
+    <div class="dialog-actions">
+      <button type="button" data-close>取消</button>
+      <button type="button" class="primary" id="rootConfirm" disabled>使用此位置</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 清理临时文件 ───────────────────────────────────── -->
+<div class="scrim" id="dlgClean" role="dialog" aria-modal="true" aria-labelledby="dlgCleanTitle">
+  <div class="dialog">
+    <div class="dialog-head">
+      <div>
+        <h2 id="dlgCleanTitle">清理临时文件</h2>
+        <p class="lead" id="cleanLead">本次可释放 428 MB。清理开始时仍在运行的任务会被跳过。</p>
+      </div>
+      <button type="button" class="x" data-close aria-label="关闭">✕</button>
+    </div>
+
+    <div id="cleanPick">
+      <div class="check-list" id="cleanList"></div>
+      <div class="excluded">
+        <b>不会删除：</b>历史会话与运行状态、报告与任务索引、专家与技能版本、你选择的原始资料、已生成的正式成果、待安装的更新包。
+      </div>
+    </div>
+
+    <div id="cleanRun" hidden>
+      <div class="progress"><i id="cleanBar"></i></div>
+      <div class="progress-line"><span id="cleanStage">正在清理…</span><span id="cleanPct">0%</span></div>
+    </div>
+
+    <div class="dialog-actions">
+      <button type="button" class="left" data-close id="cleanCancel">取消</button>
+      <button type="button" class="primary" id="cleanConfirm">清理 428 MB</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 迁移成果 ───────────────────────────────────────── -->
+<div class="scrim" id="dlgMigrate" role="dialog" aria-modal="true" aria-labelledby="dlgMigrateTitle">
+  <div class="dialog">
+    <div class="dialog-head">
+      <div>
+        <h2 id="dlgMigrateTitle">迁移已有任务成果</h2>
+        <p class="lead">把软件管理的成果目录搬到当前默认工作区。原始资料不在迁移范围内。</p>
+      </div>
+      <button type="button" class="x" data-close aria-label="关闭">✕</button>
+    </div>
+
+    <div class="summary-grid">
+      <div><dt>任务</dt><dd>128 个</dd></div>
+      <div><dt>大小</dt><dd>3.4 GB</dd></div>
+      <div><dt>目标位置</dt><dd id="migrateTarget" style="font-size:12px;word-break:break-all">D:\恩久工作台</dd></div>
+    </div>
+
+    <div class="field-error" id="migrateWarn" style="background:#fbfbfc;border-color:#e7e7e9;color:#6b6d73">
+      迁移期间请勿关闭软件。跨盘迁移会先复制并校验，再切换索引；任一步失败都保留原位置，不会丢文件。
+    </div>
+
+    <div id="migrateRun" hidden>
+      <div class="progress"><i id="migrateBar"></i></div>
+      <div class="progress-line"><span id="migrateStage">正在校验…</span><span id="migratePct">0%</span></div>
+    </div>
+
+    <div class="dialog-actions">
+      <button type="button" class="left" data-close id="migrateCancel">取消</button>
+      <button type="button" class="primary" id="migrateConfirm">开始迁移</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 产物卡演示 ─────────────────────────────────────── -->
+<div class="scrim" id="dlgArtifact" role="dialog" aria-modal="true" aria-labelledby="dlgArtifactTitle">
+  <div class="dialog" style="width:min(560px,100%)">
+    <div class="dialog-head">
+      <div>
+        <h2 id="dlgArtifactTitle">任务中的产物卡</h2>
+        <p class="lead">报告在保存确认后由宿主落盘，卡片提供三个入口；定时任务的产出在确认前不可取得。</p>
+      </div>
+      <button type="button" class="x" data-close aria-label="关闭">✕</button>
+    </div>
+
+    <div class="chat">
+      <div class="bubble-user">读取供应商报价，生成审核报告。</div>
+      <div class="grant">资料 <span class="chip">E:\采购部\本月报价</span></div>
+
+      <div class="bubble-ai">
+        已按 6 家供应商的报价单逐项比对，输出审核报告。
+        <div class="artifact">
+          <div class="artifact-head">
+            <div class="ico">W</div>
+            <div class="a-main">
+              <div class="a-name">报价审核报告.docx</div>
+              <div class="a-meta">238 KB · 刚刚 · 已保存</div>
+            </div>
+          </div>
+          <div class="artifact-path">D:\恩久工作台\任务\供应商报价审核-a13f\成果\报价审核报告.docx</div>
+          <div class="artifact-actions">
+            <button type="button" class="primary" data-demo="open">打开文件</button>
+            <button type="button" data-demo="folder">打开所在文件夹</button>
+            <button type="button" data-demo="saveas">另存为…</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bubble-ai">
+        定时工作「每周报价核对」产出待你确认。
+        <div class="artifact hold">
+          <div class="artifact-head">
+            <div class="ico">M</div>
+            <div class="a-main">
+              <div class="a-name">本周报价核对.md</div>
+              <div class="a-meta">64 KB · 待确认</div>
+            </div>
+            <span class="badge warn"><i class="dot2"></i>待确认</span>
+          </div>
+          <div class="artifact-path">确认后发布到：D:\恩久工作台\任务\每周报价核对\2026-11-27\成果\</div>
+          <div class="artifact-actions">确认前不落盘正式目录，打开与另存为均不可用。</div>
+        </div>
+      </div>
+
+      <div class="bubble-ai" style="font-size:12px;color:#6b6d73">
+        再次生成同名报告时保留两个版本：<span style="font-family:Consolas,monospace">报价审核报告_v2.docx</span>，不覆盖你已修改的文件。
+      </div>
+    </div>
+
+    <div class="dialog-actions">
+      <button type="button" class="primary" data-close>知道了</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = {
+    root: "C:\\Users\\w\\Documents\\恩久工作台",
+    rootDisk: "C",
+    rootFree: "61.2 GB / 237 GB",
+    rootBadge: "available",
+    folders: [
+      { name: "本月报价", path: "E:\\采购部\\本月报价", ok: true, used: "今天" },
+      { name: "2026 春季教学资料", path: "D:\\教学资料\\2026春季", ok: true, used: "3 天前" },
+      { name: "旧合同", path: "F:\\共享盘\\旧合同", ok: false, used: "12 天前" }
+    ],
+    usage: [
+      { key: "artifacts", label: "任务成果", sub: "128 个任务，按任务分目录存放", size: 2.1, unit: "GB", cleanable: false },
+      { key: "runtime", label: "会话与运行数据", sub: "会话恢复依赖，清理时跳过", size: 3.2, unit: "GB", cleanable: false },
+      { key: "skills", label: "专家与技能", sub: "已安装版本，清理时跳过", size: 1.1, unit: "GB", cleanable: false },
+      { key: "temp", label: "可清理临时文件", sub: "已结束任务的临时文件、失败导入的暂存文件、过期更新包", size: 428, unit: "MB", cleanable: true }
+    ],
+    migratePending: 128,
+    taskCount: 128,
+    migrating: false
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  var toastTimer;
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 3200);
+  }
+
+  /* ── 渲染 ─────────────────────────────────────────── */
+  function renderRoot() {
+    $("rootPath").textContent = state.root;
+    $("rootSub").textContent = state.rootDisk + " 盘 · 剩余 " + state.rootFree + " · " + state.taskCount + " 个任务";
+    var badge = $("rootBadge");
+    var ok = state.rootBadge === "available";
+    badge.className = "badge " + (ok ? "ok" : "warn");
+    badge.innerHTML = '<i class="dot2"></i>' + (ok ? "可用" : "目录离线");
+    $("migrateHint").textContent = state.migratePending
+      ? "已有成果 " + state.migratePending + " 个任务 · 3.4 GB，仍在原位置。"
+      : "已有成果已全部在当前工作区内。";
+    $("migrateBtn").disabled = state.migratePending === 0;
+  }
+
+  function renderFolders() {
+    var box = $("folderRows");
+    if (!state.folders.length) {
+      box.innerHTML = '<div class="row"><div class="row-main"><div class="row-title" style="color:#9a9ca1">还没有在任务里选择过资料文件夹。</div></div></div>';
+      return;
+    }
+    box.innerHTML = state.folders.map(function (f, i) {
+      return '' +
+        '<div class="row">' +
+          '<div class="row-main">' +
+            '<div class="row-title">' + esc(f.name) +
+              '<span class="badge ' + (f.ok ? "ok" : "warn") + '"><i class="dot2"></i>' + (f.ok ? "可用" : "已离线") + '</span>' +
+            '</div>' +
+            '<div class="row-sub">' + esc(f.path) + '</div>' +
+          '</div>' +
+          '<div class="row-time">' + esc(f.used) + '</div>' +
+          '<div class="row-actions">' +
+            '<button type="button" class="quiet" data-open-folder="' + i + '"' + (f.ok ? "" : " disabled") + '>打开</button>' +
+            '<button type="button" class="quiet" data-remove-folder="' + i + '">移除</button>' +
+          '</div>' +
+        '</div>';
+    }).join("");
+  }
+
+  function renderUsage() {
+    var total = state.usage.reduce(function (sum, u) {
+      return sum + (u.unit === "GB" ? u.size : u.size / 1024);
+    }, 0);
+    $("totalUsed").textContent = total.toFixed(1) + " GB";
+    $("totalSub").textContent = "共 " + state.usage.length + " 类占用";
+
+    var widths = state.usage.map(function (u) {
+      return (u.unit === "GB" ? u.size : u.size / 1024) / total * 100;
+    });
+    var segs = $("bar").children;
+    for (var i = 0; i < segs.length && i < widths.length; i++) {
+      segs[i].style.width = widths[i].toFixed(2) + "%";
+    }
+
+    $("usageRows").innerHTML = state.usage.map(function (u) {
+      var shown = u.size >= 1024 ? (u.size / 1024).toFixed(1) + " GB" : u.size + " " + u.unit;
+      return '' +
+        '<div class="row' + (u.cleanable ? " cleanable" : "") + '">' +
+          '<div class="row-main">' +
+            '<div class="row-title"><strong>' + esc(u.label) + '</strong></div>' +
+            '<div class="row-sub">' + esc(u.sub) + '</div>' +
+          '</div>' +
+          '<div class="size">' + shown + '</div>' +
+        '</div>';
+    }).join("");
+
+    var temp = state.usage[3];
+    $("cleanBtn").disabled = temp.size <= 0;
+    $("cleanBtn").textContent = temp.size > 0 ? "清理临时文件…" : "无需清理";
+  }
+
+  function renderAll() { renderRoot(); renderFolders(); renderUsage(); }
+
+  /* ── 弹层基础 ─────────────────────────────────────── */
+  function open(id) {
+    var el = $(id);
+    el.classList.add("open");
+    var focusable = el.querySelector("button:not([disabled]), input");
+    if (focusable) setTimeout(function () { focusable.focus(); }, 30);
+  }
+  function close(el) {
+    (el.classList.contains("scrim") ? el : el.closest(".scrim")).classList.remove("open");
+  }
+  document.querySelectorAll(".scrim").forEach(function (scrim) {
+    scrim.addEventListener("mousedown", function (e) {
+      if (e.target === scrim) close(scrim);
+    });
+    scrim.querySelectorAll("[data-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { close(scrim); });
+    });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var openScrim = document.querySelector(".scrim.open");
+    if (openScrim) close(openScrim);
+  });
+
+  /* ── 默认工作区 ───────────────────────────────────── */
+  var candidates = [
+    { path: "D:\\恩久工作台", note: "D 盘 · 剩余 412 GB", ok: true },
+    { path: "E:\\工作成果", note: "E 盘 · 剩余 128 GB", ok: true },
+    { path: "C:\\Program Files\\恩久工作台", note: "", ok: false,
+      error: "不能选择安装目录。请换一个普通文件夹，例如 D:\\恩久工作台。" },
+    { path: "C:\\Users\\w\\AppData\\Roaming\\enjiu-desktop", note: "", ok: false,
+      error: "不能选择应用私有目录，这里存放会话、索引和凭据。请换一个普通文件夹。" }
+  ];
+  var picked = 0;
+
+  function renderOptions() {
+    $("rootOptions").innerHTML = candidates.map(function (c, i) {
+      var sel = i === picked;
+      return '' +
+        '<label class="option' + (sel ? " sel" : "") + '">' +
+          '<input type="radio" name="rootpick" value="' + i + '"' + (sel ? " checked" : "") + '>' +
+          '<span class="opt-main">' +
+            '<span class="opt-title">' + esc(c.path) +
+              (c.ok ? '' : '<span class="badge warn"><i class="dot2"></i>不可用</span>') +
+            '</span>' +
+            '<span class="opt-path">' + (c.note ? esc(c.note) : "受保护位置") + '</span>' +
+          '</span>' +
+        '</label>';
+    }).join("");
+
+    $("rootOptions").querySelectorAll('input[name="rootpick"]').forEach(function (input) {
+      input.addEventListener("change", function () {
+        picked = Number(input.value);
+        renderOptions();
+      });
+    });
+
+    var c = candidates[picked];
+    var err = $("rootError");
+    if (!c.ok) {
+      err.hidden = false;
+      err.textContent = c.error;
+      $("rootConfirm").disabled = true;
+    } else {
+      err.hidden = true;
+      $("rootConfirm").disabled = false;
+    }
+  }
+
+  $("changeRoot").addEventListener("click", function () {
+    picked = candidates.findIndex(function (c) { return c.path === state.root; });
+    if (picked < 0) picked = 0;
+    renderOptions();
+    open("dlgRoot");
+  });
+
+  $("rootConfirm").addEventListener("click", function () {
+    var c = candidates[picked];
+    if (!c.ok) return;
+    state.root = c.path;
+    state.rootDisk = c.path.charAt(0);
+    state.rootFree = c.note.split("剩余 ")[1] || state.rootFree;
+    renderRoot();
+    close($("dlgRoot"));
+    toast("默认工作区已改为 " + c.path + "，仅对新任务生效。");
+  });
+
+  $("openRoot").addEventListener("click", function () {
+    toast("已在资源管理器中打开 " + state.root);
+  });
+
+  /* ── 资料文件夹 ───────────────────────────────────── */
+  $("folderRows").addEventListener("click", function (e) {
+    var openBtn = e.target.closest("[data-open-folder]");
+    var rmBtn = e.target.closest("[data-remove-folder]");
+    if (openBtn) {
+      var f = state.folders[Number(openBtn.getAttribute("data-open-folder"))];
+      toast("已在资源管理器中打开 " + f.path);
+      return;
+    }
+    if (rmBtn) {
+      var idx = Number(rmBtn.getAttribute("data-remove-folder"));
+      var removed = state.folders[idx];
+      state.folders.splice(idx, 1);
+      renderFolders();
+      toast("已从最近列表移除「" + removed.name + "」，磁盘文件与已有任务引用保持不变。");
+    }
+  });
+
+  /* ── 存储空间 ─────────────────────────────────────── */
+  $("detailsToggle").addEventListener("click", function () {
+    var expanded = this.getAttribute("aria-expanded") === "true";
+    this.setAttribute("aria-expanded", String(!expanded));
+    $("detailsBody").hidden = expanded;
+  });
+
+  $("refreshUsage").addEventListener("click", function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = "统计中…";
+    setTimeout(function () {
+      btn.disabled = false;
+      btn.textContent = "刷新";
+      renderUsage();
+      toast("已重新统计；正在运行的任务按上次结果计入。");
+    }, 650);
+  });
+
+  var cleanItems = [
+    { label: "已结束任务遗留的临时文件", size: 268, on: true },
+    { label: "失败导入的暂存文件", size: 96, on: true },
+    { label: "过期更新包", size: 64, on: true }
+  ];
+
+  function cleanTotal() {
+    return cleanItems.reduce(function (sum, i) { return sum + (i.on ? i.size : 0); }, 0);
+  }
+
+  function renderClean() {
+    $("cleanList").innerHTML = cleanItems.map(function (i, idx) {
+      return '' +
+        '<label class="check">' +
+          '<input type="checkbox" data-clean="' + idx + '"' + (i.on ? " checked" : "") + '>' +
+          '<span class="grow">' + esc(i.label) + '</span>' +
+          '<span class="num">' + i.size + ' MB</span>' +
+        '</label>';
+    }).join("");
+    var total = cleanTotal();
+    var empty = cleanItems.every(function (i) { return i.size === 0; });
+    $("cleanLead").textContent = total
+      ? "本次可释放 " + total + " MB。清理开始时仍在运行的任务会被跳过。"
+      : (empty ? "当前没有可清理的临时文件。" : "请选择要清理的类别。");
+    $("cleanConfirm").disabled = total === 0;
+    $("cleanConfirm").textContent = total ? "清理 " + total + " MB" : "清理";
+
+    $("cleanList").querySelectorAll("[data-clean]").forEach(function (input) {
+      input.addEventListener("change", function () {
+        cleanItems[Number(input.getAttribute("data-clean"))].on = input.checked;
+        renderClean();
+      });
+    });
+  }
+
+  $("cleanBtn").addEventListener("click", function () {
+    $("cleanPick").hidden = false;
+    $("cleanRun").hidden = true;
+    $("cleanCancel").textContent = "取消";
+    $("cleanConfirm").hidden = false;
+    renderClean();
+    open("dlgClean");
+  });
+
+  $("cleanConfirm").addEventListener("click", function () {
+    var total = cleanTotal();
+    if (!total) return;
+    $("cleanPick").hidden = true;
+    $("cleanConfirm").hidden = true;
+    $("cleanCancel").textContent = "关闭";
+    $("cleanRun").hidden = false;
+    var pct = 0;
+    var run = setInterval(function () {
+      pct = Math.min(100, pct + 8 + Math.random() * 12);
+      $("cleanBar").style.width = pct.toFixed(0) + "%";
+      $("cleanPct").textContent = pct.toFixed(0) + "%";
+      $("cleanStage").textContent = pct < 60 ? "正在清理临时文件…" : "正在跳过运行中的任务…";
+      if (pct < 100) return;
+      clearInterval(run);
+      $("cleanStage").textContent = "已释放 " + total + " MB";
+      state.usage[3].size = Math.max(0, state.usage[3].size - total);
+      renderUsage();
+      cleanItems = cleanItems.map(function (i) { return { label: i.label, size: i.on ? 0 : i.size, on: true }; });
+      toast("已释放 " + total + " MB；会话、报告与专家技能未受影响。");
+    }, 170);
+  });
+
+  /* ── 迁移 ─────────────────────────────────────────── */
+  $("migrateBtn").addEventListener("click", function () {
+    $("migrateTarget").textContent = state.root;
+    $("migrateRun").hidden = true;
+    $("migrateConfirm").hidden = false;
+    $("migrateCancel").textContent = "取消";
+    open("dlgMigrate");
+  });
+
+  $("migrateConfirm").addEventListener("click", function () {
+    if (state.migrating) return;
+    state.migrating = true;
+    $("migrateConfirm").hidden = true;
+    $("migrateCancel").textContent = "关闭";
+    $("migrateRun").hidden = false;
+    var pct = 0;
+    var run = setInterval(function () {
+      pct = Math.min(100, pct + 4 + Math.random() * 7);
+      $("migrateBar").style.width = pct.toFixed(0) + "%";
+      $("migratePct").textContent = pct.toFixed(0) + "%";
+      $("migrateStage").textContent =
+        pct < 70 ? "正在复制并校验（" + Math.round(128 * pct / 100) + "/128）…" : "正在切换索引…";
+      if (pct < 100) return;
+      clearInterval(run);
+      state.migrating = false;
+      state.migratePending = 0;
+      $("migrateStage").textContent = "已迁移 128 个任务";
+      renderRoot();
+      toast("已迁移 128 个任务到 " + state.root + "，原位置已保留快照。");
+    }, 190);
+  });
+
+  /* ── 产物卡演示 ───────────────────────────────────── */
+  $("openArtifact").addEventListener("click", function () { open("dlgArtifact"); });
+  document.querySelectorAll("[data-demo]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var kind = btn.getAttribute("data-demo");
+      var map = {
+        open: "已用默认程序打开 报价审核报告.docx",
+        folder: "已在资源管理器中定位 成果 文件夹",
+        saveas: "已另存为；会话与工作区关联保持不变"
+      };
+      toast(map[kind] || "已完成");
+    });
+  });
+
+  /* ── 初始化 ───────────────────────────────────────── */
+  renderAll();
+})();
+</script>
+</body>
+</html>

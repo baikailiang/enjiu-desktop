@@ -1,0 +1,103 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #1f2124;
+  font:
+    14px "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  background: #ffffff;
+}
+main {
+  padding: 24px 26px;
+}
+.brand {
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: #6b6d73;
+}
+h1 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  letter-spacing: -0.5px;
+}
+.site {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.site strong {
+  color: #1f2124;
+  overflow-wrap: anywhere;
+}
+.muted {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #6b6d73;
+}
+label {
+  display: block;
+  margin: 12px 0;
+  font-size: 12px;
+  color: #6b6d73;
+}
+input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid #dedee2;
+  border-radius: 6px;
+  padding: 9px;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+}
+input:focus {
+  outline: 2px solid #c2c3c7;
+  border-color: #b8b9bd;
+}
+.warning {
+  margin: 10px 0;
+  border: 1px solid #e7e7e9;
+  font-size: 12px;
+  color: #56585d;
+  background: #f6f7f8;
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.error {
+  margin: 10px 0;
+  border: 1px solid #e7e7e9;
+  font-size: 12px;
+  color: #1f2124;
+  background: #f1f1f2;
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+button {
+  border: 1px solid #e7e7e9;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  padding: 8px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  background: #f5f5f6;
+}
+.primary {
+  background: #202124;
+  color: #fff;
+  border-color: #202124;
+}
+.primary:hover {
+  background: #000000;
+}

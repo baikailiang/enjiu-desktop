@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { createAgentEngine } from "../packages/agent-engine";
+import { defaultSkills } from "../packages/capabilities";
+
+test(
+  "问一问在没有工作区文件权限时走无工具执行",
+  { timeout: 90000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "enjiu-ask-"));
+    let served = 0;
+    const toolLists: string[][] = [];
+    const server = createServer(async (request, response) => {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      if (!request.url?.includes("messages")) {
+        response.writeHead(404).end();
+        return;
+      }
+      const payload = JSON.parse(raw);
+      toolLists.push(
+        (payload.tools ?? []).map((tool: { name: string }) => tool.name),
+      );
+      const id = "ask-" + ++served;
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      const emit = (type: string, rest: object) =>
+        response.write(
+          "event: " +
+            type +
+            "\ndata: " +
+            JSON.stringify({ type, ...rest }) +
+            "\n\n",
+        );
+      emit("message_start", {
+        message: {
+          id,
+          type: "message",
+          role: "assistant",
+          model: payload.model,
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 8, output_tokens: 0 },
+        },
+      });
+      emit("content_block_start", {
+        index: 0,
+        content_block: { type: "text", text: "" },
+      });
+      emit("content_block_delta", {
+        index: 0,
+        delta: { type: "text_delta", text: "这是不读取本地文件的纯问答回答" },
+      });
+      emit("content_block_stop", { index: 0 });
+      emit("message_delta", {
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 10 },
+      });
+      emit("message_stop", {});
+      response.end();
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    await mkdir(join(root, "ask"), { recursive: true });
+    const engine = createAgentEngine({
+      data: root,
+      plugin: resolve("build/tools.mjs"),
+      settings: () => ({
+        model: "deepseek-v4-flash",
+        apiKey: "fixture",
+        enterprise: "",
+        token: "",
+      }),
+    });
+    try {
+      const workspace = await engine.workspace(join(root, "ask"), "ask"),
+        session = randomUUID();
+      engine.store.db
+        .prepare(
+          "INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)",
+        )
+        .run(session, workspace, "纯问答", "general");
+      const profile = join(
+        root,
+        "dsh",
+        workspace,
+        session,
+        "profiles",
+        "sdk-minimal",
+      );
+      await mkdir(profile, { recursive: true });
+      await writeFile(
+        join(profile, "cordis.patch.yml"),
+        JSON.stringify([
+          {
+            id: "llm-deepseek",
+            name: "@deepseek-ai/dsh-llm-deepseek-api-key",
+            config: { baseURL: "http://127.0.0.1:" + address.port },
+          },
+        ]),
+      );
+      const runId = engine.start({
+        workspace,
+        session,
+        mode: "ask",
+        agentId: "general",
+        fileAccess: false,
+        skills: defaultSkills("general"),
+        connectors: [],
+        requestId: "ask-fixture",
+        prompt: "不需要文件，请直接回答这个问题",
+        bases: [],
+      });
+      const deadline = setTimeout(() => void engine.cancel(runId), 60000);
+      try {
+        await engine.active!.done;
+      } finally {
+        clearTimeout(deadline);
+      }
+      const snapshot = engine.store.snapshot();
+      const run = snapshot.runs.find((item) => item.id === runId);
+      assert.equal(run?.status, "completed", run?.result);
+      assert.equal(run?.mode, "ask");
+      assert.deepEqual(toolLists.flat(), []);
+      assert.ok(
+        !snapshot.events.some(
+          (event) => event.run === runId && event.type === "tool.started",
+        ),
+      );
+      assert.match(
+        snapshot.events
+          .filter((event) => event.run === runId && event.type === "message.delta")
+          .map((event) => event.text)
+          .join("\n"),
+        /纯问答回答/,
+      );
+    } finally {
+      await engine.shutdown().catch(() => {});
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+);

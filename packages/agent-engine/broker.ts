@@ -1,0 +1,82 @@
+import { createServer, type Socket } from "node:net";
+import { randomBytes, randomUUID } from "node:crypto";
+export async function listenTools(
+  execute: (
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<string>,
+) {
+  const key = randomBytes(32).toString("hex"),
+    pipe = "\\\\.\\pipe\\enjiu-" + randomUUID();
+  const sockets = new Set<Socket>(),
+    work = new Set<Promise<void>>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    if (sockets.size > 8) {
+      socket.destroy();
+      return;
+    }
+    socket.setEncoding("utf8");
+    socket.setTimeout(125000, () => socket.destroy());
+    let data = "",
+      received = false;
+    socket.on("data", (chunk) => {
+      if (received) return;
+      data += chunk;
+      if (data.length > 500000) {
+        socket.destroy();
+        return;
+      }
+      if (!data.includes("\n")) return;
+      received = true;
+      async function handle() {
+        try {
+          const req = JSON.parse(data);
+          if (
+            req.key !== key ||
+            typeof req.id !== "string" ||
+            !req.id ||
+            req.id.length > 256 ||
+            !req.args ||
+            typeof req.args !== "object"
+          )
+            throw Error("工具请求无效");
+          const value = await execute(req.id, req.name, req.args);
+          socket.end(JSON.stringify({ value }));
+        } catch (e) {
+          socket.end(
+            JSON.stringify({
+              error: e instanceof Error ? e.message : "工具失败",
+            }),
+          );
+        }
+      }
+      const task = handle();
+      work.add(task);
+      void task.finally(() => work.delete(task));
+    });
+  });
+  await new Promise<void>((ok, bad) => {
+    server.once("error", bad);
+    server.listen(
+      { path: pipe, readableAll: false, writableAll: false },
+      () => {
+        server.off("error", bad);
+        ok();
+      },
+    );
+  });
+  return {
+    pipe,
+    key,
+    async close() {
+      const closing = new Promise<void>((ok) => server.close(() => ok()));
+      for (const s of sockets) s.destroy();
+      await closing;
+      await Promise.allSettled(work);
+    },
+  };
+}

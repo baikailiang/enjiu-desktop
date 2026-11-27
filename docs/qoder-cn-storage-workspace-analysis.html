@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qoder CN · 本地数据 / 新任务存放位置 / 工作区 — 逆向分析</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#131a23; --bg3:#182230; --line:#243040;
+    --tx:#dbe4ef; --tx2:#9fb0c4; --tx3:#6e8099;
+    --acc:#58a6ff; --acc2:#7ee787; --warn:#f0b429; --err:#ff7b72; --pur:#bc8cff;
+    --mono:"JetBrains Mono","Cascadia Code",Consolas,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);
+    font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.75;font-size:15px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1000px;margin:0 auto;padding:48px 28px 96px}
+  header{border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:36px}
+  .kicker{color:var(--acc);font-size:12px;letter-spacing:.18em;text-transform:uppercase;font-weight:600}
+  h1{font-size:30px;line-height:1.35;margin:12px 0 10px;font-weight:700;letter-spacing:-.01em}
+  .meta{color:var(--tx3);font-size:12.5px;font-family:var(--mono)}
+  .meta span{color:var(--tx2)}
+  h2{font-size:21px;margin:54px 0 14px;padding-top:10px;border-top:1px solid var(--line);font-weight:650}
+  h2 .num{color:var(--acc);font-family:var(--mono);font-size:15px;margin-right:10px;opacity:.9}
+  h3{font-size:16px;margin:30px 0 8px;color:#eaf1f9;font-weight:600}
+  h4{font-size:14px;margin:20px 0 6px;color:var(--tx2);font-weight:600}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  code{font-family:var(--mono);font-size:12.5px;background:#1b2534;color:#a5d6ff;
+    padding:1.5px 5px;border-radius:4px;white-space:nowrap}
+  pre{background:#0a0f16;border:1px solid var(--line);border-radius:9px;padding:16px 18px;
+    overflow-x:auto;margin:14px 0;font-size:12.5px;line-height:1.7}
+  pre code{background:none;padding:0;color:#c9d6e4;white-space:pre}
+  .cmt{color:#5d7089}
+  .kw{color:#ff7b72}
+  .str{color:#a5d6ff}
+  .fn{color:#d2a8ff}
+  .ty{color:#7ee787}
+  .lead{font-size:15.5px;color:#c3d1e2}
+  .card{background:var(--bg2);border:1px solid var(--line);border-radius:11px;padding:20px 22px;margin:16px 0}
+  .card h4{margin-top:0}
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:1fr 1fr}
+  @media(max-width:760px){.g2{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:12.8px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--tx2);font-weight:600;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;background:#111823}
+  td code{font-size:11.5px;white-space:normal}
+  .mono{font-family:var(--mono);font-size:12px}
+  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:5px;
+    border:1px solid var(--line);color:var(--tx2);font-family:var(--mono);margin-right:5px}
+  .tag.a{color:var(--acc);border-color:#1f4a75}
+  .tag.g{color:var(--acc2);border-color:#255c33}
+  .tag.w{color:var(--warn);border-color:#5c4a1d}
+  .note{border-left:3px solid var(--warn);background:#1d1a10;padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:13.5px;color:#e6d5a8}
+  .info{border-left:3px solid var(--acc);background:#101b28;padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:13.5px;color:#c2d8ef}
+  .ok{border-left:3px solid var(--acc2);background:#0f1c16;padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:13.5px;color:#c2e8cd}
+  .dim{color:var(--tx3);font-size:12.5px}
+  .fig{background:var(--bg2);border:1px solid var(--line);border-radius:11px;padding:18px;margin:20px 0}
+  .figcap{color:var(--tx3);font-size:12px;text-align:center;margin-top:8px}
+  ol.steps{counter-reset:s;list-style:none;padding-left:0}
+  ol.steps>li{counter-increment:s;padding-left:34px;position:relative;margin:12px 0}
+  ol.steps>li::before{content:counter(s);position:absolute;left:0;top:1px;width:22px;height:22px;
+    border-radius:6px;background:#18293c;color:var(--acc);font-family:var(--mono);font-size:12px;
+    display:grid;place-items:center;border:1px solid #24405c}
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:var(--tx3);font-size:12px}
+  a{color:var(--acc);text-decoration:none}
+  .toc{background:var(--bg2);border:1px solid var(--line);border-radius:11px;padding:16px 22px;margin:24px 0}
+  .toc ol{margin:6px 0;padding-left:20px;font-size:13.5px;color:var(--tx2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="kicker">REA Reverse Engineering · 静态分析报告 · 第二份</div>
+  <h1>Qoder CN 的三个“路径”设置：本地数据、新任务存放位置、工作区</h1>
+  <div class="meta">
+    目标：Qoder CN <span>0.5.20</span>（Windows）· 入口 <span>D:\Qoder CN\.qoder-versions\0.5.20\Qoder CN.exe</span><br>
+    方法：asar 解包 + 主进程/渲染层静态分析，未运行目标 · 产物哈希与偏移见 §5
+  </div>
+</header>
+
+<p class="lead">
+这三个设置看起来都是“选一个文件夹”，实际解决的是三个完全不同的问题：
+<b>①数据能不能搬走（且搬完旧路径还得能用）；②没有项目的任务文件该落在哪里（且不能污染仓库）；③哪些文件可以被访问（信任边界）。</b>
+Qoder 的做法是三种不同的机制：<b>指针 + 事务 + 目录联接（junction）</b>、<b>可配置的托管根 + 命名规则</b>、<b>真实路径校验 + 相对路径边界</b>。
+</p>
+
+<div class="toc">
+  <b style="font-size:13px;color:var(--tx2)">目录</b>
+  <ol>
+    <li><a href="#s1">三个路径，三种问题</a></li>
+    <li><a href="#s2">本地数据：把数据根变成可搬迁对象</a></li>
+    <li><a href="#s3">新任务文件存放位置：托管根</a></li>
+    <li><a href="#s4">工作区：信任边界与路径约束</a></li>
+    <li><a href="#s5">证据清单</a></li>
+    <li><a href="#s6">局限与未知</a></li>
+    <li><a href="#s7">重建建议</a></li>
+    <li><a href="#s8">验证方法</a></li>
+  </ol>
+</div>
+
+<h2 id="s1"><span class="num">01</span>三个路径，三种问题</h2>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto">
+  <defs><marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+    <path d="M0,0 L0,6.4 L7.5,3.2 z" fill="#3b5570"/></marker></defs>
+
+  <!-- data root -->
+  <rect x="16" y="14" width="420" height="118" rx="10" fill="#101b28" stroke="#24405c"/>
+  <text x="34" y="38" fill="#58a6ff" font-size="11.5" font-family="monospace" letter-spacing="1.2">① 本地数据（可迁移）</text>
+  <text x="34" y="62" fill="#c3d1e2" font-size="12.5" font-family="monospace">%APPDATA%\Qoder CN\</text>
+  <text x="34" y="82" fill="#9fb0c4" font-size="12">数据库 / 会话 / 缓存 / 配置</text>
+  <text x="34" y="104" fill="#7ee787" font-size="11.5" font-family="monospace">→ 迁移后变成 junction 指向 D:\QoderData</text>
+  <text x="34" y="122" fill="#6e8099" font-size="11">旧绝对路径继续可用，数据实际在别的盘</text>
+
+  <!-- pointer -->
+  <rect x="464" y="14" width="420" height="118" rx="10" fill="#1b1622" stroke="#4b3a6b"/>
+  <text x="482" y="38" fill="#bc8cff" font-size="11.5" font-family="monospace" letter-spacing="1.2">指针文件（固定不搬）</text>
+  <text x="482" y="62" fill="#d8cbe8" font-size="12" font-family="monospace">&lt;storageConfig&gt;/desktop/storage/&lt;ch&gt;/location.v1.json</text>
+  <text x="482" y="84" fill="#9fb0c4" font-size="12">记录：真实目录 + activeRoots + 保留副本 + 事务状态</text>
+  <text x="482" y="106" fill="#9fb0c4" font-size="12">为什么不搬：它是“数据在哪”的唯一权威来源</text>
+
+  <!-- managed root -->
+  <rect x="16" y="152" width="420" height="112" rx="10" fill="#0f1c16" stroke="#255c33"/>
+  <text x="34" y="176" fill="#7ee787" font-size="11.5" font-family="monospace" letter-spacing="1.2">② 新任务文件存放位置（托管根）</text>
+  <text x="34" y="200" fill="#c2e8cd" font-size="12.5" font-family="monospace">~/Documents/Qoder/&lt;YYYY-MM-DD&gt;/&lt;id8&gt;/</text>
+  <text x="34" y="222" fill="#9fb0c4" font-size="12">仅“无工作区任务”使用；保存只影响之后新建的任务</text>
+  <text x="34" y="244" fill="#6e8099" font-size="11">id8 = 安全 id 前 8 位，或 sha256 前 8 位</text>
+
+  <!-- workspace -->
+  <rect x="464" y="152" width="420" height="112" rx="10" fill="#182230" stroke="#24405c"/>
+  <text x="482" y="176" fill="#58a6ff" font-size="11.5" font-family="monospace" letter-spacing="1.2">③ 工作区（显式项目根）</text>
+  <text x="482" y="200" fill="#c3d1e2" font-size="12.5" font-family="monospace">D:\work\my-repo\  （可多根 rootPaths）</text>
+  <text x="482" y="222" fill="#9fb0c4" font-size="12">访问越界即拒绝；文件夹信任 / 可写校验 / 远程与 Peer</text>
+  <text x="482" y="244" fill="#6e8099" font-size="11">任务有显式目录就不进托管根</text>
+
+  <!-- decision -->
+  <rect x="16" y="288" width="868" height="96" rx="10" fill="#131a23" stroke="#24405c"/>
+  <text x="34" y="312" fill="#dbe4ef" font-size="12.5" font-family="monospace" letter-spacing="1">会话 cwd 决策（resolveSessionWorkingDirectory）</text>
+  <text x="34" y="338" fill="#a5d6ff" font-size="12.5" font-family="monospace">if (显式目录) → realpath → kind="explicit"</text>
+  <text x="34" y="360" fill="#a5d6ff" font-size="12.5" font-family="monospace">else → root = (default ? ~/Documents/Qoder : 配置值) → root/日期/id8 → mkdir+realpath → kind="managed"</text>
+  <text x="34" y="378" fill="#6e8099" font-size="11">两种 kind 决定了后续的文件访问边界策略</text>
+</svg>
+<div class="figcap">图 1 · 三个路径的职责与关系（依据 §5 证据还原）</div>
+</div>
+
+<table>
+<tr><th style="width:170px">设置项</th><th style="width:200px">机制</th><th>真正解决的问题</th></tr>
+<tr><td>本地数据</td><td>指针文件 + 事务化迁移 + junction 兼容入口 + 独立进程执行</td>
+    <td>C 盘爆盘 / 换盘 / 数据与安装分离；<b>迁移后历史绝对路径仍然有效</b>；中途崩溃可回滚、可续做</td></tr>
+<tr><td>新任务文件存放位置</td><td>可配置托管根 + <code>&lt;日期&gt;/&lt;id8&gt;</code> 命名 + 严格路径校验</td>
+    <td>没有项目目录的对话式任务也需要落盘；避免写进仓库/安装目录；默认 Documents 可能被 OneDrive 同步或占 C 盘</td></tr>
+<tr><td>工作区</td><td>显式根（可多根）+ 信任 + realpath 后再做边界检查</td>
+    <td>安全边界：agent 只能碰你授权的目录；防止 <code>..</code> 与符号链接逃逸；支持多项目/远程/协作</td></tr>
+</table>
+
+<h2 id="s2"><span class="num">02</span>本地数据：把“数据根”变成可搬迁对象</h2>
+
+<h3>2.1 难点在哪</h3>
+<p>一个 Electron 应用的数据根会被几十处代码以<b>绝对路径</b>引用（数据库、缓存、日志、更新器、CLI、IDE、系统快捷方式）。
+直接改配置里的路径，等于要求所有引用方同步刷新——做不到。更麻烦的是：迁移时应用还在写；数据里有 SQLite；Windows 上目录被占用就删不掉；
+搬到一半断电会留下“一半新一半旧”的灾难状态。</p>
+
+<h3>2.2 它的答案：三层解耦</h3>
+<div class="grid g2">
+  <div class="card"><h4>① 逻辑路径 ≠ 物理路径</h4>
+  <p style="margin:0">所有代码继续用<b>逻辑路径</b>（原 <code>%APPDATA%\Qoder CN</code>）。
+  物理位置记录在一个<b>固定不动</b>的指针文件 <code>location.v1.json</code> 里。
+  迁移只改指针 + 把逻辑路径变成 junction。<b>没有一处业务代码需要知道搬家了。</b></p></div>
+  <div class="card"><h4>② 迁移是一次事务</h4>
+  <p style="margin:0">状态机 <code>prepared → copying → publishing → committed | failed</code>，
+  每一步先落盘再执行；<code>published</code> 计数逐个根递增，所以中途崩溃后重启能判断“做到哪了”，
+  未完成则<b>反向回滚</b>而不是猜。</p></div>
+</div>
+<div class="card"><h4>③ 在“没有写入者”的进程里搬</h4>
+  <p style="margin:0">UI 只负责收集意图，真正搬运由 <code>dataDirectoryProcess.js</code> 在<b>应用退出后</b>启动的独立进程完成：
+  它先等父进程退出（最多 60s，超时报 <code>DATA_DIRECTORY_PARENT_RUNNING</code>），
+  再以“自己是唯一写入者”为前提执行复制；完成后重新拉起应用。复制期间用 progress JSON（200ms 节流）喂进度条。</p></div>
+
+<h3>2.3 迁移流水线（逐阶段对应代码）</h3>
+<ol class="steps">
+  <li><b>选择目标</b>：原生目录选择器 → <code>assertEmptyTarget</code>。<br>
+      要求：<b>盘符绝对路径</b>（<code>^[a-z]:\\</code>，否则 <code>DATA_DIRECTORY_FIXED_DISK_REQUIRED</code>）→
+      用 PowerShell 查 <code>Win32_LogicalDisk</code> 确认是<b>本地固定盘 + NTFS</b> →
+      目标为空、父目录存在、不与源目录/保护路径重叠 →
+      <b>路径上任何一级都不能是符号链接</b>（<code>DATA_DIRECTORY_LINK</code>）→
+      实际写一个探针文件 <code>.qoder-storage-probe-&lt;uuid&gt;</code> 再删掉，确认真的可写。</li>
+  <li><b>写事务（prepared）</b>：记录 target、每个根的 <code>sourcePath/targetPath/backupPath</code>、
+      发起进程 <code>initiatorPid</code>、事务 id。此时还没动任何数据。</li>
+  <li><b>退出 + 交接</b>：主进程把请求写成 <code>.launch-*.json</code>，spawn 应用自身带
+      <code>--qoder-data-move-progress=&lt;file&gt;</code>。辅助进程严格校验请求（路径必须同目录、文件名必须以
+      <code>&lt;stateFilePath&gt;.launch-</code> 开头、executable 必须等于自身、参数无控制字符、长度上限…），
+      校验不过直接 <code>DATA_DIRECTORY_REQUEST_INVALID</code>。</li>
+  <li><b>等写入停止</b>：<code>assertWritersStopped()</code> 轮询 5 秒，用原生 launcher 枚举同名进程，
+      还有存活实例就抛 <code>DATA_DIRECTORY_WRITER_RUNNING</code>。</li>
+  <li><b>复制（copying）</b>：先 <code>measureSourceBytes</code> 出总量，然后逐文件复制：
+      <code>wx</code> 独占创建、1MB 缓冲、处理部分写（<code>bytesWritten</code>）、
+      保留 <code>atime/mtime</code>、每文件 <code>fsync</code>。目录权限 0700。
+      复制前检查目标盘可用空间 <code>&lt; 源大小 + 64MB</code> 直接 <code>DATA_DIRECTORY_SPACE</code> 拒绝。</li>
+  <li><b>校验（verifying）</b>：对源目录做 <b>sha256 manifest</b>（目录项 + 文件摘要，按相对路径排序），
+      复制完再对源和目标各算一次，<b>三方比对</b>：
+      源变了 → <code>DATA_DIRECTORY_CHANGED</code>（中止，说明有人还在写）；目标不一致 → <code>DATA_DIRECTORY_VERIFY</code>（复制损坏）。
+      接着 <code>verifyDatabaseFiles</code> 遍历复制后的 <code>*.sqlite/*.sqlite3/*.db</code> 逐个校验。</li>
+  <li><b>发布（publishing）</b>：再次确认写入已停止 → 再比对一次源与目标的 manifest →
+      把原目录 <b>rename 成备份</b>（<code>&lt;logicalPath&gt;.before-move-&lt;事务id&gt;</code>）→
+      在逻辑路径上创建 <b>junction</b> 指向新目录。每发布完一个根就持久化 <code>published</code> 计数。</li>
+  <li><b>提交（committed）</b>：写指针：<code>directory = 目标</code>、
+      <code>activeRoots = [{logicalPath, targetPath}]</code>、
+      <code>retainedDirectories = 被替换掉的源目录</code>。到此才算成功。</li>
+  <li><b>清理（可选）</b>：<code>cleanup()</code> 把 <code>retainedDirectories</code> 逐个移入回收站，
+      带 stage 埋点（<code>ensureLocation → readState → checkTransaction → resolveActiveRoots → listBackups → inspectBackup → writeState → completed</code>），
+      事务未终结时返回 <code>blocked/busy</code> 而不是硬删。</li>
+</ol>
+
+<h3>2.4 状态机与失败语义</h3>
+<div class="fig">
+<svg viewBox="0 0 900 250" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto">
+  <defs><marker id="a2" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+    <path d="M0,0 L0,6.4 L7.5,3.2 z" fill="#3b5570"/></marker></defs>
+  <g font-family="monospace" font-size="12">
+    <rect x="20" y="96" width="112" height="44" rx="8" fill="#18293c" stroke="#2f4d6e"/>
+    <text x="46" y="123" fill="#a5d6ff">prepared</text>
+
+    <rect x="196" y="96" width="112" height="44" rx="8" fill="#18293c" stroke="#2f4d6e"/>
+    <text x="228" y="123" fill="#a5d6ff">copying</text>
+
+    <rect x="372" y="96" width="126" height="44" rx="8" fill="#1b1622" stroke="#4b3a6b"/>
+    <text x="398" y="123" fill="#d8cbe8">publishing</text>
+
+    <rect x="562" y="96" width="128" height="44" rx="8" fill="#0f1c16" stroke="#255c33"/>
+    <text x="594" y="123" fill="#7ee787">committed</text>
+
+    <rect x="372" y="186" width="126" height="40" rx="8" fill="#2a1416" stroke="#5c2a2d"/>
+    <text x="408" y="211" fill="#ff7b72">failed</text>
+
+    <line x1="132" y1="118" x2="190" y2="118" stroke="#3b5570" stroke-width="1.5" marker-end="url(#a2)"/>
+    <line x1="308" y1="118" x2="366" y2="118" stroke="#3b5570" stroke-width="1.5" marker-end="url(#a2)"/>
+    <line x1="498" y1="118" x2="556" y2="118" stroke="#3b5570" stroke-width="1.5" marker-end="url(#a2)"/>
+
+    <line x1="435" y1="140" x2="435" y2="180" stroke="#7a3b3f" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="446" y="166" fill="#ff7b72" font-size="11">任一步异常 → rollback()</text>
+
+    <path d="M435 186 C435 160, 250 160, 250 144" fill="none" stroke="#7a3b3f" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#a2)"/>
+    <text x="196" y="176" fill="#9fb0c4" font-size="11">restoreSource：删 junction，把备份 rename 回去</text>
+
+    <text x="24" y="52" fill="#6e8099" font-size="11.5">每阶段先写盘再执行；重启后按 phase 决定“继续”还是“回滚”</text>
+    <text x="24" y="72" fill="#6e8099" font-size="11.5">phase ≠ prepared 却未完成 → 一律 rollback(DATA_DIRECTORY_INTERRUPTED)</text>
+    <text x="712" y="123" fill="#6e8099" font-size="11">← 指针指向新目录，旧目录进 retained</text>
+  </g>
+</svg>
+<div class="figcap">图 2 · 迁移事务状态机（compressed from engine 的 run/rollback）</div>
+</div>
+
+<table>
+<tr><th style="width:290px">错误码</th><th>含义与触发点</th></tr>
+<tr><td><code>DATA_DIRECTORY_FIXED_DISK_REQUIRED</code></td><td>目标不是 <code>X:\</code> 形式，或 PowerShell 查到不是固定盘/NTFS</td></tr>
+<tr><td><code>DATA_DIRECTORY_LINK</code></td><td>源或目标路径上存在符号链接（防止把链接当目录搬）</td></tr>
+<tr><td><code>DATA_DIRECTORY_OVERLAP</code></td><td>目标与源/保护路径互相包含</td></tr>
+<tr><td><code>DATA_DIRECTORY_NOT_EMPTY</code> / <code>_PARENT_MISSING</code></td><td>目标非空 / 父目录不存在</td></tr>
+<tr><td><code>DATA_DIRECTORY_SPACE</code></td><td>目标盘可用空间不足（源大小 + 64MB）</td></tr>
+<tr><td><code>DATA_DIRECTORY_CHANGED</code></td><td>复制期间源发生变化（manifest 不一致）→ 宁可失败也不搬一份“活的”数据</td></tr>
+<tr><td><code>DATA_DIRECTORY_VERIFY</code></td><td>复制件与源摘要不一致</td></tr>
+<tr><td><code>DATA_DIRECTORY_WRITER_RUNNING</code></td><td>5 秒内仍有同名进程存活</td></tr>
+<tr><td><code>DATA_DIRECTORY_PARENT_RUNNING</code></td><td>辅助进程等了 60s 父进程还没退</td></tr>
+<tr><td><code>DATA_DIRECTORY_INTERRUPTED</code></td><td>上次迁移中断，已回滚，仍在用原位置</td></tr>
+<tr><td><code>DATA_DIRECTORY_SHUTDOWN_INCOMPLETE</code></td><td>应用没能完成收尾（任务没停），迁移没开始</td></tr>
+<tr><td><code>DATA_DIRECTORY_RECOVERY_CONFLICT</code></td><td>回滚时发现逻辑路径指向了第三个位置，拒绝覆盖</td></tr>
+</table>
+
+<h3>2.5 两个容易被忽略的实现细节</h3>
+<div class="grid g2">
+  <div class="card"><h4>跳过 SQLite 的 <code>-shm</code></h4>
+  <p style="margin:0;font-size:13.5px">复制时会识别 <code>*.db-shm</code>：读前 16 字节若为
+  <code>"SQLite format 3\0"</code> 说明对应的是 SQLite 库，<b>直接跳过这个共享内存文件</b>。
+  它是运行时临时文件，搬过去不仅没用，还会让新进程拿到脏的 WAL 索引。</p></div>
+  <div class="card"><h4>指针文件本身用“临时文件 + fsync + rename”</h4>
+  <p style="margin:0;font-size:13.5px"><code>location.v1.json</code> 写入走
+  <code>open(wx) → write → fsync → rename</code>，且 Windows 上对
+  <code>EPERM/EACCES/EBUSY</code> 做 25/75/200/500ms 重试。
+  文件还做 schema 校验（revision、phase 枚举、路径必须是绝对路径且无控制字符、≤64KB）。</p></div>
+</div>
+
+<div class="ok">
+<b>它解决的问题，一句话：</b>让“数据放哪个盘”变成可逆、可中断、可回滚、对上层零侵入的操作——
+<b>用指针解耦，用事务保证原子性，用 junction 保住历史路径，用独立进程保证没有并发写入</b>。
+</div>
+
+<h2 id="s3"><span class="num">03</span>新任务文件存放位置：给“没有项目的任务”一个家</h2>
+
+<h3>3.1 它到底管什么</h3>
+<p>设置项在代码里叫 <code>workspace.managedSessionRoot</code>，界面文案的说明很精确：
+<b>“仅用于此电脑新建无工作区任务，已有位置不变”</b>。也就是说：</p>
+<ul>
+  <li>有显式工作区的任务 → 用它自己的目录，这个设置<b>完全不参与</b>；</li>
+  <li>没有工作区的对话任务（纯问答/写文档/临时脚本）→ 落到托管根下的一个新目录；</li>
+  <li>改这个设置<b>不会</b>移动、删除、清理任何已有文件，也不需要重启。</li>
+</ul>
+
+<h3>3.2 目录结构：日期 + 稳定短 id</h3>
+<pre><code>&lt;root&gt;/&lt;YYYY-MM-DD&gt;/&lt;id8&gt;/
+
+<span class="cmt">// id8 生成规则（xbt）</span>
+<span class="kw">function</span> <span class="fn">id8</span>(sessionId) {
+  <span class="kw">const</span> s = sessionId.<span class="fn">trim</span>();
+  <span class="kw">return</span> /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s)
+    ? s.<span class="fn">slice</span>(0, 8)                        <span class="cmt">// 安全 id 直接截断，人可读</span>
+    : <span class="fn">sha256</span>(s).<span class="fn">digest</span>(<span class="str">"hex"</span>).<span class="fn">slice</span>(0, 8);  <span class="cmt">// 含非法字符/超长 → 哈希</span>
+}</code></pre>
+<p>为什么要这一层：<b>日期分组</b>让用户能在 Finder/资源管理器里按时间找到“那天那个任务”；<b>短 id</b> 保证同名任务不会互相覆盖，
+同时不会因为任务标题里有 <code>/ : * ?</code> 或超长中文而创建失败（Windows 路径限制 + 非法字符）。
+默认根是 <code>~/Documents/Qoder</code>（<code>dz()</code>：<code>join(homedir(), "Documents", "Qoder")</code>，并做 NFC 归一化）。</p>
+
+<h3>3.3 保存前检查了什么</h3>
+<table>
+<tr><th style="width:190px">检查</th><th style="width:150px">错误码</th><th>说明</th></tr>
+<tr><td>非空且是绝对路径</td><td><code>notAbsolute</code></td><td>相对路径一律拒绝，避免“取决于启动目录”的隐式行为</td></tr>
+<tr><td>存在且是目录</td><td><code>notDirectory</code> / <code>unavailable</code></td><td>不自动创建（不像数据迁移那样“选空文件夹”）</td></tr>
+<tr><td>可写</td><td><code>notWritable</code></td><td><code>access(W_OK | X_OK)</code></td></tr>
+<tr><td>3 秒内完成</td><td><code>timeout</code></td><td>整个校验用 <code>runBounded(fn, 3000)</code> 包住，网络盘/休眠盘不会把设置页卡死</td></tr>
+<tr><td>并发上限 4</td><td><code>busy</code></td><td>防止连点/多窗口同时校验打爆磁盘</td></tr>
+<tr><td>保存真实路径</td><td>—</td><td>写入的是 <code>realpath</code>（解析符号链接/短文件名），界面显示“实际文件夹：…”</td></tr>
+<tr><td>磁盘容量（可选）</td><td>—</td><td><code>statfs</code> 取 total/available，<b>2 秒超时；失败就不显示容量，但依然允许保存</b></td></tr>
+<tr><td>草稿冲突</td><td><code>conflict</code></td><td>别处改过同一设置 → 要求重新读取，未保存草稿保留</td></tr>
+</table>
+
+<div class="info">
+<b>设计取舍很清楚：</b>“能不能写”是<b>硬门槛</b>，“磁盘还剩多少”是<b>软信息</b>。
+容量读不到（例如某些虚拟盘）不能因此不让用户保存——否则一个提示性功能会变成阻塞性功能。
+</div>
+
+<h3>3.4 还认得“老布局”</h3>
+<p>有一段专门的判定：路径最后四段是 <code>Documents/Qoder/&lt;YYYY-MM-DD&gt;/&lt;hash8&gt;</code> 就认为是<b>旧版托管目录</b>。
+这说明该功能上线前，任务文件也是往 Documents 里堆的，只是没有“可配置根”这层。现在改成可配置，同时保留对老目录的识别，
+用于迁移/清理判断（而不是重新解析成新路径）。</p>
+
+<h2 id="s4"><span class="num">04</span>工作区：信任边界与路径约束</h2>
+
+<h3>4.1 两种 cwd，两条路径</h3>
+<pre><code><span class="kw">async</span> <span class="fn">resolveSessionWorkingDirectory</span>(sessionId, explicitCwd, mode = <span class="str">"configured"</span>) {
+  <span class="kw">if</span> (explicitCwd?.<span class="fn">trim</span>())
+    <span class="kw">return</span> { cwd: <span class="kw">await</span> <span class="fn">realpathDir</span>(explicitCwd), workingDirectoryKind: <span class="str">"explicit"</span> };
+
+  <span class="kw">const</span> root = mode === <span class="str">"default"</span>
+    ? <span class="fn">defaultManagedRoot</span>()                       <span class="cmt">// ~/Documents/Qoder</span>
+    : managedWorkspaceService.<span class="fn">getRoot</span>() ?? <span class="fn">defaultManagedRoot</span>();
+
+  <span class="kw">const</span> dir = <span class="fn">join</span>(root, <span class="fn">dateFolder</span>(now), <span class="fn">id8</span>(sessionId));
+  <span class="kw">try</span> {
+    <span class="kw">return</span> { cwd: <span class="kw">await</span> <span class="fn">mkdirThenRealpath</span>(dir), workingDirectoryKind: <span class="str">"managed"</span> };
+  } <span class="kw">catch</span> (e) {
+    <span class="kw">throw</span> e.message === <span class="str">"CHAT_SESSION_INPUT_NOT_DELIVERED"</span> ? e : <span class="kw">new</span> <span class="ty">Error</span>(WORKSPACE_PREPARE_FAILED);
+  }
+}</code></pre>
+<p>关键点：<b>目录是先 mkdir 再 realpath 返回的</b>（10 秒预算，每个阶段打点，超时抛
+<code>CHAT_SESSION_INPUT_NOT_DELIVERED</code>）。为什么不能只拼字符串：用户可能把托管根设成一个 junction，
+realpath 之后才是 agent 真正操作的路径，否则后续所有相对路径计算都会错位。</p>
+
+<h3>4.2 工作区本身是一个“多根 + 信任”的对象</h3>
+<ul>
+  <li><b>多根</b>：<code>rootPaths[]</code>，首个是主根，其余是 <code>additional:N</code>；至少一个，否则
+      <code>工作区至少需要一个项目。</code></li>
+  <li><b>信任</b>：打开未确认的目录要经过 folder trust（<code>approvedRootPaths</code>），未信任的根在需要信任的场景直接拒绝。</li>
+  <li><b>可写性</b>：<code>requireWritableDirectories</code> 场景会逐个检查可写；根不存在/失效报
+      <code>工作区根目录不存在或已经失效。</code></li>
+  <li><b>生命周期</b>：<code>workspace.create/update/archive/delete/list/read</code>，
+      删除后还有后台清理（会话归档、项目记忆清理，失败会重试）。</li>
+  <li><b>形态</b>：本地、远程（SSH/远端工作区）、Peer（协作设备）三种来源，各自有独立的路径校验。</li>
+</ul>
+
+<h3>4.3 真正的安全点在“边界复检”</h3>
+<pre><code><span class="kw">async function</span> <span class="fn">resolveInWorkspace</span>(root, rel) {
+  <span class="kw">if</span> (rel.<span class="fn">includes</span>(<span class="str">"\0"</span>) || <span class="fn">isAbsolute</span>(rel) || rel.<span class="fn">split</span>(/[/\\]/).<span class="fn">includes</span>(<span class="str">".."</span>))
+    <span class="kw">throw new</span> <span class="ty">Error</span>(<span class="str">"文件路径无效。"</span>);
+
+  <span class="kw">const</span> realRoot = <span class="kw">await</span> <span class="fn">realpath</span>(root);                    <span class="cmt">// ① 根先取真实路径</span>
+  <span class="kw">if</span> (!(<span class="kw">await</span> <span class="fn">stat</span>(realRoot)).<span class="fn">isDirectory</span>()) <span class="kw">throw new</span> <span class="ty">Error</span>(<span class="str">"工作区目录不存在或无法访问。"</span>);
+
+  <span class="kw">const</span> joined = <span class="fn">resolve</span>(realRoot, rel || <span class="str">"."</span>);
+  <span class="kw">const</span> relPath = <span class="fn">relative</span>(realRoot, joined);
+  <span class="kw">if</span> (<span class="fn">isAbsolute</span>(relPath) || relPath === <span class="str">".."</span> || relPath.<span class="fn">startsWith</span>(<span class="str">".."</span> + sep))
+    <span class="kw">throw new</span> <span class="ty">Error</span>(<span class="str">"不能访问工作区之外的文件。"</span>);
+
+  <span class="kw">const</span> realTarget = <span class="kw">await</span> <span class="fn">realpath</span>(joined);              <span class="cmt">// ② 目标也要 realpath（防符号链接逃逸）</span>
+  <span class="kw">return</span> { root: realRoot, absolutePath: realTarget, relativePath: relPath.<span class="fn">replace</span>(/\\/g, <span class="str">"/"</span>) };
+}</code></pre>
+<p>注意顺序：<b>先 realpath 根，再拼，再 realpath 目标</b>。只做字符串 <code>..</code> 检查是不够的——
+如果工作区里有一个指向 <code>C:\Windows</code> 的符号链接，字符串检查完全看不出问题。远端工作区同理，另有一套“越过工作区边界”的校验。</p>
+
+<h2 id="s5"><span class="num">05</span>证据清单</h2>
+
+<h4>目标与产物哈希</h4>
+<table>
+<tr><th style="width:270px">文件</th><th style="width:100px">大小</th><th>SHA-256</th></tr>
+<tr><td><code>resources/app.asar</code></td><td>180,141,336 B</td><td class="mono" style="word-break:break-all">68447f2657c4bf991c94c5d116a7943b0c561b4752bf5de4e7539852f37efc84</td></tr>
+<tr><td><code>out/main/electronMain.js</code>（主进程）</td><td>13,141,430 B</td><td class="mono" style="word-break:break-all">bf85cd2cf4b7cdefc92a64102ce7547e79a83f5130223bd9538502acd5c43010</td></tr>
+<tr><td><code>out/main/chunks/BSFocCxQ.js</code>（迁移引擎）</td><td>23,921 B</td><td class="mono" style="word-break:break-all">fd3e453107b006f79f054970250c6fa165cd662c2c14e5c86af5c2150e0dc908</td></tr>
+<tr><td><code>out/main/dataDirectoryProcess.js</code>（迁移辅助进程）</td><td>4,246 B</td><td class="mono" style="word-break:break-all">983e98c8e72ea2c20920cb5ecb96d6c6c34a37b9f9e98262b9c50ef1f0010788</td></tr>
+<tr><td><code>out/renderer/assets/CyKZ25j6.js</code>（i18n）</td><td>3,064,918 B</td><td class="mono" style="word-break:break-all">0c8dd85c19a2b01bf1dd6997abbcf9baa212fa3397c483769f964ec11ec10674</td></tr>
+<tr><td><code>out/renderer/assets/CoM2Kris.js</code>（设置页 UI）</td><td>18,358,567 B</td><td class="mono" style="word-break:break-all">f6770cdc765009274314379a35c49cb9bcffb99379adc51bef7da529b2a8a990</td></tr>
+</table>
+
+<h4>结论 → 证据定位</h4>
+<table>
+<tr><th style="width:300px">结论</th><th style="width:190px">文件</th><th style="width:150px">字节偏移</th><th>美化后行号（派生）</th></tr>
+<tr><td>设置键 <code>workspace.managedSessionRoot</code> 与语义说明</td><td>electronMain.js</td><td class="mono">2,413,909</td><td class="mono">cn-main.js:337013–337017</td></tr>
+<tr><td>托管根服务（校验/容量/并发/遥测）</td><td>electronMain.js</td><td class="mono">2,544,036</td><td class="mono">cn-main.js:76313–76456</td></tr>
+<tr><td>默认根 <code>~/Documents/Qoder</code></td><td>electronMain.js</td><td class="mono">1,835,442</td><td class="mono">cn-main.js:73824</td></tr>
+<tr><td>会话 cwd 解析（explicit / managed）</td><td>electronMain.js</td><td class="mono">2,552,213</td><td class="mono">cn-main.js:77485–77505</td></tr>
+<tr><td>数据根 / 指针文件 / 保护路径 / 仅 Windows</td><td>electronMain.js</td><td class="mono">731,102（<code>location.v1.json</code>）</td><td class="mono">cn-main.js:12110–12160</td></tr>
+<tr><td>迁移服务（select / migrate / cleanup）</td><td>electronMain.js</td><td class="mono">9,948,144</td><td class="mono">cn-main.js:334428–334640</td></tr>
+<tr><td>事务状态机 / 复制校验 / junction 发布 / 回滚</td><td>chunks/BSFocCxQ.js</td><td class="mono">10,402 / 10,485 / 10,939 / 5,056</td><td class="mono">cn-dd-engine.js:229 / 393 / 448 / 456</td></tr>
+<tr><td>固定盘 + NTFS 校验（PowerShell Win32_LogicalDisk）</td><td>chunks/BSFocCxQ.js</td><td class="mono">—</td><td class="mono">cn-dd-engine.js:811–830</td></tr>
+<tr><td>辅助进程：等父进程退出 / 进度文件 / 重启</td><td>dataDirectoryProcess.js</td><td class="mono">2,788 / 1,189</td><td class="mono">cn-dd-process.js:93–176</td></tr>
+<tr><td>两组设置的全部用户可见文案</td><td>CyKZ25j6.js</td><td class="mono">46,234（本地数据）/ 51,653（新任务文件存放位置）</td><td class="mono">cn-i18n.js:1432–1643</td></tr>
+<tr><td>设置页交互（迁移对话框 / 路径输入与检查）</td><td>CoM2Kris.js</td><td class="mono">16,732,394 / 16,734,157</td><td class="mono">—（未逐行阅读）</td></tr>
+</table>
+
+<p class="dim">说明：行号来自 <code>js-beautify</code> 生成的派生文件（<code>cn-main.js</code> 422,543 行、
+<code>cn-dd-engine.js</code> 962 行、<code>cn-dd-process.js</code> 184 行、<code>cn-i18n.js</code> 55,978 行），
+仅用于阅读定位；引用以“哈希 + 字节偏移”为准。</p>
+
+<h2 id="s6"><span class="num">06</span>局限与未知</h2>
+<ul>
+  <li><b>静态推断，未运行验证。</b>没有实际执行一次迁移（那会搬动你的真实数据）。所有阶段顺序来自代码控制流，
+      运行时是否与静态一致、进度条是否真的 200ms 刷新，需要实机验证。</li>
+  <li><b>仅 Windows 支持。</b>代码里 <code>supported: process.platform === "win32"</code>——这套迁移机制依赖
+      junction 与 PowerShell 磁盘查询。macOS/Linux 版的等价能力本次未分析（本机也没有安装）。</li>
+  <li><b>数据库校验函数是注入的。</b><code>verifyDatabaseFiles</code> 只负责遍历 <code>*.sqlite/*.sqlite3/*.db</code>，
+      真正的校验逻辑来自依赖注入；我确认了调用点，<b>没有确认它执行的具体 SQL</b>（另一处相似代码用
+      <code>PRAGMA integrity_check</code> + <code>user_version</code> 比对，但那是备份校验链路，不能直接等同）。</li>
+  <li><b>UI 层未逐行阅读。</b>设置页有 18MB，我只按字符串定位到两个设置块，没有逐个组件读交互实现；
+      “迁移中进度条如何显示”“失败后提示哪个错误码”依赖 i18n 推断。</li>
+  <li><b>工作区只覆盖了路径相关部分。</b>工作区的创建/归档/项目记忆清理/索引设置存在（有 RPC 与错误文案为证），
+      但本次以“路径与边界”为主，未展开其数据模型。</li>
+  <li><b>版本绑定。</b>结论对应 Qoder CN 0.5.20（2026-11-27 构建）。Qoder 迭代快，路径与错误码可能变。</li>
+</ul>
+
+<h2 id="s7"><span class="num">07</span>重建建议</h2>
+
+<h3>7.1 如果你要做“可搬迁数据目录”</h3>
+<ol class="steps">
+  <li><b>先做指针，再做搬家。</b>把“数据在哪”抽成一个只读的解析函数，
+      <b>所有代码只调用它</b>，绝不自己拼 <code>app.getPath('userData')</code>。
+      指针文件放在<b>不会被搬的位置</b>（如配置目录），并把它自己列入保护路径。</li>
+  <li><b>搬家写成事务，不写成脚本。</b>状态文件 + phase + <code>published</code> 计数，
+      每步先落盘。中断后能回答三个问题：搬到哪一步了？要不要回滚？回滚到哪？</li>
+  <li><b>复制必须有摘要比对。</b>只比较文件数量/大小是不够的；用 sha256 manifest（含相对路径 + 目录项），
+      并做<b>三方比对</b>（复制前源 / 复制后源 / 目标）——只比源和目标，无法发现“复制期间源被改了”。</li>
+  <li><b>旧路径用 junction 保住，而不是删掉。</b>Windows 上 <code>symlink(..., "junction")</code> 不需要管理员权限；
+      发布前把原目录 rename 成 <code>.before-move-&lt;id&gt;</code>，成功后再让用户决定是否清理到回收站。</li>
+  <li><b>在“零写入者”的进程里搬。</b>退出后由独立进程执行，先等父进程退出，再轮询确认没有同名进程存活。
+      这条比任何文件锁都可靠。</li>
+  <li><b>边界情况按错误码分开处理。</b>“目标非空”“不是固定盘”“空间不够”“源在变”——
+      这些的用户动作完全不同（换目录 / 换盘 / 清空间 / 停任务），合成一个“迁移失败”等于让用户猜。</li>
+</ol>
+
+<h3>7.2 如果你要做“托管工作目录”</h3>
+<pre><code><span class="kw">const</span> root = settings.<span class="fn">get</span>(<span class="str">"managedSessionRoot"</span>);          <span class="cmt">// 空 = 默认</span>
+<span class="kw">const</span> dir  = <span class="fn">join</span>(root || <span class="fn">defaultRoot</span>(), <span class="fn">ymd</span>(now), <span class="fn">shortId</span>(sessionId));
+
+<span class="cmt">// shortId：可读优先，安全兜底</span>
+<span class="kw">const</span> shortId = (id) =&gt; /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id.trim())
+  ? id.trim().<span class="fn">slice</span>(0, 8)
+  : <span class="fn">sha256</span>(id).<span class="fn">slice</span>(0, 8);
+
+<span class="cmt">// 建完必须 realpath 再用，否则 junction/短路径会让后续相对路径错位</span>
+<span class="kw">const</span> cwd = <span class="kw">await</span> <span class="fn">realpath</span>(<span class="kw">await</span> <span class="fn">mkdir</span>(dir, { recursive: <span class="kw">true</span> }));</code></pre>
+<p>三条必须有的规则：<b>①只影响新任务</b>（不要偷偷迁移老文件，那会让历史对话里的路径全部失效）；
+<b>②保存真实路径</b>（用户选的是链接，存的应是目标）；<b>③校验有超时</b>（3s 路径 + 2s 容量，容量失败不阻塞保存）。</p>
+
+<h3>7.3 如果你要做“工作区边界”</h3>
+<pre><code><span class="kw">function</span> <span class="fn">assertInside</span>(root, target) {
+  <span class="kw">const</span> r = <span class="fn">relative</span>(root, target);
+  <span class="kw">if</span> (<span class="fn">isAbsolute</span>(r) || r === <span class="str">".."</span> || r.<span class="fn">startsWith</span>(<span class="str">".."</span> + sep))
+    <span class="kw">throw new</span> <span class="ty">Error</span>(<span class="str">"OUTSIDE_WORKSPACE"</span>);
+}
+<span class="cmt">// 顺序不能反：realpath(root) → resolve → assertInside → realpath(target) → 再 assertInside</span></code></pre>
+<p>只做 <code>..</code> 字符串检查会被符号链接绕过；只做一次 realpath 会被“中间目录是链接”绕过。
+<b>解析前后各校验一次</b>，是这类功能的最小安全集。</p>
+
+<h2 id="s8"><span class="num">08</span>验证方法（可选，需你另行确认）</h2>
+<ul>
+  <li><b>只读观察，不动数据</b>：在设置页把托管根改成一个空文件夹，观察新建任务的落点是否为
+      <code>&lt;root&gt;/&lt;今天&gt;/&lt;id8&gt;</code>，以及旧任务的路径是否变化（应为不变）。</li>
+  <li><b>验证指针语义</b>：只读查看 <code>location.v1.json</code>（在 <code>%APPDATA%</code> 的 storage 目录下），
+      确认字段与 §2.4 一致；<b>不要手动编辑它</b>。</li>
+  <li><b>验证 junction</b>：迁移后对 <code>%APPDATA%\Qoder CN</code> 执行
+      <code>dir /AL</code>（或 <code>Get-Item | Select LinkType,Target</code>），应为 Junction 指向新目录。</li>
+  <li><b>不建议</b>为了验证而真的跑一次迁移——那会搬动你的真实数据。若要完整验证，请在虚拟机里做。</li>
+</ul>
+
+<footer>
+本报告基于 Qoder CN 0.5.20 安装目录的静态分析，仅用于功能学习与研究；不含源码还原、不含破解/绕过内容。
+所有代码片段为<b>模式复现</b>（自研实现），未复制目标程序代码。生成时间：2026-11-27 ·
+工具链：REA 6.7.0 / @electron/asar / js-beautify
+</footer>
+
+</div>
+</body>
+</html>

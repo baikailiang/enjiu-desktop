@@ -1,0 +1,347 @@
+[
+  {
+    "id": "t-attend",
+    "name": "教学班出勤周报",
+    "category": "教务运行",
+    "description": "取出勤、请假与调课记录，按教学班生成周报草稿，把缺勤率异常的学生单列。",
+    "draft": {
+      "name": "教学班出勤周报",
+      "prompt": "取出勤、请假与调课记录，生成周报草稿，单列异常。",
+      "frequency": "weekly",
+      "clock": "17:30",
+      "weekdays": [
+        5
+      ]
+    }
+  },
+  {
+    "id": "t-schedule",
+    "name": "课表变更与调停课汇总",
+    "category": "教务运行",
+    "description": "每天汇总课表变更、调课与停课信息，生成次日变更清单，标出受影响的班级。",
+    "draft": {
+      "name": "课表变更与调停课汇总",
+      "prompt": "汇总课表变更、调课与停课，生成次日变更清单。",
+      "frequency": "daily",
+      "clock": "18:00"
+    }
+  },
+  {
+    "id": "t-hours",
+    "name": "培养方案学时复核",
+    "category": "教务运行",
+    "description": "按月核查培养方案的学时与结构，标出缺少依据的课程，附上需要补的材料。",
+    "draft": {
+      "name": "培养方案学时复核",
+      "prompt": "核查培养方案学时与结构，标出待补依据。",
+      "frequency": "monthly",
+      "clock": "09:00",
+      "monthDay": 1
+    }
+  },
+  {
+    "id": "t-exam",
+    "name": "考试安排与监考提醒",
+    "category": "教务运行",
+    "description": "把下周的考试、考场与监考安排整理成清单，提前一天提醒到相关老师与班级。",
+    "draft": {
+      "name": "考试安排与监考提醒",
+      "prompt": "整理考试与监考安排，提前一天提醒。",
+      "frequency": "weekly",
+      "clock": "08:00",
+      "weekdays": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "t-score",
+    "name": "成绩录入催办",
+    "category": "教务运行",
+    "description": "找出到期还没录成绩的教学班，按学院汇总成催办名单，附上截止时间与联系人。",
+    "draft": {
+      "name": "成绩录入催办",
+      "prompt": "汇总未录成绩的教学班，生成催办名单。",
+      "frequency": "daily",
+      "clock": "09:00"
+    }
+  },
+  {
+    "id": "t-book",
+    "name": "教材到位核对",
+    "category": "教务运行",
+    "description": "核对教材的征订与到货情况，标出未到、错发与缺额的班级，生成一张核对表。",
+    "draft": {
+      "name": "教材到位核对",
+      "prompt": "核对教材征订与到货，生成核对表。",
+      "frequency": "weekly",
+      "clock": "10:00",
+      "weekdays": [
+        3
+      ]
+    }
+  },
+  {
+    "id": "t-room",
+    "name": "教室占用与冲突巡检",
+    "category": "教务运行",
+    "description": "巡检教室占用与排课冲突，每天早上把冲突的教室、时段与课程列成清单。",
+    "draft": {
+      "name": "教室占用与冲突巡检",
+      "prompt": "巡检教室占用与排课冲突，列出冲突清单。",
+      "frequency": "workday",
+      "clock": "07:30"
+    }
+  },
+  {
+    "id": "t-weekly-report",
+    "name": "教学周报汇总",
+    "category": "教务运行",
+    "description": "汇总本周教学运行数据，生成一页周报，含异常情况、待办与下周提醒。",
+    "draft": {
+      "name": "教学周报汇总",
+      "prompt": "汇总本周教学运行数据，生成一页周报。",
+      "frequency": "weekly",
+      "clock": "16:00",
+      "weekdays": [
+        5
+      ]
+    }
+  },
+  {
+    "id": "t-swap",
+    "name": "调课代课通知摘要",
+    "category": "教务运行",
+    "description": "每天筛选与本人相关的调课、代课通知，生成速览，标出需要回复的条目。",
+    "draft": {
+      "name": "调课代课通知摘要",
+      "prompt": "筛选调课代课通知，生成速览。",
+      "frequency": "daily",
+      "clock": "08:15"
+    }
+  },
+  {
+    "id": "t-weekly",
+    "name": "每周教研动态简报",
+    "category": "教研督导",
+    "description": "汇总本周教研活动、教学通知与待办事项，生成一页教研简报，供周会使用。",
+    "draft": {
+      "name": "每周教研动态简报",
+      "prompt": "1. 汇总本周（周一至周五）的教研活动、教学通知与待办事项，按活动类型分组。\n2. 标出取消、改期或未提交材料的场次，并注明责任人。\n3. 生成一页简报：本周概览 / 重点事项 / 待办清单，每项不超过两行。\n4. 归档到「教研动态」项目，并推送站内消息；落款用本周周一日期。",
+      "frequency": "weekly",
+      "clock": "08:30",
+      "weekdays": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "t-supervise",
+    "name": "督导听课纪要整理",
+    "category": "教研督导",
+    "description": "整理督导听课记录，抽出问题清单与改进建议，按课程分类归档并保留原记录。",
+    "draft": {
+      "name": "督导听课纪要整理",
+      "prompt": "整理督导听课记录，生成问题清单与改进建议。",
+      "frequency": "weekly",
+      "clock": "16:00",
+      "weekdays": [
+        3
+      ]
+    }
+  },
+  {
+    "id": "t-goals",
+    "name": "课程目标达成度汇总",
+    "category": "教研督导",
+    "description": "汇总评教与达成度数据，输出学期趋势，标出缺少映射的课程目标。",
+    "draft": {
+      "name": "课程目标达成度汇总",
+      "prompt": "汇总考核数据，输出达成度趋势。",
+      "frequency": "monthly",
+      "clock": "09:30",
+      "monthDay": 28
+    }
+  },
+  {
+    "id": "t-visit",
+    "name": "听课记录月度归档",
+    "category": "教研督导",
+    "description": "按月汇总听课记录，按课程与教师分类归档，生成一份月度听课小结。",
+    "draft": {
+      "name": "听课记录月度归档",
+      "prompt": "汇总听课记录，生成月度小结。",
+      "frequency": "monthly",
+      "clock": "17:00",
+      "monthDay": 30
+    }
+  },
+  {
+    "id": "t-teach-count",
+    "name": "教研活动出勤统计",
+    "category": "教研督导",
+    "description": "统计教研活动的出勤情况，按场次列出缺席人员与补课安排。",
+    "draft": {
+      "name": "教研活动出勤统计",
+      "prompt": "统计教研活动出勤，列出缺席与补课。",
+      "frequency": "weekly",
+      "clock": "15:30",
+      "weekdays": [
+        5
+      ]
+    }
+  },
+  {
+    "id": "t-thesis",
+    "name": "毕设进度跟踪提醒",
+    "category": "学生工作",
+    "description": "按节点检查毕设进度，列出未交材料与待办，逐条提醒到学生与指导教师。",
+    "draft": {
+      "name": "毕设进度跟踪提醒",
+      "prompt": "按节点检查毕设进度，提醒学生与导师。",
+      "frequency": "weekly",
+      "clock": "09:00",
+      "weekdays": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "t-warning",
+    "name": "学业预警名单",
+    "category": "学生工作",
+    "description": "每周汇总缺勤、作业与成绩异常的学生，按学院生成预警名单。",
+    "draft": {
+      "name": "学业预警名单",
+      "prompt": "汇总学业异常学生，生成预警名单。",
+      "frequency": "weekly",
+      "clock": "10:00",
+      "weekdays": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "t-award",
+    "name": "评奖材料核对",
+    "category": "学生工作",
+    "description": "核对评奖申请材料与资格条件，列出缺项与不符项。",
+    "draft": {
+      "name": "评奖材料核对",
+      "prompt": "核对评奖材料，列出缺项与不符项。",
+      "frequency": "workday",
+      "clock": "16:00"
+    }
+  },
+  {
+    "id": "t-graduate",
+    "name": "毕业资格预审",
+    "category": "学生工作",
+    "description": "按培养方案核对毕业条件，标出未修满学分与缺失实践环节的学生。",
+    "draft": {
+      "name": "毕业资格预审",
+      "prompt": "核对毕业条件，标出未达标学生。",
+      "frequency": "monthly",
+      "clock": "09:00",
+      "monthDay": 20
+    }
+  },
+  {
+    "id": "t-lab",
+    "name": "实训室使用周报",
+    "category": "实训设备",
+    "description": "汇总实训室占用与预约情况，生成周报，标出使用率异常的时段。",
+    "draft": {
+      "name": "实训室使用周报",
+      "prompt": "汇总实训室使用与预约，生成周报。",
+      "frequency": "weekly",
+      "clock": "16:30",
+      "weekdays": [
+        5
+      ]
+    }
+  },
+  {
+    "id": "t-device",
+    "name": "设备巡检提醒",
+    "category": "实训设备",
+    "description": "按周期列出待巡检设备与检查项，生成巡检清单并提醒责任人。",
+    "draft": {
+      "name": "设备巡检提醒",
+      "prompt": "生成设备巡检清单并提醒责任人。",
+      "frequency": "weekly",
+      "clock": "08:30",
+      "weekdays": [
+        2
+      ]
+    }
+  },
+  {
+    "id": "t-stock",
+    "name": "耗材盘点",
+    "category": "实训设备",
+    "description": "核对耗材库存与领用记录，标出低于安全库存的品类。",
+    "draft": {
+      "name": "耗材盘点",
+      "prompt": "核对耗材库存与领用，标出低库存品类。",
+      "frequency": "monthly",
+      "clock": "09:00",
+      "monthDay": 25
+    }
+  },
+  {
+    "id": "t-safety",
+    "name": "实训安全日志",
+    "category": "实训设备",
+    "description": "汇总实训室安全检查记录，生成月度安全日志，列出待整改项。",
+    "draft": {
+      "name": "实训安全日志",
+      "prompt": "汇总安全检查记录，生成月度日志。",
+      "frequency": "monthly",
+      "clock": "17:00",
+      "monthDay": 28
+    }
+  },
+  {
+    "id": "t-meeting",
+    "name": "本周会议与待办提醒",
+    "category": "行政会议",
+    "description": "周一早上汇总本周会议与待办，按时间顺序生成提醒清单。",
+    "draft": {
+      "name": "本周会议与待办提醒",
+      "prompt": "汇总本周会议与待办。",
+      "frequency": "weekly",
+      "clock": "08:45",
+      "weekdays": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "t-notice",
+    "name": "教学通知速览摘要",
+    "category": "行政会议",
+    "description": "每天筛出与本人相关的通知，生成速览并标出需要回复的条目。",
+    "draft": {
+      "name": "教学通知速览摘要",
+      "prompt": "汇总今日教学通知，生成速览。",
+      "frequency": "daily",
+      "clock": "08:15"
+    }
+  },
+  {
+    "id": "t-duty",
+    "name": "值班表提醒",
+    "category": "行政会议",
+    "description": "按周生成值班安排与交接事项，提前一天提醒到本人。",
+    "draft": {
+      "name": "值班表提醒",
+      "prompt": "生成值班安排与交接提醒。",
+      "frequency": "weekly",
+      "clock": "17:00",
+      "weekdays": [
+        5
+      ]
+    }
+  }
+]

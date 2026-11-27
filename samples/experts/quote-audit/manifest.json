@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "id": "sample-quote-audit",
+  "version": "1",
+  "name": "设备采购报价审核（样例）",
+  "description": "比较两份设备报价，单列超期交期，并按校版模板导出 Word。",
+  "samples": [
+    "对比这两份报价的金额和交期，交期超过 30 天单独标出，并按模板导出 Word。",
+    "核对两家供应商的报价差异，引用单元格地址并生成审核报告。"
+  ],
+  "input": "两份设备报价 XLSX",
+  "output": "Word 报价审核报告",
+  "acceptance": "金额和交期可回到单元格；超期项单列；模板标题与签字段保留。",
+  "tools": [
+    "list_materials",
+    "read_text",
+    "read_excel",
+    "create_word_report"
+  ],
+  "connectors": [],
+  "limits": {
+    "timeoutSeconds": 900,
+    "maxToolCalls": 48
+  },
+  "builtinSkills": [
+    "material-read",
+    "excel-read",
+    "word-report"
+  ],
+  "skills": [
+    {
+      "id": "quote-audit",
+      "name": "交期与报价核对方法",
+      "version": "1.0.0",
+      "tools": [],
+      "file": "skills/quote-audit/SKILL.md"
+    }
+  ],
+  "resources": [
+    {
+      "name": "report-template.docx",
+      "path": "resources/report-template.docx",
+      "size": 7784,
+      "kind": "docx",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
+import { tmpdir } from "node:os";
+import { createExpertService } from "../custom-experts";
+import type { ExpertDraftPatch } from "../contracts";
+
+export const isSkillId = (id: string) => /^skill-[a-f0-9]{8}$/.test(id);
+export const skillKey = (id: string, version: string) => id + "@" + version;
+export const parseSkillKey = (key: string) => /^(skill-[a-f0-9]{8})@([1-9][0-9]{0,4})$/.exec(key);
+const maxPackageSize = 24 * 1024 * 1024;
+
+export function createLocalSkills(root: string) {
+  const service = createExpertService(root, true);
+  function marker(id: string) {
+    if (!isSkillId(id)) throw Error("技能编号无效");
+    return join(root, id + ".uninstalled");
+  }
+  function setInstalled(id: string, value: boolean) {
+    service.resolveExpert(id);
+    if (value) {
+      rmSync(marker(id), { force: true });
+      return;
+    }
+    const target = marker(id), temp = target + "." + randomUUID() + ".tmp";
+    writeFileSync(temp, "");
+    renameSync(temp, target);
+  }
+  function isDisabled(id: string) {
+    return existsSync(marker(id));
+  }
+  function uninstall(id: string) {
+    if (!isSkillId(id)) throw Error("技能编号无效");
+    const trashRoot = join(root, ".trash");
+    mkdirSync(trashRoot, { recursive: true });
+    try {
+      for (const entry of readdirSync(trashRoot)) {
+        if (entry.startsWith(id + "-")) rmSync(join(trashRoot, entry), { recursive: true, force: true });
+      }
+      const targets = [
+        { path: join(root, "drafts", id), name: "drafts" },
+        { path: join(root, "library", id), name: "library" },
+        { path: marker(id), name: "disabled" },
+      ].filter((item) => existsSync(item.path));
+      if (!targets.length) return;
+      const trash = join(trashRoot, id + "-" + randomUUID());
+      mkdirSync(trash, { recursive: true });
+      for (const target of targets) {
+        const destination = join(trash, target.name);
+        mkdirSync(destination, { recursive: true });
+        renameSync(target.path, join(destination, id));
+      }
+      rmSync(trash, { recursive: true, force: true });
+    } catch {
+      throw Error("技能卸载未完成，文件可能被占用，请关闭相关任务后重试");
+    }
+  }
+  function importPackage(path: string) {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) throw Error("技能来源不能是符号链接");
+    const directory = stat.isDirectory() ? path : undefined;
+    if (directory) path = join(directory, "SKILL.md");
+    const entry = lstatSync(path);
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.size > maxPackageSize)
+      throw Error("请选择不超过 24 MiB 的本地技能文件");
+    const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+    let configuration: ExpertDraftPatch;
+    let resources: Array<{ name: string; content: string }> = [];
+    if (basename(path).toLowerCase() === "skill.md") {
+      const parts = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(raw);
+      const field = (key: string) => parts?.[1].match(new RegExp("^" + key + ": *([^\\r\\n]+)", "m"))?.[1].trim()
+        .replace(/^["']|["']$/g, "");
+      configuration = { name: field("name") || "导入的技能", description: field("description") || "本地导入的工作方法", instructions: parts?.[2] ?? raw };
+      if (directory) {
+        const resourceDir = join(directory, "resources");
+        if (existsSync(resourceDir)) {
+          const info = lstatSync(resourceDir);
+          if (!info.isDirectory() || info.isSymbolicLink()) throw Error("技能资源目录无效");
+          const files = readdirSync(resourceDir);
+          if (files.length > 20) throw Error("技能资源最多 20 项");
+          let total = 0;
+          resources = files.map((name) => {
+            const source = join(resourceDir, name);
+            const file = lstatSync(source);
+            total += file.size;
+            if (!file.isFile() || file.isSymbolicLink() || file.size > 10 * 1024 * 1024 ||
+                total > 16 * 1024 * 1024)
+              throw Error("技能资源必须是普通文件且不能超过大小限制");
+            return { name, content: readFileSync(source).toString("base64") };
+          });
+        }
+      }
+    } else {
+      const bundle = JSON.parse(raw);
+      if (bundle?.format !== "enjiu-skill-1" || !Array.isArray(bundle.resources) || bundle.resources.length > 20)
+        throw Error("技能包格式不支持");
+      const { name, description, category, input, output, acceptance, samples, tools, connectors } = bundle.configuration ?? {};
+      configuration = { name, description, category, input, output, acceptance, samples, tools, connectors,
+        instructions: bundle["SKILL.md"] };
+      for (const key of Object.keys(configuration) as (keyof ExpertDraftPatch)[])
+        if (configuration[key] === undefined) delete configuration[key];
+      resources = bundle.resources;
+    }
+    if (typeof configuration.instructions !== "string" || !configuration.instructions.trim())
+      throw Error("SKILL.md 正文为空");
+    const names = new Set<string>();
+    for (const file of resources) {
+      if (!file || typeof file.name !== "string" ||
+          !/^[\p{L}\p{N}_ .()-]{1,100}\.(?:md|txt|docx)$/iu.test(file.name) ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(file.name) ||
+          file.name.includes("..") || names.has(file.name.toLowerCase()) ||
+          typeof file.content !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.content) ||
+          Buffer.byteLength(file.content, "base64") > 10 * 1024 * 1024 ||
+          !Buffer.from(file.content, "base64").length)
+        throw Error("技能包资源名称、内容或大小无效");
+      names.add(file.name.toLowerCase());
+    }
+    const temporary = mkdtempSync(join(tmpdir(), "enjiu-skill-import-"));
+    try {
+      const sources = resources.map((file) => {
+        const temporaryFile = join(temporary, file.name);
+        writeFileSync(temporaryFile, Buffer.from(file.content, "base64"));
+        return { name: file.name, source: temporaryFile };
+      });
+      return service.createDraft({ patch: configuration, resources: sources });
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  }
+  function exportPackage(id: string, path: string) {
+    const { version, manifest, instructions, resources } = service.resolveExpert(id);
+    const { name, description, category, input, output, acceptance, samples, tools, connectors } = manifest;
+    const total = resources.reduce((sum, resource) => sum + resource.size, 0);
+    if (resources.length > 20 || total > 16 * 1024 * 1024) throw Error("技能包资源超出导出限制");
+    writeFileSync(path, JSON.stringify({
+      format: "enjiu-skill-1",
+      configuration: { name, description, category, input, output, acceptance, samples, tools, connectors },
+      "SKILL.md": instructions,
+      resources: resources.map((item) => ({
+        name: item.name,
+        content: readFileSync(service.resourceFile(id, item.name, version).path).toString("base64"),
+      })),
+    }, null, 2), { flag: "wx" });
+  }
+  return {
+    ...service,
+    importPackage,
+    exportPackage,
+    setInstalled,
+    isInstalled: (id: string) =>
+      existsSync(join(root, "library", id, "current.json")) && !existsSync(marker(id)),
+    isDisabled,
+    uninstall,
+  };
+}
+
+export type LocalSkills = ReturnType<typeof createLocalSkills>;

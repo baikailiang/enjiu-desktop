@@ -1,0 +1,30 @@
+node_modules/
+build/
+release/
+*.log
+
+# 打包产物
+release-skills/
+dist/
+out/
+
+# 逆向分析本地工作区（体积大，不入库）
+.rea-analysis/
+.rea-workspace/
+rea-workspace/
+
+# 工具本地数据
+.workbuddy/
+
+# 密钥与本地配置
+.env
+.env.*
+!.env.example
+*.enc
+*.pem
+*.key
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
