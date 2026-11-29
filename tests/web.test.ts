@@ -21,8 +21,6 @@ import {
   type PageProbe,
 } from "../packages/web-assistant";
 import { WebSession } from "../packages/agent-engine/web";
-import { agent, allowedTools } from "../packages/agent-engine/agents";
-import { catalog } from "../packages/dsh-tools/catalog";
 import { startMockSite } from "../scripts/mock-site";
 
 function probe(overrides: Partial<PageProbe> = {}): PageProbe {
@@ -222,23 +220,7 @@ test("页面探测结果解析", () => {
   assert.ok(PAGE_PROBE_SCRIPT.includes("location.href"));
 });
 
-test("网页助手工具只授权给网页助手", () => {
-  const webTools: string[] = catalog
-    .map((tool) => tool.name)
-    .filter((name) => name.startsWith("web_"));
-  assert.deepEqual(webTools, [
-    "web_open",
-    "web_read",
-    "web_click",
-    "web_type",
-    "web_login",
-    "web_wait_for_user",
-    "web_close",
-  ]);
-  assert.ok(agent("web").tools.every((name) => webTools.includes(name)));
-  assert.ok(!agent("general").tools.some((name) => name.startsWith("web_")));
-  assert.ok(allowedTools(agent("web"), false).includes("web_read"));
-});
+
 
 function edgeInstalled() {
   if (process.platform !== "win32") return false;

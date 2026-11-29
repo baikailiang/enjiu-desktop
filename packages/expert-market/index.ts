@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join, relative, sep } from "node:path";
 import * as tar from "tar";
+import { catalog } from "../dsh-tools/catalog";
 
 export const MARKET_ID_PREFIX = "market-";
 export const MAX_PACKAGE = 32 * 1024 * 1024;
@@ -180,9 +181,10 @@ function normalizePlugin(raw: unknown): MarketPlugin {
   if (new Set(skills.map((item) => item.id)).size !== skills.length) fail("skills 含重复 id");
   const tools = pluginList(permissions.tools, "permissions.tools", 50, 64);
   const connectors = pluginList(permissions.connectors, "permissions.connectors", 10, 64);
+  const knownTools = new Set<string>(catalog.map((tool) => tool.name));
   for (const skill of skills)
     for (const tool of skill.tools)
-      if (!tools.includes(tool)) fail("技能 " + skill.id + " 声明了专家未授权的工具：" + tool);
+      if (!knownTools.has(tool)) fail("技能 " + skill.id + " 声明了未知工具：" + tool);
   const resourceId = pluginText(value.resourceId, "resourceId", 64);
   if (resourceId && !/^ex_[A-Za-z0-9_-]{4,64}$/.test(resourceId)) fail("resourceId 无效");
   const skillRefs = Array.isArray(value.skillRefs)

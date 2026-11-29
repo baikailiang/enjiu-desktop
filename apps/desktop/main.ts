@@ -21,12 +21,17 @@ import {
   copyFileSync,
   rmSync,
   existsSync,
+  readdirSync,
   watch,
 } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createAgentEngine, type Engine, type ScheduledExecution } from "../../packages/agent-engine";
 import { storageUsage } from "./project-storage";
 import { createConnectorService } from "./connector-service";
+import { createConnectorInstaller } from "./connector-installer";
+import { createConnectorMarketService } from "./connector-market-service";
+import { createConnectorRuntime, type PreparedConnectorRun } from "./connector-runtime";
+import { createConnectorVault } from "./connector-vault";
 import { createPlazaService } from "./plaza-service";
 import { createScheduleService, ScheduleAuthorizationError, scheduleRecordsCsv } from "../../packages/agent-engine/schedule";
 import type { ScheduleDraft } from "../../packages/contracts/schedule";
@@ -44,25 +49,33 @@ import {
   modelProviders,
   providerMeta,
 } from "../../packages/model-providers";
-import { summaries } from "../../packages/agent-engine/agents";
 import { wordReport } from "../../packages/agent-engine/office";
 import { createUpdateService, type UpdateService } from "./updater";
 import { readSelection, writeSelection } from "./ui-state";
 import { createCapabilityState } from "./capability-state";
 import { createTaskNotifier } from "./task-notifier";
 import { createMemoryState } from "./memory-state";
-import { agent } from "../../packages/agent-engine/agents";
+import {
+  clampGateExpiry,
+  gateAllows,
+  gateExpiry,
+  needsAuthorize,
+  type MarketGate,
+} from "./market-gate";
 import {
   createExpertService,
   type ExpertService,
 } from "../../packages/custom-experts";
 import { createLocalSkills, isSkillId, parseSkillKey } from "../../packages/local-skills";
+import { createSkillCatalog } from "./skill-service";
 import {
   bundleOfExpertId,
   createExpertMarketRegistry,
   marketExpertId,
 } from "../../packages/expert-market";
 import { createExpertMarketService } from "./expert-market-service";
+import { createSkillMarketService } from "./skill-market-service";
+import { installSkillZip } from "./skill-installer";
 import * as tar from "tar";
 import { builderId, builderSpec } from "../../packages/custom-experts/builder";
 const appId = "cn.enjiu.workbench";
@@ -83,14 +96,7 @@ if (process.defaultApp)
   app.setAsDefaultProtocolClient("enjiu", process.execPath, [app.getAppPath()]);
 else
   app.setAsDefaultProtocolClient("enjiu");
-const builtinIds = new Set(summaries.filter((item) => item.id !== "web").map((item) => item.id));
 const fileToolNames = ["list_materials", "read_text", "read_excel"];
-function requireCustomConnectors(required: string[], selected: string[] | undefined) {
-  for (const id of required) {
-    if (id !== "github") throw Error("该专家依赖已下线的旧版连接器，请选择其他专家或重新创建专家");
-    if (!selected?.includes(id)) throw Error("该专家需要选用已授权的 GitHub 连接器");
-  }
-}
 const dir = fileURLToPath(new URL(".", import.meta.url)),
   page = join(dir, "index.html");
 let win: BrowserWindow,
@@ -222,6 +228,14 @@ else {
           }
         },
         (account) => {
+          if (account === null) {
+            try {
+              rmSync(accountFile, { force: true });
+            } catch {
+              throw Error("无法删除本地登录凭据，请重试退出账号");
+            }
+            return;
+          }
           if (!safeStorage.isEncryptionAvailable()) throw Error("Windows 凭据加密不可用");
           writeFileSync(accountFile + ".tmp", safeStorage.encryptString(JSON.stringify(account)));
           renameSync(accountFile + ".tmp", accountFile);
@@ -277,14 +291,54 @@ else {
       experts = createExpertService(join(data, "experts"));
       const localSkills = createLocalSkills(join(data, "skills"));
       const marketRegistry = createExpertMarketRegistry(join(data, "plugins"));
+      const skillPolicy = {
+        catalog: { max_description: 200, max_total: 12_000 },
+        disabled: new Set<string>(),
+        approvalRules: {} as Record<string, unknown>,
+        expiresAt: 0,
+      };
+      const skillCatalog = createSkillCatalog({
+        localSkills,
+        experts,
+        market: marketRegistry,
+        bundledRoots: [join(dir, "skills"), join(dir, "resources", "skills")],
+        marketRoots: [join(data, "skills", "market")],
+        policy: () => ({
+          disabled: skillPolicy.disabled,
+          approvalRules: skillPolicy.approvalRules,
+        }),
+      });
       const marketService = createExpertMarketService({
         request: connectorService.authenticatedJson,
         binary: connectorService.authenticatedBinary,
       });
-      const gateSnapshots = new Map<
-        string,
-        { allowed: boolean; reason: string; expiresAt: number; accessKind?: string }
-      >();
+      const skillMarketService = createSkillMarketService({
+        request: connectorService.authenticatedJson,
+        binary: connectorService.authenticatedBinary,
+      });
+      const connectorInstaller = createConnectorInstaller(join(data, "connectors"));
+      const connectorMarketService = createConnectorMarketService({
+        request: connectorService.authenticatedJson,
+        binary: connectorService.authenticatedBinary,
+      });
+      const connectorRuns = new Map<string, PreparedConnectorRun>();
+      const connectorVault = () => {
+        const owner = connectorService.owner();
+        if (!owner) throw Error("请先登录恩久账号");
+        if (!safeStorage.isEncryptionAvailable()) throw Error("Windows 凭据加密不可用");
+        return createConnectorVault({
+          root: join(data, "connectors"),
+          owner,
+          protect: (value) => safeStorage.encryptString(value),
+          unprotect: (value) => safeStorage.decryptString(value),
+        });
+      };
+      const connectorRuntime = createConnectorRuntime({
+        installer: connectorInstaller,
+        market: connectorMarketService,
+        vault: connectorVault,
+      });
+      const gateSnapshots = new Map<string, MarketGate>();
       const gateFile = join(data, "plugins", "expert-market-gates.json");
       try {
         if (existsSync(gateFile)) {
@@ -296,7 +350,7 @@ else {
             gateSnapshots.set(bundle, {
               allowed: value.allowed === true,
               reason: typeof value.reason === "string" ? value.reason : "",
-              expiresAt: Number(value.expiresAt) || 0,
+              expiresAt: clampGateExpiry(Number(value.expiresAt) || 0),
               accessKind: typeof value.accessKind === "string" ? value.accessKind : undefined,
             });
           }
@@ -328,6 +382,36 @@ else {
       const publish = () => {
         if (win && !win.isDestroyed()) win.webContents.send("changed");
       };
+      let skillPolicyLoading: Promise<typeof skillPolicy> | undefined;
+      async function refreshSkillPolicy(force = false): Promise<typeof skillPolicy> {
+        if (!force && skillPolicy.expiresAt > Date.now()) return skillPolicy;
+        if (skillPolicyLoading) return skillPolicyLoading;
+        skillPolicyLoading = (async () => {
+          try {
+            const config = await skillMarketService.config();
+            const previous = JSON.stringify({
+              disabled: [...skillPolicy.disabled],
+              rules: skillPolicy.approvalRules,
+              catalog: skillPolicy.catalog,
+            });
+            skillPolicy.catalog = config.catalog;
+            skillPolicy.disabled = new Set(config.disabled);
+            skillPolicy.approvalRules = config.approval_rules ?? {};
+            skillPolicy.expiresAt = Date.now() + 5 * 60_000;
+            if (previous !== JSON.stringify({
+              disabled: [...skillPolicy.disabled],
+              rules: skillPolicy.approvalRules,
+              catalog: skillPolicy.catalog,
+            })) publish();
+          } catch {
+            skillPolicy.expiresAt = Date.now() + 60_000;
+          }
+          return skillPolicy;
+        })().finally(() => {
+          skillPolicyLoading = undefined;
+        });
+        return skillPolicyLoading;
+      }
       engine = createAgentEngine({
         data,
         documents: app.getPath("documents"),
@@ -337,6 +421,30 @@ else {
         legacyConnectors: false,
         drafts: experts,
         localSkills,
+        skills: (context) => skillCatalog.list(context),
+        skillConfig: () => ({
+          maxDescription: skillPolicy.catalog.max_description,
+          maxTotal: skillPolicy.catalog.max_total,
+        }),
+        connectorTool: async (run, binding, args, signal) => {
+          const prepared = connectorRuns.get(run);
+          if (!prepared) throw Error("连接器运行时已结束");
+          return prepared.call(binding.name, args, signal);
+        },
+        connectorReconnect: async (_run, slug) => {
+          const started = await connectorRuntime.beginOAuth(slug);
+          await shell.openExternal(started.url);
+          const until = Date.now() + 120_000;
+          while (Date.now() < until) {
+            const attempt = await connectorRuntime.finishOAuth(slug, started.id);
+            if (attempt.status === "completed")
+              return "连接器已重新连接，请只重试原失败操作一次。";
+            if (attempt.status === "failed" || attempt.status === "cancelled" || attempt.status === "expired")
+              throw Error("连接器重新授权未完成：" + attempt.status);
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+          throw Error("连接器重新授权超时，请稍后重试");
+        },
         memory: () => memory.get(),
         changed: () => {
           notification ??= setTimeout(() => {
@@ -346,6 +454,8 @@ else {
           update?.engineChanged();
         },
         finished: (task) => {
+          void connectorRuns.get(task.id)?.close();
+          connectorRuns.delete(task.id);
           if (schedules?.isScheduled(task.id)) requestScheduleTick();
           else notifier?.notify(task);
         },
@@ -357,7 +467,10 @@ else {
         localSkills,
         true,
         () => marketRegistry.list(),
+        () => skillCatalog.list().filter((entry) =>
+          entry.source === "market" || entry.source === "project" || entry.source === "bundled"),
       );
+      void refreshSkillPolicy().catch(() => undefined);
       const projects = engine.projects!;
       const usage = await storageUsage(data);
       const askRoot = join(data, "ask-space");
@@ -394,7 +507,7 @@ else {
           return fn(...(args as T));
         });
       }
-      handle("agents", () => summaries.filter((item) => builtinIds.has(item.id)));
+      handle("agents", () => []);
       function mayReadSession(id: string) {
         const owner = engine.store.connectorOwner(id);
         return !owner || owner === connectorService.owner();
@@ -432,6 +545,74 @@ else {
       handle("connectorTest", (id: string) => connectorService.test(id));
       handle("connectorRepositories", (id: string) => connectorService.repositories(id));
       handle("connectorDocument", (id: string, repository: string) => connectorService.document(id, repository));
+      const connectorRows = () =>
+        connectorInstaller.list().map((item) => ({
+          slug: item.slug,
+          name: item.plugin.name,
+          version: item.version,
+          enabled: item.enabled,
+          installedAt: item.installedAt,
+          displayName: item.plugin.displayName,
+          description: item.plugin.description,
+          category: item.plugin.category,
+          authType: item.plugin.auth.type,
+          mcpUrl: item.plugin.mcpUrl,
+          status: (() => {
+            try {
+              return connectorRuntime.status(item.slug);
+            } catch {
+              return "未登录";
+            }
+          })(),
+        }));
+      handle("connectorPlugins", () => connectorRows());
+      handle("connectorMarket", (params?: Parameters<typeof connectorMarketService.list>[0]) =>
+        connectorMarketService.list(params),
+      );
+      handle("connectorMarketDetail", (slug: string) => connectorMarketService.detail(slug));
+      handle("connectorMarketConfig", () => connectorMarketService.config());
+      handle("connectorMarketInstall", async (slug: string, version?: string) => {
+        const owner = connectorService.owner();
+        const installed = await connectorRuntime.install(String(slug), version ? String(version) : "");
+        if (owner && owner === connectorService.owner()) {
+          await connectorMarketService.report(installed.slug, { version: installed.version, deviceId })
+            .catch(() => undefined);
+        }
+        return connectorRows();
+      });
+      handle("connectorMarketUninstall", async (slug: string) => {
+        const owner = connectorService.owner();
+        const removed = await connectorRuntime.uninstall(String(slug));
+        if (removed && owner && owner === connectorService.owner()) {
+          await connectorMarketService.report(removed.slug, { version: removed.version, deviceId, uninstall: true })
+            .catch(() => undefined);
+        }
+        return connectorRows();
+      });
+      handle("connectorMarketEnable", (slug: string, enabled: boolean) => {
+        connectorRuntime.setEnabled(String(slug), Boolean(enabled));
+        return connectorRows();
+      });
+      handle("connectorOAuthStart", async (slug: string) => {
+        const started = await connectorRuntime.beginOAuth(String(slug));
+        await shell.openExternal(started.url);
+        return started;
+      });
+      handle("connectorOAuthAttempt", (slug: string, id: string) =>
+        connectorRuntime.finishOAuth(String(slug), String(id)),
+      );
+      handle("connectorOAuthDisconnect", (slug: string) =>
+        connectorRuntime.disconnect(String(slug)),
+      );
+      handle("connectorApiKey", (slug: string, key: string) => {
+        if (typeof key !== "string" || !key.trim() || key.length > 4096)
+          throw Error("连接器 API Key 无效");
+        const installed = connectorInstaller.get(String(slug));
+        if (!installed) throw Error("连接器未安装");
+        if (installed.plugin.auth.type !== "api-key")
+          throw Error("该连接器不使用 API Key");
+        connectorVault().setApiKey(installed.slug, key.trim());
+      });
       const plaza = createPlazaService({
         request: connectorService.authenticatedJson,
         binary: connectorService.authenticatedBinary,
@@ -525,7 +706,10 @@ else {
         });
         return r.canceled ? undefined : engine.workspace(r.filePaths[0]);
       });
-      handle("capabilities", () => capabilities.catalog());
+      handle("capabilities", () => {
+        void refreshSkillPolicy();
+        return capabilities.catalog();
+      });
       handle("setExpertHired", (id: string, hired: boolean) =>
         capabilities.setHired(String(id), hired === true),
       );
@@ -535,11 +719,10 @@ else {
         expires_at?: string;
         access_kind?: string;
       }) {
-        const parsed = access.expires_at ? Date.parse(access.expires_at) : NaN;
         gateSnapshots.set(bundle, {
           allowed: Boolean(access.allowed),
           reason: String(access.reason ?? ""),
-          expiresAt: Number.isFinite(parsed) && parsed > Date.now() ? parsed : Date.now() + 5 * 60_000,
+          expiresAt: gateExpiry(access.expires_at),
           accessKind: typeof access.access_kind === "string" ? access.access_kind : undefined,
         });
         persistMarketGates();
@@ -699,6 +882,79 @@ else {
         pendingShareCode = "";
         return code;
       });
+      const skillMarketRoot = join(data, "skills", "market");
+      function installedSkillMarket() {
+        if (!existsSync(skillMarketRoot)) return [] as Array<{ slug: string; version: string }>;
+        const rows: Array<{ slug: string; version: string }> = [];
+        for (const item of readdirSync(skillMarketRoot, { withFileTypes: true })) {
+          if (!item.isDirectory() || item.name.startsWith(".")) continue;
+          for (const version of readdirSync(join(skillMarketRoot, item.name), { withFileTypes: true })) {
+            if (version.isDirectory() && !version.name.startsWith("."))
+              rows.push({ slug: item.name, version: version.name });
+          }
+        }
+        return rows;
+      }
+      handle("skillMarketList", (params: Record<string, unknown> = {}) => {
+        void refreshSkillPolicy();
+        return skillMarketService.list({
+          q: typeof params.q === "string" ? params.q : "",
+          category: typeof params.category === "string" ? params.category : "",
+          sort: typeof params.sort === "string" ? params.sort : "updated",
+          page: Number(params.page) || 1,
+          page_size: Number(params.page_size) || 20,
+        });
+      });
+      handle("skillMarketDetail", (slug: string) => skillMarketService.detail(String(slug)));
+      handle("skillMarketConfig", async () => {
+        const policy = await refreshSkillPolicy(true);
+        return {
+          catalog: policy.catalog,
+          disabled: [...policy.disabled],
+          approval_rules: policy.approvalRules,
+        };
+      });
+      handle("skillMarketStatus", () => installedSkillMarket());
+      handle("skillMarketInstall", async (slug: string, version?: string, approved = false) => {
+        const policy = await refreshSkillPolicy();
+        const clean = String(slug);
+        if (policy.disabled.has(clean)) throw Error("该技能已被管理员停用");
+        if (policy.approvalRules[clean] && approved !== true)
+          throw Error("该技能需要审批后才能安装");
+        const detail = await skillMarketService.detail(clean);
+        const target = String(version || detail.latest_version || "");
+        const meta = detail.versions.find((item) => item.semver === target) ?? detail.versions[0];
+        if (!meta) throw Error("技能没有可安装的版本");
+        const { bytes } = await skillMarketService.download(detail.slug, meta.semver);
+        const installed = await installSkillZip({
+          bytes,
+          root: skillMarketRoot,
+          slug: detail.slug,
+          version: meta.semver,
+        });
+        await skillMarketService.report(detail.slug, {
+          version: meta.semver,
+          deviceId,
+        }).catch(() => undefined);
+        publish();
+        return { slug: detail.slug, version: meta.semver, entry: installed };
+      });
+      handle("skillMarketUninstall", async (slug: string, version: string) => {
+        const clean = String(slug);
+        if (!/^[a-z][a-z0-9-]{2,48}$/.test(clean)) throw Error("技能标识无效");
+        const targetVersion = String(version);
+        if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(targetVersion)) throw Error("技能版本无效");
+        const target = join(skillMarketRoot, clean, targetVersion);
+        if (!existsSync(target)) return { slug: clean, version: targetVersion };
+        rmSync(target, { recursive: true, force: true });
+        await skillMarketService.report(clean, {
+          version: targetVersion,
+          deviceId,
+          uninstall: true,
+        }).catch(() => undefined);
+        publish();
+        return { slug: clean, version: targetVersion };
+      });
       handle("expertMarketPublish", async (id: string, version?: string, changelog?: string) => {
         const expertId = String(id);
         const targetVersion = String(version || "1.0.0");
@@ -716,29 +972,32 @@ else {
           repeated: result.repeated,
         };
       });
-      handle("startExpertCreation", async (message: string) => {
-        if (typeof message !== "string" || !message.trim()) throw Error("请输入专家需求");
-        const draft = experts.createDraft();
+      async function startCreation(message: string, service: typeof experts) {
+        if (typeof message !== "string" || !message.trim()) throw Error("请输入创建需求");
+        const draft = service.createDraft();
         try {
           await startTask({ requestId: randomUUID(), mode: "ask", agentId: builderId,
             builderDraftId: draft.id, prompt: message, bases: [] });
         } catch (error) {
-          if (!experts.getDraft(draft.id).sessionId) experts.discardCreation(draft);
+          if (!service.getDraft(draft.id).sessionId) service.discardCreation(draft);
           throw error;
         }
-        return experts.getDraft(draft.id);
-      });
+        return service.getDraft(draft.id);
+      }
+      handle("startExpertCreation", (message: string) => startCreation(message, experts));
+      handle("startSkillCreation", (message: string) => startCreation(message, localSkills));
       handle("sessionDraft", (id: string, session: string) => {
         if (!session || !mayReadSession(session)) return undefined;
         return draftsFor(id).sessionDraft(id, session);
       });
       handle("discardExpertCreation", (input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">) => {
-        if (!input || !/^custom-[a-f0-9]{8}$/.test(input.id) || !Number.isSafeInteger(input.revision))
-          throw Error("专家创建记录无效");
+        if (!input || !/^(?:custom|skill)-[a-f0-9]{8}$/.test(input.id) || !Number.isSafeInteger(input.revision))
+          throw Error("创建记录无效");
         if (engine.active?.expert?.draftId === input.id) throw Error("请等待本轮任务结束");
         if (input.sessionId && !mayReadSession(input.sessionId)) throw Error("当前账号无权操作该会话");
-        const draft = experts.getDraft(input.id);
-        experts.discardCreation(input);
+        const service = draftsFor(input.id);
+        const draft = service.getDraft(input.id);
+        service.discardCreation(input);
         if (draft.sessionId) {
           const turn = engine.store.db.prepare(
             "SELECT id FROM runs WHERE session=? AND draftId=? AND trial=0 ORDER BY rowid DESC LIMIT 1",
@@ -747,7 +1006,6 @@ else {
         }
       });
       handle("createSkillDraft", () => localSkills.createDraft());
-      handle("editSkillDraft", (id: string) => localSkills.createDraftFromVersion(String(id)));
       handle("skillPackage", async (action: string, id?: string) => {
         if (action === "import" || action === "import-directory") {
           const picked = await dialog.showOpenDialog(win, {
@@ -835,10 +1093,6 @@ else {
           throw Error("独立技能不能包含其他技能");
         for (const ref of draft.skillRefs ?? []) {
           if (!localSkills.isInstalled(ref.id)) throw Error("引用技能未安装：" + ref.id);
-          const dependency = localSkills.versionManifest(ref.id, ref.version);
-          if (dependency.tools.some((tool) => !draft.tools.includes(tool)) ||
-              dependency.connectors.some((connector) => !draft.connectors.includes(connector)))
-            throw Error("专家缺少技能所需的工具或连接器：" + dependency.name);
         }
         const result = service.enableDraft(value.id, Number(value.revision));
         if (skill) localSkills.setInstalled(value.id, true);
@@ -857,6 +1111,63 @@ else {
         }
         return { draft: result.draft, catalog: capabilities.catalog() };
       });
+      async function prepareConnectorRun(input: Start) {
+        if (!input.connectorSelections?.length) return undefined;
+        if (input.builderDraftId || input.trialDraftId || input.trialSkillDraftId)
+          throw Error("创建和试运行不能使用连接器");
+        return connectorRuntime.prepareRun(
+          input.connectorSelections.map((item) => ({
+            slug: item.slug,
+            tools: item.tools ?? [],
+          })),
+        );
+      }
+
+      function connectorRunFields(prepared?: PreparedConnectorRun) {
+        if (!prepared) return {};
+        const status = new Map(
+          prepared.status().map((item) => [item.slug, item]),
+        );
+        for (const item of connectorInstaller.list()) {
+          if (status.has(item.slug)) continue;
+          let value = "未登录";
+          try {
+            value = connectorRuntime.status(item.slug);
+          } catch {}
+          status.set(item.slug, {
+            slug: item.slug,
+            name: item.plugin.displayName,
+            status: value,
+          });
+        }
+        return {
+          connectorTools: [
+            ...prepared.tools.map((tool) => ({
+              name: tool.name,
+              connectorSlug: tool.connectorSlug,
+              toolName: tool.toolName,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+              requiresApproval: tool.requiresApproval,
+            })),
+            {
+              name: "connector_reconnect",
+              connectorSlug: "",
+              toolName: "reconnect",
+              requiresApproval: false,
+            },
+          ],
+          connectorStatus:
+            "<connector-status>\n" +
+            [...status.values()]
+              .map((item) => item.slug + " " + item.name + ": " + item.status)
+              .join("\n") +
+            "\n" +
+            "For an upstream authentication failure only, call connector_reconnect with the connector slug, then retry the original failed operation once. Do not reconnect on network errors, timeouts, 5xx, disabled connectors, or business permission errors.\n" +
+            "</connector-status>",
+        };
+      }
+
       async function startTask(input: Start, scheduled?: ScheduledExecution) {
         if (input.session && !mayReadSession(input.session)) throw Error("当前恩久账号无权打开此会话");
         input = {...input, projectId: engine.store.projectFor(input)};
@@ -939,12 +1250,8 @@ else {
             throw Error("草稿已更新，请刷新后再试运行");
           if (!input.workspace)
             throw Error("请选择存放测试材料的文件夹后再试运行");
-          const skills = input.skills ?? [
-            ...draft.builtinSkills,
-            ...draft.skills.map((skill) => skill.id),
-          ];
+          const skills = input.skills ?? draft.skills.map((skill) => skill.id);
           const connectors = managed ? ["github"] : input.connectors ?? draft.connectors;
-          requireCustomConnectors(draft.connectors, managed ? connectors : undefined);
           const resolved = experts.resolveDraft(draft.id);
           return engine.start(
             {
@@ -989,20 +1296,58 @@ else {
         if (before && requested && before.agentId !== requested &&
             (before.agentId === builderId || requested === builderId))
           throw Error("专家创建会话不能切换助手");
-        const expertId = requested ?? before?.agentId ?? "general";
+        const expertId = requested ?? before?.agentId;
+        if (!expertId) {
+          const spec = {
+            id: "",
+            name: "通用任务",
+            prompt:
+              "你是恩久桌面工作台的通用任务助手。按用户要求直接完成任务；需要资料时使用本轮可用工具，无法确认的信息要明确说明，不要声称拥有未授权的能力。",
+            tools: [],
+            limits: { timeoutSeconds: 900, maxToolCalls: 48 },
+          };
+          const workspace = input.workspace || askWorkspace;
+          const prepared = await prepareConnectorRun(input);
+          try {
+            const run = engine.start(
+              {
+                ...input,
+                ...connectorRunFields(prepared),
+                agentId: "",
+                expertId: undefined,
+                expertVersion: "",
+                expertKind: "builtin",
+                skills: input.skills,
+                connectors: managed ? ["github"] : input.connectors,
+                trial: false,
+                mode,
+                workspace,
+                fileAccess:
+                  !!input.projectId ||
+                  engine.store.workspaceKind(workspace) !== "ask",
+              },
+              { spec, version: "", kind: "builtin" },
+              managed,
+              scheduled,
+              knowledge,
+            );
+            if (prepared) connectorRuns.set(run, prepared);
+            return run;
+          } catch (error) {
+            await prepared?.close();
+            throw error;
+          }
+        }
         const switching = Boolean(before && requested && before.agentId !== expertId);
-        const builtin = builtinIds.has(expertId) ? agent(expertId) : undefined;
-        const enabled = builtin
-          ? undefined
-          : experts
-              .listEnabled()
-              .find((item) => item.manifest.id === expertId);
-        const market = builtin || enabled
+        const enabled = experts
+          .listEnabled()
+          .find((item) => item.manifest.id === expertId);
+        const market = enabled
           ? undefined
           : marketRegistry.list().find((item) => item.id === expertId);
-        if (!builtin && !enabled && !market)
+        if (!enabled && !market)
           throw Error("专家不存在或未安装");
-        let version = builtin ? "1" : enabled ? enabled.version : market!.version;
+        let version = enabled ? enabled.version : market!.version;
         if (input.session && !switching) {
           const bound = engine.store.sessionExpertVersion({
             ...input,
@@ -1019,17 +1364,14 @@ else {
         }
         const skills =
           input.skills ??
-          (input.session || builtin
+          (input.session
             ? undefined
             : enabled
-              ? [
-                  ...enabled.manifest.builtinSkills,
-                  ...enabled.manifest.skills.map((skill) => skill.id),
-                ]
+              ? enabled.manifest.skills.map((skill) => skill.id)
               : market!.skills.map((skill) => skill.id));
         const connectors =
           (managed ? ["github"] : input.connectors) ??
-          (input.session || builtin
+          (input.session
             ? undefined
             : enabled
               ? enabled.manifest.connectors
@@ -1038,60 +1380,54 @@ else {
           throw Error("该专家已解聘，请先在能力扩展中重新聘用");
         if (market) {
           let gate = gateSnapshots.get(market.bundle);
-          if (!gate || gate.expiresAt <= Date.now()) {
+          if (needsAuthorize(gate)) {
             try {
-              const checked = await marketService.authorize(market.bundle);
+              const checked = await marketService.authorize(market.bundle, deviceId);
               rememberMarketGate(market.bundle, checked);
-              gate = gateSnapshots.get(market.bundle) ?? gate;
-            } catch (error) {
-              if (!gate) throw error;
+              gate = gateSnapshots.get(market.bundle);
+            } catch {
+              throw Error("无法确认专家「" + market.name + "」的授权状态，请检查网络后重试");
             }
           }
-          if (!gate)
-            throw Error("无法确认专家「" + market.name + "」的授权状态，请检查网络后重试");
-          if (!gate.allowed)
-            throw Error("专家「" + market.name + "」暂不可用：" + (gate.reason || "授权已失效"));
+          if (!gateAllows(gate))
+            throw Error("专家「" + market.name + "」暂不可用：" + (gate?.reason || "授权已失效"));
         }
         const resolved = enabled
           ? experts.resolveExpert(expertId, version)
-          : market
-            ? (() => {
-                const item = marketRegistry.resolve(market.id, version);
-                return {
-                  version: item.version,
-                  instructions: item.agentMd,
-                  dir: item.dir,
-                  promptPath: item.promptPath,
-                  skills: Object.fromEntries(item.skills.map((skill) => [skill.id, skill])),
-                  skillTools: Object.fromEntries(item.skills.map((skill) => [skill.id, skill.tools])),
-                  resources: item.resources,
-                  manifest: {
-                    name: item.name,
-                    description: item.description,
-                    connectors: item.connectors,
-                    tools: item.tools,
-                    limits: item.limits,
-                    skillRefs: item.skillRefs,
-                    builtinSkills: [] as string[],
-                  },
-                };
-              })()
-            : undefined;
-        if (resolved) requireCustomConnectors(resolved.manifest.connectors, managed ? connectors : undefined);
-        const spec = builtin ?? {
+          : (() => {
+              const item = marketRegistry.resolve(market!.id, version);
+              return {
+                version: item.version,
+                instructions: item.agentMd,
+                dir: item.dir,
+                promptPath: item.promptPath,
+                skills: Object.fromEntries(item.skills.map((skill) => [skill.id, skill])),
+                skillTools: Object.fromEntries(item.skills.map((skill) => [skill.id, skill.tools])),
+                resources: item.resources,
+                manifest: {
+                  name: item.name,
+                  description: item.description,
+                  connectors: item.connectors,
+                  tools: item.tools,
+                  limits: item.limits,
+                  skillRefs: item.skillRefs,
+                },
+              };
+            })();
+        const spec = {
           id: expertId,
-          name: resolved!.manifest.name,
-          prompt: resolved!.instructions,
-          tools: resolved!.manifest.tools,
-          limits: resolved!.manifest.limits,
+          name: resolved.manifest.name,
+          prompt: resolved.instructions,
+          tools: resolved.manifest.tools,
+          limits: resolved.manifest.limits,
         };
-        version = resolved?.version ?? version;
+        version = resolved.version;
         const usesFiles = spec.tools.some((tool) =>
           fileToolNames.includes(tool),
         );
         const workspace =
           input.workspace ||
-          (input.projectId || (expertId !== "quote-review" && spec.tools.some(tool => tool === "create_report" || tool === "create_word_report")) || mode === "ask" || ((managed || scheduled || knowledge) && expertId !== "quote-review") || !usesFiles
+          (input.projectId || spec.tools.some(tool => tool === "create_report" || tool === "create_word_report") || mode === "ask" || managed || scheduled || knowledge || !usesFiles
             ? askWorkspace
             : undefined);
         if (!workspace)
@@ -1101,64 +1437,62 @@ else {
             ? capabilities.catalog().experts.find((item) => item.id === before.agentId)?.name ??
               before.agentId
             : "";
-        const promptPath = resolved && "promptPath" in resolved ? resolved.promptPath : undefined;
-        const pluginPath = market
-          ? market.dir
-          : resolved && "dir" in resolved
-            ? resolved.dir
-            : undefined;
+        const promptPath = "promptPath" in resolved ? resolved.promptPath : undefined;
+        const pluginPath = market ? market.dir : resolved.dir;
         const selection = {
           id: expertId,
           name: spec.name,
-          marketplace: market ? "experts" : enabled ? "my-experts" : "builtin",
+          marketplace: market ? "experts" : "my-experts",
           pluginPath,
           promptFile: promptPath,
-          prompt: resolved?.instructions ?? spec.prompt,
+          prompt: resolved.instructions,
           previous:
             switching && before
               ? { id: before.agentId, name: previousName }
               : undefined,
         };
-        const context = resolved
-          ? {
-              spec,
-              version,
-              kind: "custom" as const,
-              selection,
-              skillRefs: resolved.manifest.skillRefs,
-              skillDocs: resolved.skills,
-              skillTools: resolved.skillTools,
-              resources: resolved.resources,
-              resourceFile: (name: string) =>
-                market
-                  ? marketRegistry.resourceFile(market.id, name, version)
-                  : experts.resourceFile(expertId, name, version).path,
-            }
-          : {
-              spec,
-              version: "1",
-              kind: "builtin" as const,
-              selection,
-            };
-        return engine.start(
-          {
-            ...input,
-            agentId: expertId,
-            expertId,
-            expertVersion: context.version,
-            expertKind: context.kind,
-            skills,
-            connectors,
-            trial: false,
-            mode,
-            workspace,
-            fileAccess: !!input.projectId || engine.store.workspaceKind(workspace) !== "ask",
-          },
-          context,
-          managed,
-          scheduled,
-          knowledge,
-        );
+        const context = {
+          spec,
+          version,
+          kind: "custom" as const,
+          selection,
+          skillRefs: resolved.manifest.skillRefs,
+          skillDocs: resolved.skills,
+          skillTools: resolved.skillTools,
+          resources: resolved.resources,
+          resourceFile: (name: string) =>
+            market
+              ? marketRegistry.resourceFile(market.id, name, version)
+              : experts.resourceFile(expertId, name, version).path,
+        };
+        const prepared = await prepareConnectorRun(input);
+        try {
+          const run = engine.start(
+            {
+              ...input,
+              ...connectorRunFields(prepared),
+              agentId: expertId,
+              expertId,
+              expertVersion: context.version,
+              expertKind: context.kind,
+              skills,
+              connectors,
+              trial: false,
+              mode,
+              workspace,
+              fileAccess: !!input.projectId || engine.store.workspaceKind(workspace) !== "ask",
+            },
+            context,
+            managed,
+            scheduled,
+            knowledge,
+          );
+          if (prepared) connectorRuns.set(run, prepared);
+          return run;
+        } catch (error) {
+          await prepared?.close();
+          throw error;
+        }
       }
       handle("start", (input: Start) => startTask(input));
 
@@ -1166,14 +1500,11 @@ else {
         const expert = capabilities.catalog().experts.find((item) => item.id === draft.expertId);
         if (!expert) throw Error("定时计划引用的专家不存在");
         if (!expert.hired) throw Error("专家「" + expert.name + "」已解聘，请重新聘用后恢复计划");
-        if (draft.expertId === "web") throw Error("网页助手不能用于定时工作");
         if (draft.projectId) {
           try { projects.ready(draft.projectId); } catch (error) { throw new ScheduleAuthorizationError(String(error)); }
         }
         if (draft.workspace && engine.store.workspaceKind(draft.workspace) !== "files")
           throw Error("请选择有效的本地资料文件夹");
-        if (draft.expertId === "quote-review" && !draft.workspace && !draft.projectId)
-          throw Error("报价审核助手需要资料文件夹");
         for (const key of draft.skills) {
           const parsed = parseSkillKey(key);
           if (!parsed) continue;

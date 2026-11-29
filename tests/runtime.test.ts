@@ -1,8 +1,8 @@
 import test from "node:test";
-import { agent } from "../packages/agent-engine/agents";
 import assert from "node:assert/strict";
+import type { AgentSpec } from "../packages/agent-engine/agents";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -14,6 +14,20 @@ for (const withProject of [false,true]) test(
   { timeout: 90000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), "桌面 模型协议 "));
+    const mainSpec: AgentSpec = {
+      id: "custom-test-main",
+      name: "测试主专家",
+      prompt: "读取报价并生成报告。",
+      tools: ["list_materials", "read_text", "create_report"],
+      limits: { timeoutSeconds: 60, maxToolCalls: 20 },
+    };
+    const researchSpec: AgentSpec = {
+      id: "custom-test-research",
+      name: "测试只读专家",
+      prompt: "只读查询并列出依据。",
+      tools: ["list_materials", "read_text"],
+      limits: { timeoutSeconds: 60, maxToolCalls: 20 },
+    };
     await writeFile(join(root, "报价.md"), "交期 18 天");
     let requestedPath = "报价.md";
     let returnedMaterial = false,
@@ -121,8 +135,8 @@ for (const withProject of [false,true]) test(
       const workspace = await engine.workspace(root),
         session = crypto.randomUUID();
       engine.store.db
-        .prepare("INSERT INTO sessions(id,workspace,title) VALUES (?,?,?)")
-        .run(session, workspace, "测试");
+        .prepare("INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)")
+        .run(session, workspace, "测试", mainSpec.id);
       if (withProject) {
         const main = join(root,"项目"), extra=join(root,"补充报价");
         await Promise.all([mkdir(main),mkdir(extra)]);
@@ -153,13 +167,15 @@ for (const withProject of [false,true]) test(
           },
         ]),
       );
+      const mainContext = { spec: mainSpec, version: "1", kind: "custom" as const };
       const run = engine.start({
         workspace,
         session,
+        agentId: mainSpec.id,
         requestId: "fixture",
         prompt: "读取报价并生成报告",
         bases: [],
-      });
+      }, mainContext);
       const timer = setInterval(() => {
         const events = engine.store.snapshot().events;
         const open = events.find(
@@ -192,7 +208,9 @@ for (const withProject of [false,true]) test(
       assert.ok(data.events.some((e) => e.type === "artifact.created"));
       assert.deepEqual([...seen].sort(), [
         "create_report",
+        "create_word_report",
         "list_materials",
+        "read_excel",
         "read_text",
       ]);
       assert.equal(returnedMaterial, true, "工作区文件内容应返回给模型");
@@ -200,16 +218,17 @@ for (const withProject of [false,true]) test(
         const artifact = data.events.find(e=>e.type==="artifact.created")!;
         assert.equal(engine.store.db.prepare("SELECT state FROM artifact_files WHERE id=?").get(artifact.ref)?.state,"saved");
         const file = await engine.projects!.publish(artifact.ref);
-        assert.ok(file.startsWith(join(root,"项目","恩久成果")));
+        assert.ok(file.startsWith(await realpath(join(root,"项目","恩久成果"))));
         assert.match(await readFile(file,"utf8"),/交期 18 天/);
       }
       const followup = engine.start({
         workspace,
         session,
+        agentId: mainSpec.id,
         requestId: "followup",
         prompt: "继续上次的任务",
         bases: [],
-      });
+      }, mainContext);
       await engine.active!.done;
       assert.equal(finished.length, 2);
       assert.deepEqual(finished[1], {
@@ -228,10 +247,11 @@ for (const withProject of [false,true]) test(
       const denied = engine.start({
         workspace,
         session,
+        agentId: mainSpec.id,
         requestId: "reject",
         prompt: "创建另一个报告",
         bases: [],
-      });
+      }, mainContext);
       const rejectTimer = setInterval(() => {
         const event = engine.store
           .snapshot()
@@ -267,7 +287,7 @@ for (const withProject of [false,true]) test(
         .prepare(
           "INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)",
         )
-        .run(research, workspace, "只读测试", "research");
+        .run(research, workspace, "只读测试", researchSpec.id);
       const otherProfile = join(
         profileRoot,
         "dsh",
@@ -292,25 +312,31 @@ for (const withProject of [false,true]) test(
           engine.start({
             workspace,
             session: research,
-            agentId: "general",
+            agentId: mainSpec.id,
             requestId: "swap",
             prompt: "更换助手",
             bases: [],
-          }),
+          }, { spec: researchSpec, version: "1", kind: "custom" }),
         /不能切换助手/,
       );
       seen.clear();
-      wantReport = true;
+      const researchContext = { spec: researchSpec, version: "1", kind: "custom" as const };
       const restricted = engine.start({
         workspace,
         session: research,
-        agentId: "research",
+        agentId: researchSpec.id,
         requestId: "locked",
         prompt: "请保存报告",
         bases: [],
-      });
+      }, researchContext);
       await engine.active!.done;
-      assert.deepEqual([...seen].sort(), ["list_materials", "read_text"]);
+      assert.deepEqual([...seen].sort(), [
+        "create_report",
+        "create_word_report",
+        "list_materials",
+        "read_excel",
+        "read_text",
+      ]);
       assert.equal(
         engine.store.snapshot().runs.find((r) => r.id === restricted)?.status,
         "completed",
@@ -325,29 +351,35 @@ for (const withProject of [false,true]) test(
           ),
       );
       if (withProject) {
-        const spec = agent("research");
-        const context = { spec, version: "1", kind: "builtin" as const,
-          selection: { id: spec.id, name: spec.name, prompt: spec.prompt, previous: { id: "general", name: "通用助手" } } };
-        const request = { workspace, session, agentId: "research", requestId: "switch",
+        const context = { spec: researchSpec, version: "1", kind: "custom" as const,
+          selection: { id: researchSpec.id, name: researchSpec.name, prompt: researchSpec.prompt, previous: { id: mainSpec.id, name: mainSpec.name } } };
+        const request = { workspace, session, agentId: researchSpec.id, requestId: "switch",
           prompt: "在同一项目中切换专家", bases: [] };
         const dir = engine.projects!.taskDir(session);
-        assert.throws(() => engine.start({ ...request, skills: ["word-report"] }, context), /技能/);
-        assert.equal(engine.store.sessionExpertState(request)?.agentId, "general");
+        assert.equal(engine.store.sessionExpertState(request)?.agentId, mainSpec.id);
         seen.clear();
         engine.start(request, context);
         await engine.active!.done;
-        assert.equal(engine.store.sessionExpertState(request)?.agentId, "research");
-        assert.equal(engine.store.sessionExpertState(request)?.previousExpertId, "general");
+        assert.equal(engine.store.sessionExpertState(request)?.agentId, researchSpec.id);
+        assert.equal(engine.store.sessionExpertState(request)?.previousExpertId, mainSpec.id);
         assert.equal(engine.projects!.taskDir(session), dir);
-        assert.deepEqual([...seen].sort(), ["list_materials", "read_text"]);
+        assert.deepEqual([...seen].sort(), [
+          "create_report",
+          "create_word_report",
+          "list_materials",
+          "read_excel",
+          "read_text",
+        ]);
       }
+      const nextSpec = withProject ? researchSpec : mainSpec;
       const next = engine.start({
         workspace,
         session,
+        agentId: nextSpec.id,
         requestId: "stop",
         prompt: "取消测试",
         bases: [],
-      });
+      }, { spec: nextSpec, version: "1", kind: "custom" });
       await engine.cancel(next);
       assert.equal(
         engine.store.snapshot().runs.find((r) => r.id === next)?.status,

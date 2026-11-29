@@ -21,7 +21,7 @@ import type {
   SkillReference,
 } from "../contracts";
 import { catalog } from "../dsh-tools/catalog";
-import { connectors, skills as builtinSkills } from "../capabilities";
+import { connectors } from "../capabilities";
 
 const taskTools = new Set(
   catalog
@@ -29,18 +29,7 @@ const taskTools = new Set(
       !["load_skill", "find_skills", "read_skill_resource"].includes(tool.name))
     .map((tool) => tool.name),
 );
-const builtinSkillIds = new Set(builtinSkills.map((skill) => skill.id));
 const connectorIds = new Set(connectors.map((connector) => connector.id));
-const knowledgeTools = ["knowledge_search", "search_rules", "read_rule"];
-const webTools = [
-  "web_open",
-  "web_read",
-  "web_click",
-  "web_type",
-  "web_login",
-  "web_wait_for_user",
-  "web_close",
-];
 const MAX_RESOURCE = 10 * 1024 * 1024;
 const MAX_PROMPT = 60000;
 
@@ -85,7 +74,6 @@ export interface ExpertManifest {
   tools: string[];
   connectors: string[];
   limits: { timeoutSeconds: number; maxToolCalls: number };
-  builtinSkills: string[];
   skills: ManifestSkill[];
   skillRefs?: SkillReference[];
   resources: ManifestResource[];
@@ -232,25 +220,21 @@ function defaultDraft(id: string): ExpertDraft {
     tools: ["list_materials", "read_text", "create_report"],
     connectors: [],
     limits: { timeoutSeconds: 900, maxToolCalls: 48 },
-    builtinSkills: [],
     skills: [],
     resources: [],
   };
 }
 
-function sanitizeSkills(value: unknown, expertTools: string[]): ExpertDraftSkill[] {
+function sanitizeSkills(value: unknown): ExpertDraftSkill[] {
   if (!Array.isArray(value) || value.length > 8) throw Error("技能最多 8 个");
   const ids = new Set<string>();
   return value.map((item) => {
     if (!item || typeof item !== "object") throw Error("技能格式无效");
     const row = item as Record<string, unknown>;
     const id = safeSkillId(String(row.id ?? ""));
-    if (builtinSkillIds.has(id)) throw Error("自定义技能编号不能与内置技能重复");
     if (ids.has(id)) throw Error("技能编号重复：" + id);
     ids.add(id);
     const tools = stringList(row.tools ?? [], "技能工具", 20, taskTools);
-    if (tools.some((tool) => !expertTools.includes(tool)))
-      throw Error("技能声明了专家未授权的工具：" + tools.join("、"));
     const version = text(row.version ?? "1", "技能版本", 20) || "1";
     if (!/^[0-9]+(?:\.[0-9]+){0,2}$/.test(version))
       throw Error("技能版本格式无效");
@@ -279,7 +263,6 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
     "tools",
     "connectors",
     "limits",
-    "builtinSkills",
     "skills",
     "skillRefs",
   ]);
@@ -309,30 +292,9 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
   if (patch.connectors !== undefined)
     next.connectors = stringList(patch.connectors, "连接器", 10, connectorIds);
   if (patch.limits !== undefined) next.limits = limits(patch.limits, current.limits);
-  if (patch.builtinSkills !== undefined)
-    next.builtinSkills = stringList(
-      patch.builtinSkills,
-      "内置技能",
-      8,
-      builtinSkillIds,
-    );
   if (patch.skills !== undefined)
-    next.skills = sanitizeSkills(patch.skills, next.tools);
+    next.skills = sanitizeSkills(patch.skills);
   return next;
-}
-
-function checkConnectorTools(manifest: {
-  tools: string[];
-  connectors: string[];
-}) {
-  if (manifest.tools.some((name) => name.startsWith("github_")) && !manifest.connectors.includes("github"))
-    throw Error("GitHub 工具需要声明 GitHub 连接器");
-  if (manifest.tools.some((tool) => knowledgeTools.includes(tool)) &&
-      !manifest.connectors.includes("enterprise-knowledge"))
-    throw Error("专家使用知识检索工具，但未声明“企业知识库”连接器");
-  if (manifest.tools.some((tool) => webTools.includes(tool)) &&
-      !manifest.connectors.includes("web-sites"))
-    throw Error("专家使用网页工具，但未声明“授权网页”连接器");
 }
 
 function validateSkillReferences(value: SkillReference[]) {
@@ -357,17 +319,13 @@ function validateManifest(manifest: ExpertManifest) {
   if (manifest.category !== undefined) text(manifest.category, "分类", 40);
   stringList(manifest.tools, "工具", 30, taskTools);
   stringList(manifest.connectors, "连接器", 10, connectorIds);
-  stringList(manifest.builtinSkills, "内置技能", 8, builtinSkillIds);
   limits(manifest.limits);
   const skillIds = new Set<string>();
   for (const skill of manifest.skills) {
     const id = safeSkillId(skill.id);
-    if (builtinSkillIds.has(id)) throw Error("专家技能编号与内置技能重复");
     if (skillIds.has(id)) throw Error("专家技能编号重复");
     skillIds.add(id);
     stringList(skill.tools, "技能工具", 20, taskTools);
-    if (skill.tools.some((tool) => !manifest.tools.includes(tool)))
-      throw Error("技能声明了专家未授权的工具");
     if (!/^skills\/[a-z0-9-]+\/SKILL\.md$/.test(skill.file))
       throw Error("专家技能路径无效");
   }
@@ -378,21 +336,12 @@ function validateManifest(manifest: ExpertManifest) {
     if (!["docx", "text"].includes(resource.kind))
       throw Error("专家资源类型无效");
   }
-  checkConnectorTools(manifest);
 }
 
 function validateForEnable(draft: ExpertDraft, skillPackage = false) {
   if (!draft.name) throw Error("请填写专家名称");
   if (!draft.description) throw Error("请填写专家简介");
   if (!draft.instructions) throw Error("请填写工作指令");
-  if (!skillPackage && !draft.tools.length) throw Error("请至少选择一个工具");
-  checkConnectorTools(draft);
-  for (const id of draft.builtinSkills) {
-    const skill = builtinSkills.find((item) => item.id === id);
-    if (!skill) throw Error("内置技能不存在：" + id);
-    if (!skill.tools.some((tool) => draft.tools.includes(tool)))
-      throw Error("内置技能与专家工具不匹配：" + skill.name);
-  }
   const promptSize =
     draft.instructions.length +
     draft.skills.reduce((sum, skill) => sum + skill.instructions.length, 0);
@@ -417,7 +366,6 @@ function manifestOf(draft: ExpertDraft, version: string): ExpertManifest {
     tools: draft.tools,
     connectors: draft.connectors,
     limits: draft.limits,
-    builtinSkills: draft.builtinSkills,
     skillRefs: draft.skillRefs,
     skills: draft.skills.map((skill) => ({
       id: skill.id,
@@ -480,7 +428,6 @@ function draftFromManifest(
     tools: manifest.tools,
     connectors: manifest.connectors,
     limits: manifest.limits,
-    builtinSkills: manifest.builtinSkills,
     skillRefs: manifest.skillRefs,
     skills,
     resources,
@@ -624,7 +571,7 @@ export function createExpertService(root: string, skillPackage = false) {
     return writeDraft(draft, state, resourceSources(draft.id));
   }
 
-  function listDrafts(): ExpertDraftSummary[] {
+  function draftRows(): ExpertDraft[] {
     return readdirSync(drafts, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
       .map((entry) => {
@@ -634,7 +581,27 @@ export function createExpertService(root: string, skillPackage = false) {
           return undefined;
         }
       })
-      .filter((draft): draft is ExpertDraft => Boolean(draft))
+      .filter((draft): draft is ExpertDraft => Boolean(draft));
+  }
+
+  function assertSkillNameAvailable(name: string, id: string) {
+    if (!skillPackage) return;
+    const normalized = name.trim().toLocaleLowerCase();
+    if (!normalized) return;
+    const conflict = [
+      ...listEnabled().map(({ manifest }) => ({ id: manifest.id, name: manifest.name })),
+      ...draftRows().map((draft) => ({ id: draft.id, name: draft.name })),
+    ].find(
+      (row) =>
+        row.id !== id &&
+        row.name.trim().toLocaleLowerCase() === normalized,
+    );
+    if (conflict)
+      throw Error("技能名称「" + name.trim() + "」已存在，请换一个名称");
+  }
+
+  function listDrafts(): ExpertDraftSummary[] {
+    return draftRows()
       .filter(
         (draft) =>
           !(
@@ -652,6 +619,7 @@ export function createExpertService(root: string, skillPackage = false) {
         updatedAt: draft.updatedAt,
         baseVersion: draft.baseVersion,
         enabledVersion: draft.enabledVersion,
+        sessionId: draft.sessionId,
       }));
   }
 
@@ -659,12 +627,12 @@ export function createExpertService(root: string, skillPackage = false) {
     let id = newId();
     while (existsSync(draftDir(id))) id = newId();
     const blank = defaultDraft(id);
-    if (skillPackage) {
-      blank.tools = [];
-      blank.builtinSkills = [];
-    }
+    if (skillPackage) blank.tools = [];
     const draft = initial ? sanitizePatch(initial.patch, blank) : blank;
-    if (initial) validateForEnable(draft, skillPackage);
+    if (initial) {
+      validateForEnable(draft, skillPackage);
+      assertSkillNameAvailable(draft.name, draft.id);
+    }
     const state: DraftState = {
       revision: draft.revision,
       generation: random(),
@@ -706,6 +674,7 @@ export function createExpertService(root: string, skillPackage = false) {
 
   function patchDraft(id: string, baseRevision: number, patch: ExpertDraftPatch, manual = false) {
     const next = previewPatch(id, baseRevision, patch, manual);
+    assertSkillNameAvailable(next.name, next.id);
     next.revision = baseRevision + 1;
     next.updatedAt = now();
     return persistDraft(next);
@@ -852,7 +821,6 @@ export function createExpertService(root: string, skillPackage = false) {
       tools: resolved.manifest.tools,
       connectors: resolved.manifest.connectors,
       limits: resolved.manifest.limits,
-      builtinSkills: resolved.manifest.builtinSkills,
       skillRefs: resolved.manifest.skillRefs,
       skills: resolved.manifest.skills.map((skill) => ({
         ...resolved.skills[skill.id],
@@ -899,6 +867,7 @@ export function createExpertService(root: string, skillPackage = false) {
     if (publishedExpert(id, draft))
       throw Error("已启用的专家仅供查看和使用");
     validateForEnable(draft, skillPackage);
+    assertSkillNameAvailable(draft.name, draft.id);
     const versionsRoot = join(library, id, "versions");
     ensure(versionsRoot);
     const versions = readdirSync(versionsRoot, { withFileTypes: true })

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createAgentEngine } from "../packages/agent-engine";
-import { defaultSkills } from "../packages/capabilities";
+
 
 test(
   "问一问在没有工作区文件权限时走无工具执行",
@@ -84,7 +84,7 @@ test(
         .prepare(
           "INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)",
         )
-        .run(session, workspace, "纯问答", "general");
+        .run(session, workspace, "纯问答", "custom-test-ask");
       const profile = join(
         root,
         "dsh",
@@ -104,18 +104,25 @@ test(
           },
         ]),
       );
+      const spec = {
+        id: "custom-test-ask",
+        name: "测试问答",
+        prompt: "你是问答测试助手。",
+        tools: [],
+        limits: { timeoutSeconds: 60, maxToolCalls: 10 },
+      };
       const runId = engine.start({
         workspace,
         session,
         mode: "ask",
-        agentId: "general",
+        agentId: spec.id,
         fileAccess: false,
-        skills: defaultSkills("general"),
+        skills: [],
         connectors: [],
         requestId: "ask-fixture",
         prompt: "不需要文件，请直接回答这个问题",
         bases: [],
-      });
+      }, { spec, version: "1", kind: "custom" });
       const deadline = setTimeout(() => void engine.cancel(runId), 60000);
       try {
         await engine.active!.done;

@@ -1,6 +1,6 @@
 import type { AgentSpec } from "../agent-engine/agents";
 import { catalog } from "../dsh-tools/catalog";
-import { connectors, skills } from "../capabilities";
+import { connectors } from "../capabilities";
 
 export const builderId = "expert-builder";
 
@@ -11,18 +11,6 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
     .filter((tool) => !retiredTool(tool.name) && tool.name !== "plaza_read_document" && !tool.name.startsWith("expert_draft_") &&
       !["load_skill", "find_skills", "read_skill_resource"].includes(tool.name))
     .map((tool) => "- " + tool.name + "：" + tool.description)
-    .join("\n");
-  const skillList = skills.filter((entry) => !entry.tools.some(retiredTool))
-    .map(
-      (skill) =>
-        "- " +
-        skill.id +
-        "（" +
-        skill.name +
-        "，工具：" +
-        skill.tools.join("、") +
-        "）",
-    )
     .join("\n");
   const connectorList = connectors.filter((entry) => !managedConnectors || entry.kind === "oauth")
     .map((connector) => "- " + connector.id + "：" + connector.name)
@@ -45,26 +33,25 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
       "5. 部分支持时，patch 只包含可行范围，桌面端会等待用户确认才保存；全部不支持时提交空 patch 和逐项评估以展示缺口。用户拒绝或未确认时，结束本轮，等待新的要求。",
       "保存成功后简要总结配置，并提示用户" + (skill ? "在输入框输入“确认安装”" : "点击“确认启用”") + "。应用完成注册前不要声称成功。",
       skill
-        ? "技能的工作方法写在 instructions，所需工具写在 tools，样例写在 samples。不要填写 skills、builtinSkills 或 skillRefs。"
-        : "builtinSkills 是已有工具分组，skills 是专家随包工作方法，skillRefs 是独立技能的版本引用。用户明确要求携带或固定使用时选择 required，其他相关技能使用 on-demand。",
+        ? "技能的工作方法写在 instructions，所需工具写在 tools，样例写在 samples。不要填写 skills 或 skillRefs。"
+        : "skills 是专家随包工作方法，skillRefs 是独立技能的版本引用。用户明确要求携带或固定使用时选择 required，其他相关技能使用 on-demand。",
       "6. 模板和样例资源由用户通过“添加模板或样例”选择，你不能修改 resources。需要模板时，在 output 或 instructions 中说明并提示用户添加。",
       "7. 生成 Word 模板支持范围：.docx 文字以及双花括号包裹的 title、date、content 占位符；导出会重新排版，不保留原模板样式。",
       managedConnectors
-        ? "8. 工具和连接器必须从下方选择。github_list_repositories、github_read_document 需要声明 github 连接器。"
-        : "8. 不得声明未注册的工具或连接器。工具必须从下面列表选择；知识检索类工具需要同时声明 enterprise-knowledge，网页工具需要 web-sites。",
+        ? "8. tools 和 connectors 只是建议，实际执行由全局工具和本轮环境决定。GitHub 工具仍需要本轮授权 github 连接器。"
+        : "8. tools 和 connectors 只是建议，实际执行由全局工具和本轮环境决定；不要把建议写成工具限制。",
       "9. 工作指令要写成可直接执行的中文步骤，明确证据、禁止补造、人工确认等边界。",
       "",
-      "可用工具：",
+      "建议工具（仅参考）：",
       tools,
       "",
-      "可用内置技能：",
-      skillList,
-      "",
-      "可用连接器：",
+      "建议连接器（仅参考）：",
       connectorList,
       "",
       "提交 patch 共用字段：name、description、category（适用行业或领域）、instructions、samples、input、output、acceptance、tools、connectors、limits。",
-      skill ? "" : "专家还可使用 builtinSkills、skills、skillRefs；skills 每项包含 id、name、version、instructions、tools。",
+      skill
+        ? "技能工具写在 tools，作为该技能自己的 allowed-tools；实际执行仍受全局工具限制。"
+        : "专家还可使用 skills、skillRefs；skills 每项包含 id、name、version、instructions、tools。",
     ].join("\n"),
     tools: ["expert_draft_get", "expert_draft_question", "expert_draft_patch"],
     limits: { timeoutSeconds: 900, maxToolCalls: 40 },

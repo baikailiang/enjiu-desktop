@@ -65,8 +65,7 @@ export function SchedulePage(props: {
   const runs = (snapshot?.runs ?? []).filter(r=>!props.projectId || plans.some(p=>p.id===r.planId));
   const defaults = snapshot?.defaults;
   const expertName = (id: string) => props.catalog?.experts.find((item) => item.id === id)?.name ?? id;
-  const base = () => ({...emptySchedule(props.catalog?.experts.find((item) => item.id === "general" && item.hired)?.id ??
-    props.catalog?.experts.find((item) => item.hired)?.id ?? "general"),projectId:props.projectId || undefined});
+  const base = () => ({...emptySchedule(props.catalog?.experts.find((item) => item.hired)?.id ?? ""),projectId:props.projectId || undefined});
   const switchTab = (item: Tab) => { setTab(item); setFilter("全部"); setDetail(undefined); setError(""); };
   const reportError = (cause: unknown) => setError(scheduleMessage(cause));
   async function act(action: () => Promise<unknown>, message?: string) {

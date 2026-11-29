@@ -38,16 +38,23 @@ test("真实 DSH 的定时执行可生成本地报告并结束，无需等待交
     settings: () => ({ model: "deepseek-v4-flash", apiKey: "fixture", enterprise: "", token: "" }) });
   try {
     const workspace = await engine.workspace(root, "ask"), session = randomUUID();
+    const spec = {
+      id: "custom-schedule-test",
+      name: "定时测试专家",
+      prompt: "生成本地简报。",
+      tools: ["create_report"],
+      limits: { timeoutSeconds: 60, maxToolCalls: 10 },
+    };
     engine.store.db.prepare("INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)")
-      .run(session, workspace, "教研动态", "general");
+      .run(session, workspace, "教研动态", spec.id);
     const profile = join(root, "dsh", workspace, session, "profiles", "sdk-minimal");
     await mkdir(profile, { recursive: true });
     await writeFile(join(profile, "cordis.patch.yml"), JSON.stringify([{
       id: "llm-deepseek", name: "@deepseek-ai/dsh-llm-deepseek-api-key",
       config: { baseURL: "http://127.0.0.1:" + address.port },
     }]));
-    const id = engine.start({ session, workspace, mode: "do", fileAccess: false, requestId: randomUUID(), prompt: "生成简报", bases: [] },
-      undefined, undefined, { intensity: "deep", owner: "teacher-user" });
+    const id = engine.start({ session, workspace, agentId: spec.id, mode: "do", fileAccess: false, requestId: randomUUID(), prompt: "生成简报", bases: [] },
+      { spec, version: "1", kind: "custom" }, undefined, { intensity: "deep", owner: "teacher-user" });
     await engine.active?.done;
     assert.equal(engine.store.snapshot().runs.find((run) => run.id === id)?.status, "completed");
     assert.equal(engine.store.connectorOwner(session), "teacher-user");

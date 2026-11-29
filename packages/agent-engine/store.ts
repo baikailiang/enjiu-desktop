@@ -40,7 +40,7 @@ export class Store {
       const add = (table: string, name: string, ddl: string) => {
         if (!column(table, name)) this.db.exec("ALTER TABLE " + table + " ADD COLUMN " + ddl);
       };
-      add("sessions", "agentId", "agentId TEXT NOT NULL DEFAULT 'general'");
+      add("sessions", "agentId", "agentId TEXT NOT NULL DEFAULT ''");
       add("sessions", "expertVersion", "expertVersion TEXT NOT NULL DEFAULT ''");
       add("sessions", "previousExpertId", "previousExpertId TEXT NOT NULL DEFAULT ''");
       add("sessions", "previousExpertVersion", "previousExpertVersion TEXT NOT NULL DEFAULT ''");
@@ -129,7 +129,7 @@ export class Store {
     return row ? String(row.title) : "";
   }
   sessionAgent(input: Start) {
-    if (!input.session) return input.agentId ?? "general";
+    if (!input.session) return input.agentId ?? "";
     const workspace = this.workspaceOf(input);
     const row = this.db
       .prepare("SELECT agentId FROM sessions WHERE id=? AND workspace=?")
@@ -209,7 +209,7 @@ export class Store {
             session,
             workspace,
             input.prompt.slice(0, 56),
-            input.agentId ?? "general",
+            input.agentId ?? "",
             input.expertVersion ?? "",
             input.trial ? 1 : 0,
           );

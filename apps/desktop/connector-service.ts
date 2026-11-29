@@ -42,7 +42,8 @@ async function fetchResponse(root: string, path: string, options: RequestInit) {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => undefined);
-    if (response.status === 401) throw Error("恩久登录已失效或账号密码有误，请重新登录");
+    if (response.status === 401)
+      throw Error(path === "/auth/login" ? "用户名或密码错误" : "恩久登录已失效，请重新登录");
     const message = typeof body?.detail === "string" ? body.detail : body?.detail?.message;
     throw Error(typeof message === "string" ? message : "恩久服务暂时不可用（" + response.status + "）");
   }

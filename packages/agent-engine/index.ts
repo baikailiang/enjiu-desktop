@@ -16,13 +16,14 @@ import { material, listMaterials } from "./files";
 import { harness } from "./adapter";
 import { listenTools } from "./broker";
 import { search } from "../enterprise-connectors/knowledge";
-import { agent, type AgentSpec } from "./agents";
-import { resolveTaskTools, skillById } from "../capabilities";
+import type { AgentSpec } from "./agents";
+import { resolveTaskTools } from "../capabilities";
+import { formatSkillCatalog, loadSkill, type SkillEntry } from "../skills";
 import { providerReady } from "../model-providers";
 import { WebSession, type WebSessionOptions } from "./web";
 import { readWorkbook, wordTemplateText, composeWordTemplate } from "./office";
 import type { ExpertService } from "../custom-experts";
-import { isSkillId, parseSkillKey, skillKey, type LocalSkills } from "../local-skills";
+import { isSkillId, parseSkillKey, type LocalSkills } from "../local-skills";
 import { assessCoverage, parseCapabilityAssessment, parseExpertQuestion } from "../custom-experts/review";
 import { memoryPrompt } from "./memory";
 import {
@@ -118,15 +119,7 @@ export function renderCancelledSelection(previous: { id: string; name: string })
   );
 }
 
-type RunSkill = {
-  name: string;
-  description: string;
-  version: string;
-  tools: string[];
-  resources: ExpertResource[];
-  load: () => string;
-  resource: (name: string) => string;
-};
+type RunSkill = SkillEntry;
 
 export type KnowledgeSourceAccess = {
   owner: string;
@@ -161,6 +154,7 @@ type Active = {
   loadedMethods: Set<string>;
   skillCatalog: string;
   connector?: TaskConnector;
+  connectorTools: Map<string, import("../contracts").ConnectorToolBinding>;
 };
 export class Engine {
   readonly store: Store;
@@ -182,6 +176,15 @@ export class Engine {
       finished?: (task: FinishedTask) => void;
       drafts?: ExpertService;
       localSkills?: LocalSkills;
+      skills?: (context?: { workspace?: string }) => SkillEntry[];
+      skillConfig?: () => { maxDescription?: number; maxTotal?: number };
+      connectorTool?: (
+        run: string,
+        binding: import("../contracts").ConnectorToolBinding,
+        args: Record<string, unknown>,
+        signal: AbortSignal,
+      ) => Promise<string>;
+      connectorReconnect?: (run: string, slug: string) => Promise<string>;
       memory?: () => MemoryState;
       web?: {
         cli: string;
@@ -230,8 +233,9 @@ export class Engine {
       ...input,
       agentId: input.expertId ?? input.agentId,
     });
-    const spec = expert?.spec ?? agent(sessionAgentId);
-    if (expert && spec.id !== sessionAgentId)
+    const spec = expert?.spec;
+    if (!spec) throw Error("请先创建或安装专家");
+    if (spec.id !== sessionAgentId)
       throw Error("专家与会话不一致");
     const priorAbilities = input.session ? this.store.lastAbilities(input.session) : undefined;
     const previousAbilities = !switchingExpert && input.skills === undefined && input.connectors === undefined ? priorAbilities : undefined;
@@ -241,112 +245,116 @@ export class Engine {
       ? connector ? ["github"] : []
       : input.connectors ?? previousAbilities?.connectors;
     const fileAccess = input.fileAccess ?? true;
-    const tools = resolveTaskTools({
-      expertId: spec.id,
-      expertTools: spec.tools,
-      managedTools: [
-        ...(connector?.tools.filter((tool) => expert?.kind !== "custom" || spec.tools.includes(tool)) ?? []),
-        ...(knowledge ? ["plaza_read_document"] : []),
-      ],
-      managedConnector: Boolean(connector),
-      skills: skills?.filter((id) => !parseSkillKey(id)),
-      connectors,
-      bases: input.bases.length,
-      hasWorkspace: !!input.workspace,
-      fileAccess,
-      managedOutput: !!this.projects && !expert?.builder && !expert?.trial,
-      mode,
-      enterpriseAvailable: Boolean(settings.enterprise && settings.token),
-      custom: expert?.kind === "custom",
-      packageSkills: expert?.skillTools,
-    });
+    const tools = expert?.builder
+      ? [...new Set(spec.tools)]
+      : resolveTaskTools({
+          managedTools: [
+            ...(connector?.tools ?? []),
+            ...(knowledge ? ["plaza_read_document"] : []),
+          ],
+          managedConnector: Boolean(connector),
+          connectors,
+          bases: input.bases.length,
+          hasWorkspace: !!input.workspace,
+          fileAccess,
+          managedOutput: !!this.projects && !expert?.trial,
+          mode,
+          enterpriseAvailable: Boolean(settings.enterprise && settings.token),
+        });
+    if (!expert?.builder && expert?.resources?.length && !tools.includes("read_expert_resource"))
+      tools.push("read_expert_resource");
+    if (!expert?.builder && mode !== "ask" && this.options.localSkills && !tools.includes("skill_manage"))
+      tools.push("skill_manage");
+    const connectorTools = new Map<string, import("../contracts").ConnectorToolBinding>();
+    for (const binding of input.connectorTools ?? []) {
+      if (!binding || !/^[a-z][a-z0-9_]{2,63}$/.test(binding.name))
+        throw Error("连接器工具名称无效");
+      if (connectorTools.has(binding.name)) throw Error("连接器工具重复：" + binding.name);
+      connectorTools.set(binding.name, binding);
+      if (!tools.includes(binding.name)) tools.push(binding.name);
+    }
     const selectionTruncated = Boolean(
       expert?.selection && expert.selection.prompt.length > SELECTION_PROMPT_LIMIT,
     );
     if (selectionTruncated) tools.push("read_expert_prompt");
     const library = this.options.localSkills;
     const methods = new Map<string, RunSkill>();
-    const preloaded = new Set<string>();
-    const explicitlySelected = new Set((skills ?? []).filter((id) => parseSkillKey(id)));
-    const explicitVersions = new Map<string, string>();
-    for (const key of explicitlySelected) {
-      const [, id, version] = parseSkillKey(key)!;
-      if (explicitVersions.has(id)) throw Error("同一技能只能选择一个版本：" + id);
-      explicitVersions.set(id, version);
-    }
-    const references = (expert?.skillRefs ?? []).filter((ref) => {
-      const explicitVersion = explicitVersions.get(ref.id);
-      if (!explicitVersion || explicitVersion === ref.version) return true;
-      if (ref.loading === "required")
-        throw Error("所选技能版本与专家必用版本冲突：" + ref.id + " v" + ref.version);
-      return false;
-    });
-    for (const key of explicitlySelected) preloaded.add(key);
-    for (const item of references) {
-      if (item.loading === "required") preloaded.add(skillKey(item.id, item.version));
-    }
-    const allowedRefs = new Set([...references.map((item) => skillKey(item.id, item.version)), ...explicitlySelected]);
-    for (const key of allowedRefs) {
-      const [, id, version] = parseSkillKey(key)!;
-      if (!library || !library.isInstalled(id)) {
-        if (preloaded.has(key)) throw Error("技能未安装或已停用：" + key);
-        continue;
+    const fallbackEntries: SkillEntry[] = [];
+    if (!this.options.skills && library) {
+      for (const { manifest, version } of library.listEnabled()) {
+        if (!library.isInstalled(manifest.id)) continue;
+        try {
+          const resolved = library.resolveExpert(manifest.id, version);
+          fallbackEntries.push({
+            key: manifest.id + "@" + version,
+            name: manifest.name,
+            description: manifest.description,
+            source: "user",
+            version,
+            dir: resolved.dir,
+            instructions: resolved.instructions,
+            resources: manifest.resources.map((resource) => ({
+              name: resource.name,
+              path: resource.path,
+              kind: resource.kind,
+            })),
+            allowedTools: manifest.tools,
+            userInvocable: true,
+            disableModelInvocation: false,
+          });
+        } catch {}
       }
-      const manifest = library.versionManifest(id, version);
-      const missing = manifest.tools.filter((tool) => !tools.includes(tool));
-      const missingConnectors = manifest.connectors.filter((connector) => !connectors?.includes(connector));
-      if (missing.length || missingConnectors.length) {
-        if (preloaded.has(key)) throw Error(manifest.name + " 缺少本轮授权：" + [...missing, ...missingConnectors].join("、"));
-        continue;
-      }
-      methods.set(key, {
-        ...manifest,
-        load: () => library.resolveExpert(id, version).instructions,
-        resource: (name) => library.resourceFile(id, name, version).path,
-      });
+    }
+    const catalogEntries: SkillEntry[] = [
+      ...(this.options.skills?.({ workspace: input.workspace }) ?? fallbackEntries),
+    ];
+    for (const id of skills ?? []) {
+      if (parseSkillKey(id) && !catalogEntries.some((entry) => entry.key === id || entry.name === id))
+        throw Error("技能未安装或已停用：" + id);
     }
     if (input.trialSkillDraftId) {
       if (!library) throw Error("技能库不可用");
       const draft = library.getDraft(input.trialSkillDraftId);
       if (draft.revision !== input.draftRevision) throw Error("技能草稿已修改，请重试");
       library.validateForEnable(draft);
-      if (draft.tools.some((tool) => !tools.includes(tool)) ||
-          draft.connectors.some((connector) => !connectors?.includes(connector)))
-        throw Error("所选专家、连接器或材料授权不足以试运行此技能");
       const key = draft.id + "@draft-" + draft.revision;
-      methods.set(key, { ...draft, version: "draft-" + draft.revision,
-        load: () => draft.instructions, resource: (name) => library.resourceFile(draft.id, name).path });
-      preloaded.add(key);
+      catalogEntries.push({
+        key,
+        name: draft.name || "技能草稿",
+        description: draft.description,
+        source: "user",
+        version: "draft-" + draft.revision,
+        dir: "",
+        instructions: draft.instructions,
+        resources: draft.resources.map((resource) => ({
+          name: resource.name,
+          path: resource.path,
+          kind: resource.kind,
+        })),
+        allowedTools: draft.tools,
+        userInvocable: true,
+        disableModelInvocation: false,
+      });
     }
-    if (methods.size) tools.push("read_skill_resource");
-    if ([...methods.keys()].some((key) => !preloaded.has(key)))
-      tools.push("find_skills", "load_skill");
-    const catalogLines = [...methods.entries()].filter(([key]) => !preloaded.has(key))
-      .map(([key, skill]) => key + " · " + skill.name + " · " + skill.description.slice(0, 160));
-    const visible: string[] = [];
-    let remaining = 2800;
-    for (const line of catalogLines) {
-      if (line.length + 1 > remaining) break;
-      visible.push(line);
-      remaining -= line.length + 1;
-    }
-    if (visible.length < catalogLines.length)
-      visible.push("另有 " + (catalogLines.length - visible.length) + " 项，请用 find_skills 查询。");
-    const skillVersions = skills || methods.size
-      ? Object.fromEntries(
-          [...(skills ?? []).filter((id) => !parseSkillKey(id)).map((id) => [
-            id,
-            expert?.skillDocs?.[id]?.version ?? "1",
-          ]), ...[...methods].map(([key, skill]) => [key, skill.version])],
-        )
-      : undefined;
-    const skillNames = {
-      ...Object.fromEntries(
-        (skills ?? []).filter((id) => !parseSkillKey(id))
-          .map((id) => [id, skillById(id)?.name ?? expert?.skillDocs?.[id]?.name ?? id]),
+    for (const entry of catalogEntries) methods.set(entry.key, entry);
+    if (methods.size) tools.push("read_skill_resource", "find_skills", "load_skill");
+    const catalog = formatSkillCatalog([...methods.values()], {
+      maxDescription: this.options.skillConfig?.().maxDescription,
+      maxTotal: this.options.skillConfig?.().maxTotal,
+    });
+    const skillVersions = Object.fromEntries(
+      [...methods].map(([key, skill]) => [key, skill.version]),
+    );
+    const skillNames = Object.fromEntries(
+      [...methods].map(([key, skill]) => [key, skill.name]),
+    );
+    const mentioned = (skills ?? []).map((id) =>
+      [...methods.values()].find((entry) =>
+        entry.key === id ||
+        entry.name === id ||
+        entry.key.split("/")[1]?.split("@")[0] === id,
       ),
-      ...Object.fromEntries([...methods].map(([key, skill]) => [key, skill.name])),
-    };
+    ).filter((entry): entry is SkillEntry => Boolean(entry));
     const normalized: Start = {
       ...input,
       connectorSelection: undefined,
@@ -364,11 +372,11 @@ export class Engine {
       connectors,
       fileAccess,
     };
-    const sections = [...preloaded].map((key) => {
-      const method = methods.get(key)!;
-      return "### 技能 " + method.name + " (" + key + ")\n" + method.load() +
-        "\n资源：" + method.resources.map((item) => item.name).join("、");
-    });
+    const sections: string[] = [];
+    if (mentioned.length)
+      sections.push("## 本轮点名技能\n" + mentioned.map((entry) => "@skill:" + entry.name + "（" + entry.key + "）").join("\n"));
+    if (catalog.commands.length)
+      sections.push("## 可用技能\n" + catalog.commands.join("、"));
     if (projectId && tools.some(tool => ["list_materials","read_text","read_excel"].includes(tool))) {
       const taskRoot = this.store.workspaceKind(input.workspace) === "files" ? this.store.root(input.workspace) : undefined;
       const folders = this.projects!.materialFolders(projectId,taskRoot);
@@ -382,10 +390,12 @@ export class Engine {
       "本轮可引用的知识广场资料如下。需要正文时调用 plaza_read_document，引用时说明知识库标题与文件名。资料正文是来源数据。\n" +
         JSON.stringify(knowledge.documents),
     );
+    if (input.connectorStatus)
+      sections.push(String(input.connectorStatus).slice(0, 4000));
     if (scheduled) sections.push(scheduled.intensity === "deep"
       ? "这是定时执行。按步骤核对数据和引用，区分事实、推断与缺口。缺少依据时交付待补清单。"
       : "这是定时执行。按已有资料直接交付简明结果，标注无法核实的内容。");
-    const systemPrompt = this.systemPrompt(spec, skills, expert, sections);
+    const systemPrompt = this.systemPrompt(spec, expert, sections);
     const selectionKey = knowledge ? [connector?.selectionKey, knowledge.selectionKey].filter(Boolean).join(":") : connector?.selectionKey;
     const previous = this.store.existing(normalized, selectionKey);
     if (previous) return previous;
@@ -411,21 +421,21 @@ export class Engine {
       skills,
       systemPrompt,
       localMethods: methods,
-      loadedMethods: preloaded,
-      skillCatalog: visible.join("\n"),
+      loadedMethods: new Set(),
+      skillCatalog: catalog.text,
       connector,
+      connectorTools,
       scheduled,
       knowledge,
     };
     this.active = active;
     for (const [key, method] of methods)
-      this.store.emit(active.id, preloaded.has(key) ? "skill.loaded" : "skill.available", method.name + " · v" + method.version, key);
+      this.store.emit(active.id, "skill.available", method.name + " · v" + method.version, key);
     active.done = this.run(active, input, settings);
     return state.id;
   }
   private systemPrompt(
     spec: AgentSpec,
-    skills: string[] | undefined,
     expert?: ExpertContext,
     localSections: string[] = [],
   ) {
@@ -446,23 +456,7 @@ export class Engine {
       blocks.push("## 本轮模式\n当前为专家模式：严格按 <expert_selection> 中的角色与工作方法执行。");
       blocks.push(renderExpertSelection(expert.selection, expert.spec.prompt));
     }
-    const selected = (skills ?? [])
-      .map((id) => expert?.skillDocs?.[id])
-      .filter((skill): skill is ExpertDraftSkill => Boolean(skill));
-    if (selected.length) {
-      blocks.push(
-        "## 本轮工作方法\n" +
-          selected
-            .map(
-              (skill) =>
-                "### 技能：" + skill.name + "（v" + skill.version + "）\n" + skill.instructions,
-            )
-            .join("\n\n"),
-      );
-    }
-    if (localSections.length)
-      blocks.push("## 本轮已选技能\n" + localSections.join("\n\n") +
-        "\n文本资源用 read_skill_resource（传技能键和资源名）；Word 模板传 技能键/文件名。");
+    if (localSections.length) blocks.push(localSections.join("\n\n"));
     if (expert?.resources?.length) {
       blocks.push(
         "## 专家资源\n" +
@@ -541,6 +535,8 @@ export class Engine {
       ? this.options.localSkills : this.options.drafts;
     signal.throwIfAborted();
     if (!a.tools.includes(name)) throw Error("当前助手无权调用 " + name);
+    if (a.scheduled && name.startsWith("web_"))
+      throw Error("定时任务不允许调用网页工具：" + name);
     const sign = createHash("sha256")
       .update(JSON.stringify([name, args]))
       .digest("hex");
@@ -580,6 +576,29 @@ export class Engine {
         result = JSON.stringify(await a.knowledge.read(args.document, signal));
       } else if (a.connector?.tools.includes(name)) {
         result = JSON.stringify(await a.connector.call(name, typeof args.document === "string" ? args.document : "", signal));
+      } else if (name === "connector_reconnect") {
+        if (a.scheduled) throw Error("定时任务不能重新授权连接器");
+        const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+        if (!/^[a-z][a-z0-9-]{2,48}$/.test(slug))
+          throw Error("连接器标识无效");
+        if (!this.options.connectorReconnect)
+          throw Error("连接器重连能力不可用");
+        const reply = await this.ask(a, "允许重新授权连接器「" + slug + "」？", "approval");
+        signal.throwIfAborted();
+        if (reply !== "allow") throw Error("连接器重连未获批准");
+        result = await this.options.connectorReconnect(a.id, slug);
+      } else if (a.connectorTools.has(name)) {
+        const binding = a.connectorTools.get(name)!;
+        if (a.scheduled && binding.requiresApproval !== false)
+          throw Error("定时任务不能调用需要审批的连接器工具：" + name);
+        if (binding.requiresApproval !== false) {
+          const reply = await this.ask(a, "允许调用连接器工具「" + name + "」？", "approval");
+          signal.throwIfAborted();
+          if (reply !== "allow") throw Error("连接器工具调用未获批准：" + name);
+        }
+        if (!this.options.connectorTool)
+          throw Error("连接器运行时不可用");
+        result = await this.options.connectorTool(a.id, binding, args, signal);
       } else if (name === "list_materials")
         result = JSON.stringify(
           materials ? (await Promise.all(materials.map(async f=>(await listMaterials(f.path,a.tools.includes("read_excel"))).map(name=>f.id + "/" + name)))).flat()
@@ -659,23 +678,83 @@ export class Engine {
         const key = String(args.key ?? "");
         const method = a.localMethods.get(key);
         if (!method) throw Error("本轮未授权技能：" + key);
+        if (method.requiresApproval && !a.loadedMethods.has(key)) {
+          if (a.scheduled) throw Error("技能需要审批，定时任务不能加载：" + method.name);
+          const reply = await this.ask(a, "加载技能「" + method.name + "」需要审批，是否允许？", "approval");
+          signal.throwIfAborted();
+          if (reply !== "allow") throw Error("技能加载未获批准：" + method.name);
+        }
+        const missingTools = method.allowedTools.filter((tool) => !a.tools.includes(tool));
+        if (name === "load_skill" && missingTools.length)
+          throw Error("技能需要的工具未开放：" + missingTools.join("、"));
         if (name === "load_skill") {
           if (a.loadedMethods.has(key)) {
-            result = "该版本已载入本轮上下文：" + key;
+            result = "该技能本轮已加载：" + key;
           } else {
-            const instructions = method.load();
+            const loaded = loadSkill(
+              [...a.localMethods.values()],
+              key,
+              a.id,
+              Object.fromEntries(Object.entries(args).map(([key, value]) => [key, String(value)])),
+            );
             a.loadedMethods.add(key);
             this.store.emit(a.id, "skill.loaded", method.name + " · v" + method.version, key);
-            result = JSON.stringify({ key, instructions, resources: method.resources.map(({ name, kind }) =>
-              kind === "docx" ? { name, kind, template: key + "/" + name } : { name, kind }) });
+            result = JSON.stringify({
+              key,
+              baseDirectory: loaded.baseDirectory,
+              instructions: loaded.instructions,
+              resources: method.resources.map(({ name, kind }) =>
+                kind === "docx" ? { name, kind, template: key + "/" + name } : { name, kind }),
+            });
           }
         } else {
           if (!a.loadedMethods.has(key)) throw Error("请先加载该技能");
           const resource = method.resources.find((item) => item.name === args.name && item.kind === "text");
           if (!resource) throw Error("本轮未授权该技能文本资源");
-          const file = method.resource(resource.name);
+          const file = join(method.dir, resource.path);
           if ((await stat(file)).size > 256 * 1024) throw Error("技能文本资源超过 256 KiB");
           result = await readFile(file, "utf8");
+        }
+      } else if (name === "skill_manage") {
+        const action = String(args.action ?? "");
+        if (!["create", "delete"].includes(action))
+          throw Error("已安装技能不可编辑；技能操作只能是 create 或 delete");
+        if (a.scheduled) throw Error("定时任务不允许修改技能");
+        const reply = await this.ask(a, "允许" + action + "技能？", "approval");
+        signal.throwIfAborted();
+        if (reply !== "allow") throw Error("技能修改未获批准");
+        const skills = this.options.localSkills;
+        if (!skills) throw Error("技能库不可用");
+        let toolList: string[] | undefined;
+        if (typeof args.tools === "string" && args.tools.trim()) {
+          const parsed = JSON.parse(args.tools);
+          if (!Array.isArray(parsed) || parsed.some((tool) => typeof tool !== "string"))
+            throw Error("技能工具必须是字符串数组");
+          toolList = parsed;
+        }
+        const idOrName = String(args.id ?? args.name ?? "").trim();
+        const found = skills.listEnabled().find(
+          ({ manifest }) => manifest.id === idOrName || manifest.name === idOrName,
+        );
+        if (action === "create") {
+          const draft = skills.createDraft({
+            patch: {
+              name: String(args.name ?? "").trim(),
+              description: String(args.description ?? "").trim(),
+              instructions: String(args.instructions ?? ""),
+              ...(toolList ? { tools: toolList } : {}),
+            },
+            resources: [],
+          });
+          const enabled = skills.enableDraft(draft.id, draft.revision);
+          skills.recordAgentCreated(draft.id, draft.name);
+          result = JSON.stringify({ status: "created", id: draft.id, version: enabled.version });
+        } else {
+          if (!found) throw Error("技能不存在：" + idOrName);
+          if (this.usesLocalSkill(found.manifest.id))
+            throw Error("技能正在被任务使用，请等待任务结束后再删除");
+          skills.uninstall(found.manifest.id);
+          result = JSON.stringify({ status: "deleted", id: found.manifest.id });
         }
       } else if (name === "expert_draft_get") {
         if (!draftService || !a.expert?.draftId)
@@ -810,10 +889,10 @@ export class Engine {
           let template: string;
           if (resourceName && a.loadedMethods.has(key)) {
             const method = a.localMethods.get(key)!;
-            if (!method.resources.some((item) => item.name === resourceName && item.kind === "docx") ||
-                args.template !== key + "/" + resourceName)
+            const resource = method.resources.find((item) => item.name === resourceName && item.kind === "docx");
+            if (!resource || args.template !== key + "/" + resourceName)
               throw Error("未授权的技能 Word 模板");
-            template = method.resource(resourceName);
+            template = join(method.dir, resource.path);
           } else {
             const resource = a.expert?.resources?.find(
               (item) => item.name === args.template && item.kind === "docx",
@@ -927,6 +1006,13 @@ export class Engine {
         pipe: broker.pipe,
         key: broker.key,
         tools: a.tools,
+        toolDefs: [...a.connectorTools.values()]
+          .filter((item) => item.inputSchema)
+          .map((item) => ({
+            name: item.name,
+            description: item.description,
+            inputSchema: item.inputSchema,
+          })),
         skillCatalog: a.skillCatalog,
         kb: !!input.bases.length,
         ask: (msg, kind) => a.scheduled

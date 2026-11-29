@@ -159,7 +159,7 @@ test(
         .prepare(
           "INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)",
         )
-        .run(session, workspace, "审核", "quote-review");
+        .run(session, workspace, "审核", "custom-quotation-test");
       const profile = join(
         root,
         "dsh",
@@ -179,13 +179,22 @@ test(
           },
         ]),
       );
+      const spec = {
+        id: "custom-quotation-test",
+        name: "报价审核测试",
+        prompt: "读取报价并生成审核报告。",
+        tools: ["list_materials", "read_text", "read_excel", "search_rules", "read_rule", "create_word_report"],
+        limits: { timeoutSeconds: 60, maxToolCalls: 20 },
+      };
       const run = engine.start({
         workspace,
         session,
+        agentId: spec.id,
+        connectors: ["enterprise-knowledge"],
         prompt: "审核两份报价",
         requestId: "test",
         bases: ["17"],
-      });
+      }, { spec, version: "1", kind: "custom" });
       const poll = setInterval(() => {
         const open = engine.store
           .snapshot()

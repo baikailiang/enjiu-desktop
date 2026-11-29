@@ -31,7 +31,6 @@ async function setup() {
       "create_word_report",
     ],
     connectors: [],
-    builtinSkills: ["material-read", "word-report"],
     skills: [
       {
         id: "quote-audit",
@@ -128,69 +127,33 @@ test("工具、技能、资源和启用校验拒绝越权", async () => {
     async () => service.resourceFile(draft.id, "../state.json"),
     /文件名无效/,
   );
-  const knowledge = service.saveDraft(draft.id, draft.revision, {
-    tools: ["knowledge_search"],
-    connectors: [],
-    builtinSkills: [],
-    skills: [],
-  });
-  await assert.rejects(
-    async () => service.enableDraft(knowledge.id, knowledge.revision),
-    /企业知识库/,
-  );
   const template = join(root, "template.docx");
   await writeFile(template, await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph("模板")] }] })));
   const added = service.addResource(draft.id, template);
   assert.equal(added.resources.at(-1)?.kind, "docx");
 });
 
-test("自定义专家技能只能收窄权限，说明型技能不改变工具", () => {
+test("技能不改变全局工具", () => {
   const expertTools = ["list_materials", "read_text", "create_word_report"];
-  const all = resolveTaskTools({
+  const options = {
     expertId: "custom-12345678",
     expertTools,
-    skills: ["quote-audit"],
     connectors: [],
     bases: 0,
     hasWorkspace: true,
     fileAccess: true,
-    mode: "do",
+    mode: "do" as const,
     enterpriseAvailable: false,
     custom: true,
-    packageSkills: { "quote-audit": [] },
-  });
-  assert.deepEqual(all.sort(), expertTools.slice().sort());
-
-  const narrowed = resolveTaskTools({
-    expertId: "custom-12345678",
-    expertTools,
+  };
+  const all = resolveTaskTools({ ...options, skills: ["quote-audit"], packageSkills: { "quote-audit": [] } });
+  const withSkill = resolveTaskTools({
+    ...options,
     skills: ["word-report"],
-    connectors: [],
-    bases: 0,
-    hasWorkspace: true,
-    fileAccess: true,
-    mode: "do",
-    enterpriseAvailable: false,
-    custom: true,
+    packageSkills: { "word-report": ["create_word_report"] },
   });
-  assert.deepEqual(narrowed, ["create_word_report"]);
-  assert.throws(
-    () =>
-      resolveTaskTools({
-        expertId: "custom-12345678",
-        expertTools,
-        skills: ["quote-audit"],
-        connectors: [],
-        bases: 0,
-        hasWorkspace: true,
-        fileAccess: true,
-        mode: "do",
-        enterpriseAvailable: false,
-        custom: true,
-        packageSkills: { "quote-audit": ["read_excel"] },
-      }),
-    /不匹配/,
-  );
+  assert.deepEqual(all.sort(), withSkill.sort());
+  assert.ok(expertTools.every((tool) => all.includes(tool)));
 });
 
 test("修订号冲突时保留已保存的用户编辑", async () => {

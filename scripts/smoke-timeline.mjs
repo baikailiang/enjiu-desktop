@@ -17,6 +17,16 @@ for (const file of ["甲", "乙", "丙"]) await writeFile(join(materials, file +
 const store = new Store(join(profile, "desktop.sqlite"));
 const experts = createExpertService(join(profile, "experts"));
 const draft = experts.createDraft();
+const reportExpert = experts.createDraft({
+  patch: {
+    name: "时间线专家",
+    description: "时间线冒烟测试",
+    instructions: "读取本轮材料并回答。",
+    tools: ["list_materials", "read_text"],
+  },
+  resources: [],
+});
+experts.enableDraft(reportExpert.id, reportExpert.revision);
 function seed(title, agentId, root, kind, builderDraftId) {
   const workspace = store.workspace(root, kind);
   const first = store.begin({ workspace, agentId, prompt: title, requestId: randomUUID(), builderDraftId,
@@ -26,7 +36,7 @@ function seed(title, agentId, root, kind, builderDraftId) {
 }
 const builder = seed("创建流程验证", "expert-builder", ask, "ask", draft.id);
 experts.bindSession(draft.id, builder.session);
-const report = seed("报价核对验证", "quote-review", materials, "files");
+const report = seed("报价核对验证", reportExpert.id, materials, "files");
 store.db.close();
 
 const scope = [{ requirement: "核对交期", status: "supported", tools: ["read_text"], detail: "读取材料核对" },

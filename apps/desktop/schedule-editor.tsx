@@ -18,7 +18,7 @@ export function scheduleMessage(error: unknown) {
   return error instanceof Error ? error.message.replace(/^.*?Error: /, "") : String(error);
 }
 
-export function emptySchedule(expertId = "general"): ScheduleDraft {
+export function emptySchedule(expertId = ""): ScheduleDraft {
   return { name: "", prompt: "", expertId, skills: [], documents: [], browseConnector: false,
     frequency: "weekly", clock: "08:30", startsOn: beijingDate(Date.now()), weekdays: [1], monthDay: 1,
     intervalDays: 3, semesterWeek: 1, semesterStarts: [], validity: "long", remind: false };

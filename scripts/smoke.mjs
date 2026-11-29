@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,10 +10,37 @@ import { tsImport } from "tsx/esm/api";
 const require = createRequire(import.meta.url);
 const profile = await mkdtemp(join(tmpdir(), "enjiu-ui-"));
 const { createExpertService } = await tsImport("../packages/custom-experts/index.ts", import.meta.url);
+const { createLocalSkills } = await tsImport("../packages/local-skills/index.ts", import.meta.url);
 const { Store } = await tsImport("../packages/agent-engine/store.ts", import.meta.url);
 const experts = createExpertService(join(profile, "experts"));
+const skills = createLocalSkills(join(profile, "skills"));
+const skillFixture = skills.createDraft();
+skills.saveDraft(skillFixture.id, skillFixture.revision, {
+  name: "测试技能", description: "复核交期", instructions: "超过 30 天标记为超期。",
+});
 const store = new Store(join(profile, "desktop.sqlite"));
 const workspace = store.workspace(join(profile, "ask-space"), "ask");
+const boundSkill = skills.createDraft();
+const boundDraft = skills.saveDraft(boundSkill.id, boundSkill.revision, {
+  name: "进行中的交期技能", description: "复核交期", instructions: "超过 30 天标记为超期。",
+});
+const skillRun = store.begin({
+  requestId: boundDraft.id, workspace, prompt: "继续交期技能草稿", bases: [], mode: "ask",
+  agentId: "expert-builder", builderDraftId: boundDraft.id, draftRevision: boundDraft.revision,
+});
+skills.bindSession(boundDraft.id, skillRun.session);
+store.finish(skillRun.id, "completed", "已保存技能配置。");
+const seeded = experts.createDraft({
+  patch: {
+    name: "冒烟测试专家",
+    description: "冒烟测试使用",
+    instructions: "读取本轮资料并回答。",
+    tools: ["read_text"],
+  },
+  resources: [],
+});
+experts.enableDraft(seeded.id, seeded.revision);
+await writeFile(join(profile, "capabilities.json"), JSON.stringify({ hired: [seeded.id] }));
 for (const prompt of ["待启用采购专家", "待放弃采购专家"]) {
   const draft = experts.createDraft();
   const saved = experts.saveDraft(draft.id, draft.revision, {
@@ -26,6 +53,11 @@ for (const prompt of ["待启用采购专家", "待放弃采购专家"]) {
 }
 store.db.close();
 const packaged = process.argv[2];
+const env = { ...process.env };
+if (env.ELECTRON_RUN_AS_NODE)
+  console.warn("已清除 ELECTRON_RUN_AS_NODE：冒烟测试必须用 Electron 主进程启动。");
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.NODE_OPTIONS;
 const child = spawn(
   packaged ? resolve(packaged) : require("electron"),
   [
@@ -35,15 +67,33 @@ const child = spawn(
     "--remote-debugging-port=0",
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
+    "--enable-logging=stderr",
   ],
-  { stdio: "ignore", windowsHide: true },
+  { stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true },
 );
+let childLog = "";
+const collect = (chunk) => {
+  childLog = (childLog + chunk.toString())
+    .split(/\r?\n/)
+    .slice(-120)
+    .join("\n");
+};
+child.stdout.on("data", collect);
+child.stderr.on("data", collect);
+const childDetail = () =>
+  childLog.trim() ? "\n----- 子进程日志 -----\n" + childLog.trim() : "";
 const exited = once(child, "exit");
 let socket;
 try {
   let target;
   for (let n = 0; n < 300 && !target; n++) {
-    if (child.exitCode !== null) throw Error("桌面进程提前退出");
+    if (child.exitCode !== null)
+      throw Error(
+        "桌面进程提前退出（code " +
+          child.exitCode +
+          "）" +
+          childDetail(),
+      );
     try {
       const port = (
         await readFile(join(profile, "DevToolsActivePort"), "utf8")
@@ -57,7 +107,7 @@ try {
     } catch {}
     if (!target) await delay(200);
   }
-  assert.ok(target, "未找到工作台窗口");
+  assert.ok(target, "未找到工作台窗口" + childDetail());
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, "open");
   const response = new Promise((resolve, reject) => {
@@ -101,9 +151,20 @@ async function element(get, label) {
   throw Error(label);
 }
 const button=(text)=>[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===text);
+async function confirmation(text) {
+  const action=await element(()=>button(text),'缺少确认弹窗按钮：'+text);
+  if(!action.closest('.task-confirmation[role="dialog"]') ||
+    [...document.querySelectorAll('.composer-actions button')].some(item=>item.textContent.trim()===text))
+    throw Error('确认按钮应只在任务弹窗中显示：'+text);
+  return action;
+}
 const routeOk=await element(()=>document.querySelector('.entry-error')?.textContent.includes('设置'),'创建失败未保留输入并提示设置');
 const recent=(title)=>[...document.querySelectorAll('.recent-list button')].find(x=>x.textContent.includes(title));
 recent('待放弃采购专家').click();
+await confirmation('确认启用');
+button('继续修改').click();
+await element(()=>!document.querySelector('.task-confirmation') && document.activeElement?.matches('.follow-composer textarea'),'继续修改应关闭弹窗并回到底部输入框');
+(await element(()=>document.querySelector('.draft-tools summary'),'缺少创建任务的更多操作')).click();
 const abandon=await element(()=>button('放弃本次创建'),'缺少放弃创建按钮');
 const originalConfirm=window.confirm;
 window.confirm=()=>false;
@@ -116,8 +177,10 @@ recent('待放弃采购专家').click();
 await element(()=>document.querySelector('.history')?.textContent.includes('已放弃本次创建'),'历史会话缺少放弃回执');
 if(button('确认启用'))throw Error('已放弃会话仍能启用');
 recent('待启用采购专家').click();
-(await element(()=>button('确认启用'),'缺少启用按钮')).click();
+await element(()=>document.querySelector('.session-bar b')?.textContent==='待启用采购专家','任务标题与最近列表不一致');
+(await confirmation('确认启用')).click();
 const stayed=await element(()=>document.querySelector('.history')?.textContent.includes('已启用专家'),'缺少启用回执');
+if(document.querySelector('.task-confirmation'))throw Error('启用后仍显示确认弹窗');
 const enabled=(await window.desk.capabilities()).experts.some(x=>x.name==='测试采购专家'&&x.hired);
 dir.click();
 (await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('我的专家')),'缺少我的专家')).click();
@@ -134,23 +197,29 @@ dir.click();
 (await element(()=>document.querySelector('.dir-tabs')&&button('技能'),'缺少技能页签')).click();
 (await element(()=>[...document.querySelectorAll('.dir-head-actions button')].find(x=>x.textContent.includes('创建技能')),'缺少创建技能入口')).click();
 const skillInput=await element(()=>document.querySelector('.entry [contenteditable="true"]'),'缺少技能预填输入框');
-const skillPrefill=skillInput.textContent.includes('帮我创建一个新的技能')&&(await window.desk.capabilities()).skillDrafts.length===0;
+const skillPrefill=skillInput.textContent.includes('帮我创建一个新的技能')&&(await window.desk.capabilities()).skillDrafts.length===1;
 skillInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
-await element(()=>document.querySelector('.session textarea[aria-label="继续任务"]')?.placeholder.includes('安装')&&document.querySelector('.session textarea'),'缺少普通技能会话');
-const [skillDraft]=(await window.desk.capabilities()).skillDrafts;
-await window.desk.saveExpertDraft({id:skillDraft.id,revision:skillDraft.revision,patch:{
-  name:'测试技能',description:'复核交期',instructions:'超过 30 天标记为超期。'
-}});
+await element(()=>document.querySelector('.entry-error')?.textContent.includes('设置'),'技能启动失败应留在任务输入框');
+const savedSkills=(await window.desk.capabilities()).skillDrafts;
+if(!skillInput.textContent.includes('帮我创建一个新的技能') || savedSkills.length!==1 || savedSkills[0].name!=='测试技能')throw Error('技能启动失败应保留输入并清理未开始的草稿');
+const [skillDraft]=savedSkills;
 dir.click();
 (await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('我的技能')),'缺少我的技能')).click();
 (await element(()=>document.querySelector('.draft-list .cap-open'),'缺少技能草稿')).click();
+await confirmation('确认安装');
+(await element(()=>document.querySelector('.draft-tools summary'),'缺少技能更多操作')).click();
+await element(()=>document.querySelector('details[open] select[aria-label="试运行专家"]') && button('试运行')?.matches(':enabled'),'有已聘用专家时应可以试运行');
 const skillConfirmation=await element(()=>document.querySelector('.session textarea[aria-label="继续任务"]'),'缺少确认安装输入框');
+if(skillConfirmation.disabled)throw Error('确认弹窗打开时应能使用底部输入框');
 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(skillConfirmation,'确认安装');
 skillConfirmation.dispatchEvent(new InputEvent('input',{bubbles:true}));
 await new Promise(r=>setTimeout(r,100));
 skillConfirmation.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
 await element(()=>document.querySelector('.session .history')?.textContent.includes('已安装技能'),'缺少会话安装回执');
-const skillInstalled=(await window.desk.capabilities()).skills.some(x=>x.packageId===skillDraft.id&&x.installed&&x.version==='1');
+if(document.querySelector('.task-confirmation'))throw Error('安装后仍显示确认弹窗');
+const installedCatalog=await window.desk.capabilities();
+const skillInstalled=installedCatalog.skills.some(x=>x.packageId===skillDraft.id&&x.installed&&x.version==='1');
+if(installedCatalog.skillDrafts.length)throw Error('已安装和已绑定会话的草稿不应进入我的技能草稿列表');
 (await element(()=>document.querySelector('[data-label="定时工作"]'),'缺少定时工作入口')).click();
 (await element(()=>document.querySelector('.schedule-head .schedule-primary:not([disabled])'),'缺少新建定时工作')).click();
 (await element(()=>[...document.querySelectorAll('.schedule-create-choices button')].find(x=>x.textContent.includes('用一句话创建')),'缺少描述创建')).click();
@@ -169,13 +238,37 @@ const scheduleOk=(await window.desk.schedules()).runs.some(x=>x.planId===schedul
 await window.desk.removeSchedule(scheduledPlan.id,false);
 
 dir.click();
+(await element(()=>document.querySelector('.dir-tabs')&&button('专家'),'缺少专家页签')).click();
+(await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('我的专家')),'缺少我的专家')).click();
+for(const name of ['测试采购专家','冒烟测试专家']){
+  const dismiss=await element(()=>[...document.querySelectorAll('.cap-card')].find(x=>x.textContent.includes(name))
+    ?.querySelector('button[aria-label="解聘"]:enabled'),'缺少解聘按钮');
+  dismiss.click();
+  await element(()=>!dismiss.isConnected || dismiss.getAttribute('aria-label')!=='解聘','专家未解聘');
+}
+(await element(()=>recent('继续交期技能草稿'),'已绑定的技能草稿应能从最近任务打开')).click();
+await confirmation('确认安装');
+(await element(()=>document.querySelector('.draft-tools summary'),'缺少技能更多操作')).click();
+const trialHint=await element(()=>document.querySelector('.draft-tool-hint')?.textContent,'缺少聘用专家提示');
+if(button('试运行') || document.querySelector('select[aria-label="试运行专家"]'))throw Error('没有已聘用专家时不应显示试运行入口');
+const trialInput=document.querySelector('.follow-composer textarea');
+Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(trialInput,'试运行');
+trialInput.dispatchEvent(new InputEvent('input',{bubbles:true}));
+await element(()=>button('继续发送 ↑')?.matches(':enabled'),'试运行文字指令无法发送');
+trialInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
+await element(()=>document.querySelector('.inline-error')?.textContent===trialHint,'试运行文字指令的提示应与更多操作一致');
+
+dir.click();
 (await element(()=>[...document.querySelectorAll('.dir-tabs button')].find(x=>x.textContent.trim()==='连接器'),'缺少连接器市场入口')).click();
 const connectorMarket=await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('连接器市场')),'缺少连接器市场');
-(await element(()=>button('恩久账号'),'缺少 OAuth 登录入口')).click();
+await element(()=>document.querySelector('.directory .cap-empty')?.textContent.includes('登录后可查看连接器市场'),'缺少未登录空态');
+if(document.querySelector('.directory [aria-label="排序"]') || button('全部') || document.querySelector('.directory').textContent.includes('没有找到匹配的能力'))throw Error('未登录连接器市场不应显示通用空态或筛选');
+if(!button('恩久账号'))throw Error('缺少恩久账号入口');
+(await element(()=>button('去登录')?.matches('.primary')&&button('去登录'),'缺少醒目的登录入口')).click();
 await element(()=>document.querySelector('input[autocomplete=current-password]'),'缺少恩久账号登录表单');
 const accountForm=!!document.querySelector('input[autocomplete=username]')&&!document.body.innerText.includes('企业用户 Bearer 令牌');
 await element(()=>document.querySelector('input[type=password]'),'缺少连接设置密码输入框');
-return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts.every(e=>e.hired)&&c.experts.some(e=>e.id==='quote-review'),detail.includes('用这个专家开工'),!document.querySelector('.cap-drawer'),!!document.querySelector('input[type=password]'),prefilled,routeOk,enabled,stayed,skillPrefill,skillInstalled,!!connectorMarket,accountForm,scheduleOk,mineHidesDrafts,expertDetail]
+return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts.every(e=>e.hired),detail.includes('用这个专家开工'),!document.querySelector('.cap-drawer'),!!document.querySelector('input[type=password]'),prefilled,routeOk,enabled,stayed,skillPrefill,skillInstalled,!!connectorMarket,accountForm,scheduleOk,mineHidesDrafts,expertDetail]
 })()`,
         awaitPromise: true,
         returnByValue: true,
@@ -185,7 +278,7 @@ return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts
   const payload = await response;
   assert.deepEqual(
     payload.result?.result?.value,
-    [0, 3, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
+    [0, 1, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
     JSON.stringify(payload.result),
   );
   console.log("能力目录、技能安装、连接器入口与定时工作流程已通过");

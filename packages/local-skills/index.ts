@@ -12,6 +12,31 @@ const maxPackageSize = 24 * 1024 * 1024;
 
 export function createLocalSkills(root: string) {
   const service = createExpertService(root, true);
+  const registryFile = join(root, "agent-created-skills.json");
+  function readRegistry(): Record<string, { name: string; createdAt: string }> {
+    try {
+      const raw = JSON.parse(readFileSync(registryFile, "utf8"));
+      return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+  function writeRegistry(value: Record<string, { name: string; createdAt: string }>) {
+    const temp = registryFile + "." + randomUUID() + ".tmp";
+    writeFileSync(temp, JSON.stringify(value, null, 2));
+    renameSync(temp, registryFile);
+  }
+  function recordAgentCreated(id: string, name: string) {
+    const registry = readRegistry();
+    registry[id] = { name, createdAt: new Date().toISOString() };
+    writeRegistry(registry);
+  }
+  function removeAgentCreated(id: string) {
+    const registry = readRegistry();
+    if (!(id in registry)) return;
+    delete registry[id];
+    writeRegistry(registry);
+  }
   function marker(id: string) {
     if (!isSkillId(id)) throw Error("技能编号无效");
     return join(root, id + ".uninstalled");
@@ -31,6 +56,7 @@ export function createLocalSkills(root: string) {
   }
   function uninstall(id: string) {
     if (!isSkillId(id)) throw Error("技能编号无效");
+    removeAgentCreated(id);
     const trashRoot = join(root, ".trash");
     mkdirSync(trashRoot, { recursive: true });
     try {
@@ -70,7 +96,16 @@ export function createLocalSkills(root: string) {
       const parts = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(raw);
       const field = (key: string) => parts?.[1].match(new RegExp("^" + key + ": *([^\\r\\n]+)", "m"))?.[1].trim()
         .replace(/^["']|["']$/g, "");
-      configuration = { name: field("name") || "导入的技能", description: field("description") || "本地导入的工作方法", instructions: parts?.[2] ?? raw };
+      const allowed = (field("allowed-tools") || field("allowedTools"))
+        ?.replace(/^\[|\]$/g, "")
+        .split(/[\s,]+/)
+        .filter(Boolean);
+      configuration = {
+        name: field("name") || "导入的技能",
+        description: field("description") || "本地导入的工作方法",
+        instructions: parts?.[2] ?? raw,
+        ...(allowed?.length ? { tools: allowed } : {}),
+      };
       if (directory) {
         const resourceDir = join(directory, "resources");
         if (existsSync(resourceDir)) {
@@ -151,6 +186,9 @@ export function createLocalSkills(root: string) {
       existsSync(join(root, "library", id, "current.json")) && !existsSync(marker(id)),
     isDisabled,
     uninstall,
+    recordAgentCreated,
+    removeAgentCreated,
+    listAgentCreated: () => readRegistry(),
   };
 }
 

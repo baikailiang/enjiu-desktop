@@ -45,8 +45,15 @@ test("真实 DSH 只接收本轮引用的知识广场资料", { timeout: 90_000 
   try {
     const workspace = await engine.workspace(root, "ask");
     const session = randomUUID();
+    const spec = {
+      id: "custom-plaza-test",
+      name: "知识广场测试",
+      prompt: "读取本轮引用的知识广场资料。",
+      tools: [],
+      limits: { timeoutSeconds: 60, maxToolCalls: 10 },
+    };
     engine.store.db.prepare("INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)")
-      .run(session, workspace, "查阅资料", "general");
+      .run(session, workspace, "查阅资料", spec.id);
     const profile = join(root, "dsh", workspace, session, "profiles", "sdk-minimal");
     await mkdir(profile, { recursive: true });
     await writeFile(join(profile, "cordis.patch.yml"), JSON.stringify([{
@@ -55,7 +62,8 @@ test("真实 DSH 只接收本轮引用的知识广场资料", { timeout: 90_000 
     }]));
     const input = { workspace, session, requestId: randomUUID(), prompt: "读这份资料", bases: [], fileAccess: false, mode: "do" as const };
     const docs = [{ id: "plaza-1", kbId: 22, title: "机械制造基础", name: "课堂任务单.md", version: "a".repeat(40) }];
-    const id = engine.start(input, undefined, undefined, undefined, {
+    const context = { spec, version: "1", kind: "custom" as const };
+    const id = engine.start(input, context, undefined, undefined, {
       owner: "teacher", selectionKey: "fixture-selection",
       documents: docs,
       async read(document) {
@@ -72,7 +80,7 @@ test("真实 DSH 只接收本轮引用的知识广场资料", { timeout: 90_000 
     assert.doesNotMatch(requests[0], /github_read_document|github_list_repositories|knowledge_search|web_open|测试用课程正文/);
     assert.match(requests[1], /测试用课程正文/);
 
-    engine.start({ ...input, mode: "ask", requestId: randomUUID(), prompt: "新一轮，未选择连接器" });
+    engine.start({ ...input, mode: "ask", requestId: randomUUID(), prompt: "新一轮，未选择连接器" }, context);
     await engine.active?.done;
     const lastMessage = JSON.parse(requests.at(-1)!);
     assert.ok(!lastMessage.tools?.some((tool: { name: string }) => tool.name.startsWith("plaza_")));

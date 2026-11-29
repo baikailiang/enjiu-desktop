@@ -43,4 +43,19 @@
 .task-output button{flex:none}.task-status{border-left:3px solid #ca9f70;padding-left:12px}
 .task-jump{margin-bottom:6px;font-size:12px}
 .task-revise{display:block;margin:6px 0 0;padding:2px 0;color:#285742;background:none;border:0;text-decoration:underline;text-underline-offset:3px}
+.task-confirmation-row {
+  flex: none;
+  padding: 0 max(5%, calc((100% - 820px) / 2));
+}
+.task-confirmation-row:empty {
+  display: none;
+}
+.task-card.task-confirmation {
+  width: min(100%, 420px);
+  margin: 0 0 12px auto;
+  box-shadow: 0 5px 18px #203f3319;
+}
+.task-confirmation-actions {
+  margin-top: 12px;
+}
 @media(max-width:650px){.task-card,.task-output{padding:12px}.task-summary{gap:4px}.task-actions button{flex:1}}

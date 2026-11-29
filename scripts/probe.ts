@@ -16,6 +16,13 @@ const h = await harness({
   pipe: broker.pipe,
   key: broker.key,
   kb: false,
+  spec: {
+    id: "probe",
+    name: "探针",
+    prompt: "你是连接探针。",
+    tools: [],
+    limits: { timeoutSeconds: 60, maxToolCalls: 1 },
+  },
   settings: {
     model: "deepseek-v4-flash",
     apiKey: "",

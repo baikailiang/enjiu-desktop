@@ -16,7 +16,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Project, ProjectArtifact } from "../contracts/projects";
 import { wordReport } from "./office";
@@ -39,7 +39,7 @@ function taskLeaf(session: string, title: string) {
 }
 function directory(path: string, writable = false) {
   const real = realpathSync.native(path);
-  if (!statSync(real).isDirectory() || relative(real, resolve(path)) !== "")
+  if (!statSync(real).isDirectory() || lstatSync(path).isSymbolicLink())
     throw Error("目录已移动或指向其他位置，请重新定位：" + path);
   accessSync(real, writable ? constants.W_OK | constants.R_OK : constants.R_OK);
   return real;
@@ -123,9 +123,13 @@ export class ProjectStorage {
   }
   private selected(path: string, writable: boolean) {
     const real = realpathSync.native(path);
-    if (inside(this.data, real) || inside(real, this.data))
+    const data = realpathSync.native(this.data);
+    const installation = this.installation
+      ? realpathSync.native(this.installation)
+      : undefined;
+    if (inside(data, real) || inside(real, data))
       throw Error("请选择与应用私有数据分开的目录");
-    if (this.installation && (inside(this.installation,real) || inside(real,this.installation)))
+    if (installation && (inside(installation, real) || inside(real, installation)))
       throw Error("请选择与应用安装位置分开的目录");
     return directory(real, writable);
   }

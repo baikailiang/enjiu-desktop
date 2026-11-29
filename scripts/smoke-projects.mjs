@@ -1,17 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron } from "playwright";
 import executablePath from "electron";
+import { tsImport } from "tsx/esm/api";
 
+const { createExpertService } = await tsImport("../packages/custom-experts/index.ts", import.meta.url);
 const temp = await mkdtemp(join(tmpdir(), "enjiu-project-ui-"));
 const paths = ["采购项目", "报价资料", "独立成果"].map((n) => join(temp, n));
 await Promise.all(paths.map((p) => mkdir(p)));
+const profile = join(temp, "profile");
+await mkdir(profile, { recursive: true });
+const experts = createExpertService(join(profile, "experts"));
+const seed = experts.createDraft({
+  patch: {
+    name: "项目冒烟专家",
+    description: "项目冒烟测试",
+    instructions: "读取本轮资料并回答。",
+    tools: ["list_materials", "read_text"],
+  },
+  resources: [],
+});
+experts.enableDraft(seed.id, seed.revision);
+await writeFile(join(profile, "capabilities.json"), JSON.stringify({ hired: [seed.id] }));
 const launch = () =>
   _electron.launch({
     executablePath,
-    args: [resolve("."), "--user-data-dir=" + join(temp, "profile")],
+    args: [resolve("."), "--user-data-dir=" + profile],
     timeout: 60000,
   });
 let app;
@@ -62,8 +78,8 @@ try {
     const project = (await api.state()).projects.find(p => p.name === "采购项目");
     const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
     return api.saveSchedule({
-      name: "采购周报", prompt: "汇总采购资料", expertId: "general", projectId: project.id,
-      skills: ["markdown-report"], documents: [], browseConnector: false,
+      name: "采购周报", prompt: "汇总采购资料", expertId: seed.id, projectId: project.id,
+      skills: [], documents: [], browseConnector: false,
       frequency: "daily", clock: "08:30", startsOn: date, weekdays: [], monthDay: 1,
       intervalDays: 1, semesterWeek: 1, semesterStarts: [], validity: "long", remind: false,
     });

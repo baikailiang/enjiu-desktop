@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -54,7 +55,7 @@ test("项目目录、独立任务位置与成果在重启、重新定位和撤�
     storage.setDefault(next);
     const fresh = begin();
     assert.equal(storage.taskDir(old.session), oldDir);
-    assert.ok(storage.taskDir(fresh.session)!.startsWith(next));
+    assert.ok(storage.taskDir(fresh.session)!.startsWith(await realpath(next)));
     const project = storage.create("秋季采购", primary);
     assert.throws(() => storage.create("重复", primary));
     assert.throws(() => storage.setDefault(profile));
@@ -92,7 +93,7 @@ test("项目目录、独立任务位置与成果在重启、重新定位和撤�
     storage.change(project.id, "removeFolder", folders[1].id);
     assert.deepEqual(
       storage.materialFolders(project.id).map((f) => f.path),
-      [primary],
+      [await realpath(primary)],
     );
     storage.change(project.id, "archive");
     assert.throws(() => storage.ready(project.id), /归档/);

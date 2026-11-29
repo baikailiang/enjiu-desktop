@@ -3,12 +3,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  builtInExperts,
-  defaultSkills,
-  resolveTaskTools,
-} from "../packages/capabilities";
-import { agent } from "../packages/agent-engine/agents";
+import { resolveTaskTools } from "../packages/capabilities";
+import { createExpertService } from "../packages/custom-experts";
 import { createCapabilityState } from "../apps/desktop/capability-state";
 import { Store } from "../packages/agent-engine/store";
 
@@ -19,135 +15,140 @@ const settings = () => ({
   token: "",
 });
 
-test("内置专家与现有 agentId 和工具白名单一致", () => {
-  assert.deepEqual(
-    builtInExperts.map((expert) => expert.id).sort(),
-    ["general", "quote-review", "research", "web"],
-  );
-  for (const expert of builtInExperts) {
-    assert.ok(agent(expert.id).tools.length > 0);
-    assert.ok(defaultSkills(expert.id).length > 0);
-  }
-  assert.equal(agent("quote-review").tools.includes("read_excel"), true);
-  assert.equal(defaultSkills("quote-review").includes("word-report"), true);
-  assert.equal(defaultSkills("web").includes("web-login"), true);
-});
+async function customExpert(root: string) {
+  const service = createExpertService(join(root, "experts"));
+  const draft = service.createDraft({
+    patch: {
+      name: "测试专家",
+      description: "只读取材料并生成报告",
+      instructions: "读取本轮材料并写出结论。",
+      tools: ["list_materials", "read_text", "read_excel", "create_word_report"],
+    },
+    resources: [],
+  });
+  service.enableDraft(draft.id, draft.revision);
+  return { service, id: draft.id };
+}
 
-test("本轮技能和连接器真正收窄工具白名单", () => {
-  const quote = agent("quote-review").tools;
-  const all = resolveTaskTools({
-    expertId: "quote-review",
-    expertTools: quote,
-    skills: defaultSkills("quote-review"),
-    connectors: ["enterprise-knowledge"],
-    bases: 2,
+test("技能不再裁剪全局工具", () => {
+  const expertTools = [
+    "list_materials",
+    "read_text",
+    "read_excel",
+    "search_rules",
+    "read_rule",
+    "create_word_report",
+  ];
+  const options = {
+    expertId: "custom-12345678",
+    expertTools,
+    connectors: [],
+    bases: 0,
     hasWorkspace: true,
     fileAccess: true,
-    mode: "do",
-    enterpriseAvailable: true,
+    mode: "do" as const,
+    enterpriseAvailable: false,
+    custom: true,
+  };
+  const all = resolveTaskTools(options);
+  const withSkill = resolveTaskTools({
+    ...options,
+    skills: ["quote-audit"],
+    packageSkills: { "quote-audit": ["read_excel", "create_word_report"] },
   });
-  assert.ok(all.includes("read_excel"));
-  assert.ok(all.includes("search_rules"));
-  assert.ok(all.includes("create_word_report"));
+  assert.deepEqual([...all].sort(), [...withSkill].sort());
+  assert.ok(["list_materials", "read_text", "read_excel", "create_word_report"].every((tool) => all.includes(tool)));
+});
 
+test("专家 tools 只是建议，不再限制全局工具", () => {
+  const options = {
+    connectors: [],
+    bases: 0,
+    hasWorkspace: true,
+    fileAccess: true,
+    mode: "do" as const,
+    enterpriseAvailable: false,
+  };
+  const withoutTools = resolveTaskTools({ ...options, expertTools: [] });
+  const withTools = resolveTaskTools({ ...options, expertTools: ["read_text"] });
+  assert.deepEqual(withoutTools.sort(), withTools.sort());
+  assert.ok(withoutTools.includes("list_materials"));
+  assert.ok(withoutTools.includes("create_report"));
+});
+
+test("连接器、资料目录和工作模式仍收窄工具", () => {
+  const expertTools = [
+    "list_materials",
+    "read_text",
+    "read_excel",
+    "knowledge_search",
+    "search_rules",
+    "read_rule",
+  ];
   const noKnowledge = resolveTaskTools({
-    expertId: "quote-review",
-    expertTools: quote,
-    skills: defaultSkills("quote-review"),
+    expertId: "custom-12345678",
+    expertTools,
     connectors: [],
     bases: 2,
     hasWorkspace: true,
     fileAccess: true,
     mode: "do",
     enterpriseAvailable: true,
+    custom: true,
   });
-  assert.equal(noKnowledge.some((tool) => ["search_rules", "read_rule", "knowledge_search"].includes(tool)), false);
+  assert.equal(
+    noKnowledge.some((tool) => ["knowledge_search", "search_rules", "read_rule"].includes(tool)),
+    false,
+  );
   assert.ok(noKnowledge.includes("read_excel"));
 
   const noFiles = resolveTaskTools({
-    expertId: "quote-review",
-    expertTools: quote,
-    skills: defaultSkills("quote-review"),
+    expertId: "custom-12345678",
+    expertTools,
     connectors: ["enterprise-knowledge"],
     bases: 2,
     hasWorkspace: true,
     fileAccess: false,
     mode: "do",
     enterpriseAvailable: true,
+    custom: true,
   });
-  assert.equal(noFiles.some((tool) => ["read_excel", "read_text", "list_materials"].includes(tool)), false);
+  assert.equal(
+    noFiles.some((tool) => ["read_excel", "read_text", "list_materials"].includes(tool)),
+    false,
+  );
 
-  const webTools = resolveTaskTools({
-    expertId: "web",
-    expertTools: agent("web").tools,
-    skills: defaultSkills("web"),
-    connectors: ["web-sites"],
-    bases: 0,
-    hasWorkspace: true,
-    fileAccess: false,
-    mode: "do",
-    enterpriseAvailable: false,
-  });
-  assert.ok(webTools.includes("web_login"));
-  assert.throws(
-    () =>
-      resolveTaskTools({
-        expertId: "web",
-        expertTools: agent("web").tools,
-        skills: defaultSkills("web"),
-        connectors: [],
-        bases: 0,
-        hasWorkspace: true,
-        fileAccess: false,
-        mode: "do",
-        enterpriseAvailable: false,
-      }),
-    /没有可执行工具/,
-  );
-  assert.throws(
-    () =>
-      resolveTaskTools({
-        expertId: "general",
-        expertTools: agent("general").tools,
-        skills: ["excel-read"],
-        connectors: [],
-        bases: 0,
-        hasWorkspace: true,
-        fileAccess: true,
-        mode: "do",
-        enterpriseAvailable: false,
-      }),
-    /不适用于该专家/,
-  );
 });
 
 test("纯问答允许没有任何工具", () => {
   const tools = resolveTaskTools({
-    expertId: "general",
-    expertTools: agent("general").tools,
-    skills: defaultSkills("general"),
+    expertId: "custom-12345678",
+    expertTools: ["list_materials", "read_text"],
     connectors: [],
     bases: 0,
     hasWorkspace: true,
     fileAccess: false,
     mode: "ask",
     enterpriseAvailable: false,
+    custom: true,
   });
   assert.deepEqual(tools, []);
 });
 
-test("聘用状态持久化且旧用户默认可用四个专家", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "enjiu-capabilities-"));
-  const file = join(dir, "capabilities.json");
+test("聘用状态只针对自建/市场专家持久化", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enjiu-capabilities-"));
+  const file = join(root, "capabilities.json");
+  const { service, id } = await customExpert(root);
   const first = createCapabilityState(file, settings);
-  assert.equal(first.catalog().experts.every((expert) => expert.hired), true);
-  const after = first.setHired("quote-review", false);
-  assert.equal(after.experts.find((expert) => expert.id === "quote-review")?.hired, false);
-  const reopened = createCapabilityState(file, settings);
-  assert.equal(reopened.isHired("quote-review"), false);
-  assert.equal(reopened.catalog().experts.filter((expert) => expert.hired).length, 3);
-  reopened.setHired("quote-review", true);
-  assert.equal(createCapabilityState(file, settings).isHired("quote-review"), true);
+  assert.deepEqual(first.catalog().experts, []);
+
+  const state = createCapabilityState(file, settings, service);
+  assert.equal(state.catalog().experts[0]?.hired, false);
+  const after = state.setHired(id, true);
+  assert.equal(after.experts.find((expert) => expert.id === id)?.hired, true);
+  assert.equal(createCapabilityState(file, settings, service).isHired(id), true);
+  state.setHired(id, false);
+  assert.equal(createCapabilityState(file, settings, service).isHired(id), false);
 });
 
 test("会话记录模式、问一问空间和本轮能力", () => {
@@ -158,8 +159,8 @@ test("会话记录模式、问一问空间和本轮能力", () => {
     requestId: "ask-1",
     workspace: ask,
     mode: "ask",
-    agentId: "general",
-    skills: defaultSkills("general"),
+    agentId: "custom-12345678",
+    skills: [],
     connectors: [],
     prompt: "问一个问题",
     bases: [],
@@ -167,7 +168,7 @@ test("会话记录模式、问一问空间和本轮能力", () => {
   const snapshot = store.snapshot();
   const record = snapshot.runs.find((item) => item.id === run.id);
   assert.equal(record?.mode, "ask");
-  assert.deepEqual(record?.skills, defaultSkills("general"));
+  assert.deepEqual(record?.skills, []);
   assert.deepEqual(store.lastAbilities(run.session)?.connectors, []);
   assert.equal(snapshot.workspaces.find((item) => item.id === ask)?.kind, "ask");
   store.db.close();
@@ -176,11 +177,9 @@ test("会话记录模式、问一问空间和本轮能力", () => {
 test("聘用状态写入失败时回滚内存并保留上一次成功状态", async () => {
   const root = await mkdtemp(join(tmpdir(), "enjiu-capability-failure-"));
   const file = join(root, "capabilities.json");
+  const { service, id } = await customExpert(root);
   await mkdir(file);
-  const state = createCapabilityState(file, settings);
-  assert.throws(() => state.setHired("general", false));
-  assert.equal(
-    state.catalog().experts.find((expert) => expert.id === "general")?.hired,
-    true,
-  );
+  const state = createCapabilityState(file, settings, service);
+  assert.throws(() => state.setHired(id, true));
+  assert.equal(state.isHired(id), false);
 });

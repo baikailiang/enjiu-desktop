@@ -864,6 +864,7 @@ aside.shell-sidebar {
   border-bottom: 1px solid #e7e7e9;
   background: #ffffff;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
 }
@@ -876,6 +877,13 @@ aside.shell-sidebar {
 }
 .session-bar b {
   font-size: 14px;
+  max-width: min(42ch, 100%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-bar > button {
+  flex-shrink: 0;
 }
 .session-bar span {
   color: var(--muted);
@@ -962,6 +970,38 @@ footer {
   min-height: 64px;
   outline: none;
   padding: 4px;
+}
+.follow-composer .composer-actions {
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.composer-submit {
+  margin-left: auto;
+}
+.draft-tools {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  max-width: 100%;
+}
+.draft-tools summary {
+  width: fit-content;
+  padding: 8px;
+  cursor: pointer;
+}
+.draft-tools > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.draft-tool-hint {
+  align-self: center;
+}
+.draft-tools :is(button, select) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .base-chip-row {
   display: flex;
@@ -2384,4 +2424,19 @@ form .actions {
 .connector-document-dialog input[type="search"] { width: 100%; margin: 12px 0; }
 .connector-document-list { max-height: 340px; overflow: auto; margin-bottom: 16px; }
 .connector-document-list label { display: block; padding: 7px 4px; overflow-wrap: anywhere; }
+.cap-card.connector-installed-card {
+  flex-direction: column;
+  align-items: stretch;
+}
+.connector-installed-card .cap-body small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.connector-installed-card .cap-act {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.connector-installed-label {
+  white-space: nowrap;
+}
 .entry .connector-pill .connector-pill-label { width: auto; padding: 0 4px; color: inherit; }

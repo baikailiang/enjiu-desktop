@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { TaskTurn } from "./task-turn";
+import { DraftConfirmation, TaskTurn } from "./task-turn";
 import type {
   CapabilityCatalog,
   ConnectorAccount,
   ConnectorDocument,
   ConnectorInfo,
+  ConnectorMarketConfigInfo,
+  ConnectorMarketListInfo,
+  ConnectorOAuthAttemptInfo,
+  ConnectorPluginInfo,
   Entry,
   ExpertDraft,
   ExpertInfo,
@@ -23,7 +27,8 @@ import type {
   TaskMode,
   UpdateState,
 } from "../../packages/contracts";
-import { skillsForExpert } from "../../packages/capabilities";
+import type { SkillMarketConfig, SkillMarketList } from "./skill-market-service";
+
 import {
   defaultProvider,
   modelProviders,
@@ -35,7 +40,7 @@ import {
   type MarketTab,
 } from "./capability-view";
 import { ModeSwitch, TokenInput, type InlineChip } from "./composer";
-import { ConnectorAccountSettings, ConnectorDocumentPicker, connectorStatus } from "./connector-view";
+import { ConnectorAccountSettings, ConnectorApiKeyDialog, ConnectorDocumentPicker, connectorStatus } from "./connector-view";
 import type { PlazaReference } from "../../packages/contracts/plaza";
 import { PlazaPage } from "./plaza-view";
 import { SchedulePage } from "./schedule-view";
@@ -59,13 +64,11 @@ const signatures: Record<string, string> = {
   unsigned: "安装包未签名（内部试用）",
   unknown: "安装包签名未校验",
 };
-const createPrompts: Record<MarketTab, string> = {
+const createPrompts: Record<Exclude<MarketTab, "连接器">, string> = {
   专家:
     "帮我创建一个新的专家，把一类固定工作的做法沉淀成可复用的智能同事。请先问我角色定位、要解决什么问题、适用业务领域和主要交付物，确认后帮我完成专家配置并启用。",
   技能:
     "帮我创建一个新的技能，把一项具体处理能力做成可安装、可复用的技能。请先问我技能名称、适用行业、输入与输出，确认后帮我完成技能配置并安装。",
-  连接器:
-    "帮我自定义一个连接器，把校内业务系统安全地接入工作台。请先问我系统名称、要读取的数据范围与授权方式，确认后帮我完成连接器配置。",
 };
 const fileTools = ["list_materials", "read_text", "read_excel"];
 
@@ -216,8 +219,8 @@ function PickerIcon({ name }: { name: PickerIconName }) {
 }
 
 function expertName(caps: CapabilityCatalog | null, id?: string) {
-  if (!id) return "通用助手";
-  if (id === "expert-builder") return "专家创建助手";
+  if (!id) return "未选择专家";
+  if (id === "expert-builder") return "恩久";
   return caps?.experts.find((expert) => expert.id === id)?.name ?? id;
 }
 
@@ -266,6 +269,13 @@ function friendlyError(
     .replace(/^(?:Error|TypeError|RangeError|ReferenceError|SyntaxError):\s*/i, "")
     .trim();
   if (!text) return fallback;
+  if (/技能包格式|enjiu-skill-1|格式不支持/i.test(text))
+    return "技能包格式不正确，请选择包含 SKILL.md 的目录，或本应用导出的技能包文件。";
+  if (/SKILL\.md/i.test(text) && /ENOENT|no such file|not found|lstat/i.test(text))
+    return "没有找到 SKILL.md，请重新选择技能目录。";
+  if (/Unexpected token|JSON\.parse|JSON 格式/i.test(text))
+    return "技能包内容不是有效 JSON，请重新选择或重新导出。";
+  if (/(?:[A-Za-z]:\\|\/Users\/|\/home\/)/.test(text)) return fallback;
   if (/企业访问令牌|企业连接.*(未配置|未设置)/.test(text))
     return "企业连接尚未配置，请先在“设置 → 连接”中填写企业访问令牌，再选择知识库。";
   if (/企业 API.*HTTPS|HTTPS.*企业 API/.test(text))
@@ -304,6 +314,11 @@ function App() {
     [recommendations, setRecommendations] = useState<ExpertMarketRecommendation[]>([]),
     [marketBusy, setMarketBusy] = useState<string | null>(null),
     [marketError, setMarketError] = useState(""),
+    [skillMarket, setSkillMarket] = useState<SkillMarketList | null>(null),
+    [skillMarketConfig, setSkillMarketConfig] = useState<SkillMarketConfig | null>(null),
+    [skillMarketStatus, setSkillMarketStatus] = useState<Array<{ slug: string; version: string }>>([]),
+    [skillMarketBusy, setSkillMarketBusy] = useState<string | null>(null),
+    [skillMarketError, setSkillMarketError] = useState(""),
     [view, setView] = useState<
       "home" | "directory" | "session" | "settings" | "schedule" | "plaza" | "projects"
     >("home"),
@@ -327,6 +342,14 @@ function App() {
     [expertId, setExpertId] = useState(""),
     [skillsList, setSkillsList] = useState<string[]>([]),
     [connectorsList, setConnectorsList] = useState<string[]>([]),
+    [connectorPlugins, setConnectorPlugins] = useState<ConnectorPluginInfo[]>([]),
+    [connectorSelections, setConnectorSelections] = useState<string[]>([]),
+    [connectorMarket, setConnectorMarket] = useState<ConnectorMarketListInfo | null>(null),
+    [connectorMarketConfig, setConnectorMarketConfig] = useState<ConnectorMarketConfigInfo | null>(null),
+    [connectorMarketBusy, setConnectorMarketBusy] = useState<string | null>(null),
+    [connectorMarketError, setConnectorMarketError] = useState(""),
+    [connectorOAuthBusy, setConnectorOAuthBusy] = useState<string | null>(null),
+    [connectorApiKeyTarget, setConnectorApiKeyTarget] = useState<ConnectorPluginInfo | null>(null),
     [connectorAccount, setConnectorAccount] = useState<ConnectorAccount | null>(null),
     [managedCatalog, setManagedCatalog] = useState<ConnectorInfo[]>([]),
     [connectorPending, setConnectorPending] = useState(false),
@@ -360,6 +383,7 @@ function App() {
     [pending, setPending] = useState(false);
   const version = useRef(0),
     history = useRef<HTMLElement>(null),
+    followInput = useRef<HTMLTextAreaElement>(null),
     followLatest = useRef(true),
     answers = useRef(new Map<string, { choice: string; text: string }>()),
     eventCache = useRef({ key: "", events: [] as Entry[], after: 0 }),
@@ -438,10 +462,69 @@ function App() {
     }
   }
 
+  async function loadSkillMarket() {
+    try {
+      const [value, status, config] = await Promise.all([
+        api.skillMarket({ page: 1, page_size: 50 }),
+        api.skillMarketStatus(),
+        api.skillMarketConfig().catch(() => null),
+      ]);
+      setSkillMarket(value);
+      setSkillMarketStatus(status);
+      setSkillMarketConfig(config);
+      setSkillMarketError("");
+      if (config?.disabled.length) await loadCapabilities();
+    } catch (cause) {
+      setSkillMarket(null);
+      setSkillMarketStatus([]);
+      setSkillMarketError(friendlyError(cause));
+    }
+  }
+
+  async function installSkillMarket(slug: string, version: string) {
+    if (skillMarketBusy) return;
+    const config = skillMarketConfig ?? await api.skillMarketConfig().catch(() => null);
+    if (config?.disabled.includes(slug)) {
+      setSkillMarketError("该技能已被管理员停用");
+      return;
+    }
+    const needsApproval = Boolean(config?.approval_rules?.[slug]);
+    if (needsApproval && !confirm("该技能需要审批，确认安装？")) return;
+    setSkillMarketBusy(slug);
+    try {
+      await api.skillMarketInstall(slug, version, needsApproval);
+      await Promise.all([loadSkillMarket(), loadCapabilities()]);
+      setNotice("已安装技能 " + slug + " · v" + version);
+    } catch (cause) {
+      setSkillMarketError(friendlyError(cause));
+    } finally {
+      setSkillMarketBusy(null);
+    }
+  }
+
+  async function uninstallSkillMarket(slug: string, version: string) {
+    if (skillMarketBusy) return;
+    setSkillMarketBusy(slug);
+    try {
+      await api.skillMarketUninstall(slug, version);
+      await Promise.all([loadSkillMarket(), loadCapabilities()]);
+      setNotice("已卸载技能 " + slug + " · v" + version);
+    } catch (cause) {
+      setSkillMarketError(friendlyError(cause));
+    } finally {
+      setSkillMarketBusy(null);
+    }
+  }
+
   useEffect(() => {
     if (view === "directory" && directoryTab === "专家" && caps) void loadMarket();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, directoryTab, caps]);
+
+  useEffect(() => {
+    if (view === "directory" && directoryTab === "技能") void loadSkillMarket();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, directoryTab]);
 
   useEffect(() => {
     if (!detail) setMarketDetail(null);
@@ -519,7 +602,7 @@ function App() {
       setCaps(value);
       if (expertId === id) {
         setExpertId("");
-        setSkillsList(skillIdsFor(value.experts.find((expert) => expert.id === "general")));
+        setSkillsList([]);
         setConnectorsList([]);
       }
       await loadMarket();
@@ -533,9 +616,10 @@ function App() {
     const operation = connectorOperation.current;
     try {
       const account = await api.connectorAccount();
+      if (operation !== connectorOperation.current) return;
+      setConnectorAccount(account);
       const rows = account ? await api.connectorCatalog() : [];
       if (operation === connectorOperation.current) {
-        setConnectorAccount(account);
         setManagedCatalog(rows);
       }
     } catch (cause) {
@@ -546,12 +630,150 @@ function App() {
     }
   }
 
+  async function loadConnectorPlugins() {
+    try {
+      setConnectorPlugins(await api.connectorPlugins());
+    } catch (cause) {
+      setConnectorMarketError(friendlyError(cause));
+    }
+  }
+
+  async function loadConnectorMarket() {
+    const operation = connectorOperation.current;
+    try {
+      const account = await api.connectorAccount();
+      if (operation !== connectorOperation.current) return;
+      if (!account) {
+        setConnectorMarket(null);
+        setConnectorMarketConfig(null);
+        setConnectorMarketError("");
+        return;
+      }
+      const [list, config] = await Promise.all([
+        api.connectorMarket({ page: 1, page_size: 50 }),
+        api.connectorMarketConfig().catch(() => null),
+      ]);
+      if (operation !== connectorOperation.current) return;
+      setConnectorMarket(list);
+      setConnectorMarketConfig(config);
+      setConnectorMarketError("");
+    } catch (cause) {
+      if (operation !== connectorOperation.current) return;
+      setConnectorMarket(null);
+      setConnectorMarketConfig(null);
+      setConnectorMarketError(friendlyError(cause));
+    }
+  }
+
+  async function installConnectorPlugin(slug: string, version = "") {
+    if (connectorMarketBusy) return;
+    setConnectorMarketBusy(slug);
+    setConnectorMarketError("");
+    try {
+      setConnectorPlugins(await api.connectorMarketInstall(slug, version || undefined));
+      setNotice("连接器已安装");
+    } catch (cause) {
+      setConnectorMarketError(friendlyError(cause));
+    } finally {
+      setConnectorMarketBusy(null);
+    }
+  }
+
+  async function uninstallConnectorPlugin(slug: string) {
+    if (connectorMarketBusy) return;
+    if (!window.confirm("卸载后会删除连接器包和本地凭据，已授权的外部账号不受影响。确认卸载？")) return;
+    setConnectorMarketBusy(slug);
+    setConnectorMarketError("");
+    try {
+      setConnectorPlugins(await api.connectorMarketUninstall(slug));
+      setConnectorSelections((list) => list.filter((item) => item !== slug));
+      setNotice("连接器已卸载");
+    } catch (cause) {
+      setConnectorMarketError(friendlyError(cause));
+    } finally {
+      setConnectorMarketBusy(null);
+    }
+  }
+
+  function toggleConnectorPluginEnabled(slug: string, enabled: boolean) {
+    void act(async () => {
+      setConnectorPlugins(await api.connectorMarketEnable(slug, enabled));
+      if (!enabled) setConnectorSelections((list) => list.filter((item) => item !== slug));
+    });
+  }
+
+  async function connectConnectorPlugin(slug: string, authType: ConnectorPluginInfo["authType"]) {
+    if (connectorOAuthBusy) return;
+    setConnectorMarketError("");
+    if (authType === "api-key") {
+      const item = connectorPlugins.find((plugin) => plugin.slug === slug);
+      if (item) setConnectorApiKeyTarget(item);
+      return;
+    }
+    if (authType === "none") {
+      await loadConnectorPlugins();
+      return;
+    }
+    setConnectorOAuthBusy(slug);
+    try {
+      const started = await api.connectorOAuthStart(slug);
+      setNotice("请在浏览器完成连接器授权，完成后回到桌面。");
+      const until = Date.now() + 300_000;
+      while (Date.now() < until) {
+        const attempt: ConnectorOAuthAttemptInfo = await api.connectorOAuthAttempt(slug, started.id);
+        if (attempt.status === "completed") {
+          await loadConnectorPlugins();
+          setNotice("连接器已连接");
+          return;
+        }
+        if (attempt.status === "cancelled")
+          throw Error("连接器授权已取消");
+        if (attempt.status === "failed" || attempt.status === "expired")
+          throw Error("连接器授权失败，请重试");
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      throw Error("连接器授权已超时，请重试");
+    } catch (cause) {
+      setConnectorMarketError(friendlyError(cause));
+    } finally {
+      setConnectorOAuthBusy(null);
+    }
+  }
+
+  async function disconnectConnectorPlugin(slug: string) {
+    if (connectorMarketBusy) return;
+    if (!window.confirm("断开后，后续任务将无法使用这个连接器。确认断开？")) return;
+    setConnectorMarketBusy(slug);
+    setConnectorMarketError("");
+    try {
+      await api.connectorOAuthDisconnect(slug);
+      setConnectorSelections((list) => list.filter((item) => item !== slug));
+      await loadConnectorPlugins();
+      setNotice("连接器已断开");
+    } catch (cause) {
+      setConnectorMarketError(friendlyError(cause));
+    } finally {
+      setConnectorMarketBusy(null);
+    }
+  }
+
   useEffect(() => {
     void refreshConnectorCatalog(true);
-    const resume = () => void refreshConnectorCatalog(true);
+    void loadConnectorPlugins();
+    const resume = () => {
+      void refreshConnectorCatalog(true);
+      void loadConnectorPlugins();
+    };
     window.addEventListener("focus", resume);
     return () => window.removeEventListener("focus", resume);
   }, []);
+
+  useEffect(() => {
+    if (view !== "directory" || directoryTab !== "连接器") return;
+    void refreshConnectorCatalog(true);
+    void loadConnectorPlugins();
+    void loadConnectorMarket();
+  }, [view, directoryTab]);
 
   function resetConnectorDraft() {
     connectorDraftRevision.current++;
@@ -568,9 +790,11 @@ function App() {
     setConnectorAccount(await api.connectorAccount());
     setConnectorPending(false);
     setConnectorMessage("");
+    setConnectorSelections([]);
     resetConnectorDraft();
     await refresh();
     await refreshConnectorCatalog(true);
+    await Promise.all([loadConnectorPlugins(), loadConnectorMarket()]);
   }
 
   const github = managedCatalog.find((item) => item.id === "github");
@@ -779,12 +1003,12 @@ function App() {
     setDraft(next);
   }
 
-  async function openDraft(id: string, message = "") {
+  async function openDraft(id: string) {
     const navigation = ++draftNavigation.current;
     const next = await api.expertDraft(id);
-    if (navigation !== draftNavigation.current) return false;
+    if (navigation !== draftNavigation.current) return;
     setDraft(next);
-    setFollowPrompt(message);
+    setFollowPrompt("");
     setSession(next.sessionId ?? "");
     setWorkspace(data.sessions.find((item) => item.id === next.sessionId)?.workspace ?? "");
     setTrialWorkspace("");
@@ -794,26 +1018,22 @@ function App() {
     setPicker(null);
     setError("");
     setNotice("");
-    return true;
   }
 
   async function createCapability(message: string, forSkill: boolean) {
     if (createPending || active) return;
+    const navigation = draftNavigation.current;
     setCreatePending(true);
+    setError("");
     try {
-      if (!forSkill) {
-        const next = await api.startExpertCreation(message);
-        const state = await refresh();
-        const created = state.sessions.find((item) => item.id === next.sessionId);
-        if (created) selectSession(created, state.runs);
-        setPrompt("");
-        return;
-      }
-      const next = await api.createSkillDraft();
-      if (!(await openDraft(next.id, message))) return;
-      await loadCapabilities();
+      const next = forSkill ? await api.startSkillCreation(message) : await api.startExpertCreation(message);
+      const state = await refresh();
+      if (navigation !== draftNavigation.current) return;
+      const created = state.sessions.find((item) => item.id === next.sessionId);
+      if (!created) throw Error("未找到刚创建的任务，请从最近任务重新打开。");
+      selectSession(created, state.runs, next);
       setPrompt("");
-      await runCreateTurn(next, message);
+      if (forSkill) await loadCapabilities();
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -895,21 +1115,20 @@ function App() {
     }
   }
 
-  const trialExpertChoices = draft && isSkillDraft(draft.id)
-    ? (caps?.experts ?? []).filter((expert) =>
-        expert.hired && draft.tools.every((tool) => expert.tools.includes(tool)))
-    : [];
+  const hiredExperts = caps?.experts.filter((expert) => expert.hired) ?? [];
+  const skillTrialExpert = hiredExperts.find((expert) => expert.id === trialExpertId) ?? hiredExperts[0];
+  const missingTrialExpert = "请先聘用一位专家，再试运行此技能。";
 
   async function startTrial(message?: string) {
     if (!draft || active || createPending) return;
+    const forSkill = isSkillDraft(draft.id);
     if (!draft.instructions.trim()) {
-      setError("请先在对话中说明专家要怎么做，再试运行");
+      setError(forSkill ? "请先在对话中说明技能要怎么做，再试运行" : "请先在对话中说明专家要怎么做，再试运行");
       return;
     }
-    const forSkill = isSkillDraft(draft.id);
-    const trialExpert = trialExpertChoices.find((expert) => expert.id === trialExpertId) ?? trialExpertChoices[0];
-    if (forSkill && !trialExpert) {
-      setError("没有提供所需工具的已聘用专家，无法试运行此技能");
+    const trialAgentId = forSkill ? skillTrialExpert?.id : draft.id;
+    if (!trialAgentId) {
+      setError(missingTrialExpert);
       return;
     }
     setCreatePending(true);
@@ -923,16 +1142,13 @@ function App() {
         setTrialWorkspace(picked);
         await refresh();
       }
-      const skills = [
-        ...draft.builtinSkills,
-        ...draft.skills.map((skill) => skill.id),
-      ];
+      const skills = draft.skills.map((skill) => skill.id);
       const connectorSelection = taskConnectorSelection();
       await api.start({
         requestId: crypto.randomUUID(),
         mode: workspaceId ? "do" : "ask",
-        agentId: forSkill ? trialExpert!.id : draft.id,
-        expertId: forSkill ? trialExpert!.id : draft.id,
+        agentId: trialAgentId,
+        expertId: trialAgentId,
         ...(forSkill ? { trialSkillDraftId: draft.id } : { trialDraftId: draft.id }),
         draftRevision: draft.revision,
         workspace: workspaceId || undefined,
@@ -956,8 +1172,12 @@ function App() {
   }
 
   async function discardExpertCreation() {
-    if (!draft || isSkillDraft(draft.id) || createPending || active) return;
-    if (!window.confirm("放弃本次创建？尚未启用的专家配置和随附资源将被删除。")) return;
+    if (!draft || createPending || active) return;
+    if (!window.confirm(
+      isSkillDraft(draft.id)
+        ? "放弃本次创建？尚未安装的技能配置和随附资源将被删除。"
+        : "放弃本次创建？尚未启用的专家配置和随附资源将被删除。",
+    )) return;
     setCreatePending(true);
     try {
       const { id, revision, generation, sessionId } = draft;
@@ -965,7 +1185,7 @@ function App() {
       draftRef.current = null;
       newTask();
       setNotice("已放弃本次创建");
-      await refresh();
+      await Promise.all([refresh(), loadCapabilities()]);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -1014,8 +1234,7 @@ function App() {
         ) {
           setWorkspace(saved.workspace);
         }
-        setSkillsList((list) => list.length ? list :
-          skillIdsFor(value.experts.find((expert) => expert.id === "general") ?? value.experts[0]));
+        setSkillsList((list) => list.length ? list : []);
       } catch (e) {
         if (alive)
           setError(
@@ -1127,11 +1346,10 @@ function App() {
     ["running", "waiting", "cancelling"].includes(item.status),
   );
   const sessionAgent = sessionObj?.agentId;
-  const effectiveExpertId = expertId || (mode === "ask" ? "general" : "");
+  const effectiveExpertId = expertId;
   const effectiveExpert = caps?.experts.find(
     (expert) => expert.id === effectiveExpertId,
   );
-  const hiredExperts = caps?.experts.filter((expert) => expert.hired) ?? [];
   const normalSessions = data.sessions.filter((item) => !item.trial);
   const expertNeedsFiles = Boolean(
     effectiveExpert?.tools.some((tool) => fileTools.includes(tool)),
@@ -1140,20 +1358,12 @@ function App() {
     caps?.skills.find((item) => item.id === id)?.name ??
     effectiveExpert?.packageSkills.find((item) => item.id === id)?.name ??
     id;
-  const skillOwner =
-    effectiveExpert ??
-    (mode === "ask"
-      ? caps?.experts.find((expert) => expert.id === "general")
-      : hiredExperts[0]);
+  const skillOwner = effectiveExpert ?? hiredExperts[0];
   const applicableSkills = skillOwner
     ? [
-        ...(skillOwner.kind === "custom"
-          ? skillsForExpert(skillOwner.id, skillOwner.tools, true)
-          : (caps?.skills ?? []).filter((skill) =>
-              !skill.source && skill.applicableTo.includes(skillOwner.id),
-            )),
         ...packageSkillInfos(skillOwner),
-        ...(caps?.skills ?? []).filter((skill) => skill.source === "user" && skill.installed && skill.applicableTo.includes(skillOwner.id)),
+        ...(caps?.skills ?? []).filter((skill) =>
+          skill.installed && skill.source !== "expert" && skill.applicableTo.includes(skillOwner.id)),
       ]
     : [];
   const sessionExpert = caps?.experts.find(
@@ -1190,14 +1400,14 @@ function App() {
     if (visibleSkillIds.has(id))
       inlineChips.push({
         key: "skill:" + id,
-        label: "技能 · " + skillLabel(id),
+        label: "推荐 · " + skillLabel(id),
         onRemove: () =>
           setSkillsList((list) => list.filter((item) => item !== id)),
       });
   }
   const hasConnectorInput = externalDocuments.length > 0 || plazaRefs.length > 0 || connectorsList.includes("github");
   const canWriteReport = effectiveExpert?.tools.some(tool => ["create_report","create_word_report"].includes(tool));
-  const requiresLocalFiles = expertNeedsFiles && (effectiveExpertId === "quote-review" || (!canWriteReport && !hasConnectorInput));
+  const requiresLocalFiles = expertNeedsFiles && !canWriteReport && !hasConnectorInput;
   const connectorPills = connectorsList
     .map((id) => managedCatalog.find((item) => item.id === id))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
@@ -1206,9 +1416,7 @@ function App() {
   function switchMode(next: TaskMode) {
     setMode(next);
     setPicker(null);
-    if (next === "ask" && !expertId) {
-      setSkillsList(skillIdsFor(caps?.experts.find((expert) => expert.id === "general")));
-    }
+    if (next === "ask" && !expertId) setSkillsList([]);
     if (next === "do" && !expertId && hiredExperts.length) setExpertId("");
   }
   function selectExpert(id: string) {
@@ -1230,6 +1438,11 @@ function App() {
     if (connectorsList.includes(id)) setConnectorsList((list) => list.filter((item) => item !== id));
     else if (!github?.bound) void connectorAction("authorize", true);
     else setConnectorsList((list) => [...list, id]);
+  }
+  function toggleConnectorPlugin(slug: string) {
+    setConnectorSelections((list) =>
+      list.includes(slug) ? list.filter((item) => item !== slug) : [...list, slug],
+    );
   }
   async function openPicker(
     group: NonNullable<typeof picker>,
@@ -1271,7 +1484,6 @@ function App() {
 
   function goDirectory(tab: MarketTab) {
     setDirectoryTab(tab);
-    if (tab === "连接器") void refreshConnectorCatalog(true);
     setPicker(null);
     setDetail(null);
     setError("");
@@ -1289,7 +1501,7 @@ function App() {
     setCaps(value);
     if (!hired && expertId === id) {
       setExpertId("");
-      setSkillsList(skillIdsFor(value.experts.find((expert) => expert.id === "general")));
+      setSkillsList([]);
       setConnectorsList([]);
     }
     return value;
@@ -1357,21 +1569,23 @@ function App() {
     setDetail(null);
     setError("");
   }
-  function createIntent(tab: MarketTab) {
+  function createIntent(tab: Exclude<MarketTab, "连接器">) {
     newTask();
     setMode("ask");
     setExpertId("");
-    setSkillsList(skillIdsFor(caps?.experts.find((expert) => expert.id === "general")));
+    setSkillsList([]);
     setConnectorsList([]);
     setWorkspace("");
     setPrompt(createPrompts[tab]);
   }
-  function selectSession(item: Session, runs = data.runs) {
+  function selectSession(item: Session, runs = data.runs, initialDraft: ExpertDraft | null = null) {
     setNextSessionExpert("");
     if (connectorDraftSession.current !== item.id) resetConnectorDraft();
     connectorDraftSession.current = item.id;
     const navigation = ++draftNavigation.current;
-    setDraft(null);
+    setDraft(initialDraft);
+    setTrialWorkspace("");
+    setTrialExpertId("");
     setSession(item.id);
     setWorkspace(item.workspace);
     setView("session");
@@ -1381,7 +1595,7 @@ function App() {
     setPicker(null);
     setDetail(null);
     remember(item.workspace, item.id);
-    if (item.agentId === "expert-builder") {
+    if (item.agentId === "expert-builder" && !initialDraft) {
       const run = runs.find((row) => row.session === item.id && row.draftId);
       if (run?.draftId) {
         void api.sessionDraft(run.draftId, item.id).then((next) => {
@@ -1403,6 +1617,9 @@ function App() {
   function newTask() {
     setNewProject("");
     setNextSessionExpert("");
+    setExpertId("");
+    setSkillsList([]);
+    setConnectorSelections([]);
     setWorkspace("");
     resetConnectorDraft();
     draftNavigation.current++;
@@ -1432,22 +1649,14 @@ function App() {
       await createCapability(message, creatingSkill);
       return;
     }
-    const chosen = mode === "ask" ? expertId || "general" : expertId;
-    if (!chosen) {
-      setError("请选择一个专家");
-      return;
-    }
-    const expert = caps?.experts.find((item) => item.id === chosen);
-    if (!expert?.hired) {
+    const chosen = expertId;
+    const expert = chosen ? caps?.experts.find((item) => item.id === chosen) : undefined;
+    if (chosen && !expert?.hired) {
       setError("该专家未聘用，请先到能力扩展聘用");
       return;
     }
     if (mode === "do" && requiresLocalFiles && !hasFileAccess) {
       setError("该专家需要资料文件夹，请从 ＋ 添加资料");
-      return;
-    }
-    if (!skillsList.length && expert?.kind !== "custom") {
-      setError("请至少保留一个技能");
       return;
     }
     setPending(true);
@@ -1457,13 +1666,16 @@ function App() {
       const id = await api.start({
         requestId,
         mode,
-        expertId: chosen,
+        expertId: chosen || undefined,
         projectId: newProject || undefined,
         workspace: workspaceObj?.kind === "files" ? workspace : undefined,
         prompt: prompt.trim(),
         bases: [],
         skills: skillsList,
         connectors: connectorsList,
+        connectorSelections: connectorSelections.length
+          ? connectorSelections.map((slug) => ({ slug, tools: [] }))
+          : undefined,
         connectorSelection: taskConnectorSelection(),
         plazaRefs: plazaRefs.length ? plazaRefs.map((item) => item.ref) : undefined,
       } satisfies Start);
@@ -1501,6 +1713,9 @@ function App() {
         mode: lastRun?.mode ?? "do",
         agentId: nextSessionExpert || sessionObj.agentId,
         skills: nextSessionExpert ? skillsList : undefined,
+        connectorSelections: connectorSelections.length
+          ? connectorSelections.map((slug) => ({ slug, tools: [] }))
+          : undefined,
         workspace: sessionObj.workspace,
         session: sessionObj.id,
         prompt: followPrompt.trim(),
@@ -1853,7 +2068,8 @@ function App() {
                                 {connector.unavailableReason || connector.scope}
                               </small>
                             </span>
-                            {!connector.bound && <span>{connectorStatus(connector) === "需重新授权" ? "重新授权" : "连接"}</span>}
+                            {!connector.available ? <span>不可用</span> : !connector.bound &&
+                              <span>{connectorStatus(connector) === "需重新授权" ? "重新授权" : "连接"}</span>}
                             {connectorsList.includes(connector.id) && (
                               <span className="pktick" aria-hidden="true">
                                 ✓
@@ -1868,6 +2084,54 @@ function App() {
                       </p>
                     )}
                   </div>
+                  {connectorPlugins.length > 0 && (
+                    <div className="pklist">
+                      {connectorPlugins
+                        .filter((item) =>
+                          matched(item.displayName, item.description, item.category),
+                        )
+                        .map((item) => {
+                          const connected = item.status === "已连接";
+                          const disabled = !item.enabled || !connected;
+                          return (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              className={
+                                "pkrow" +
+                                (connectorSelections.includes(item.slug) ? " on" : "") +
+                                (disabled ? " disabled" : "")
+                              }
+                              key={item.slug}
+                              aria-pressed={connectorSelections.includes(item.slug)}
+                              onClick={() => toggleConnectorPlugin(item.slug)}
+                            >
+                              <span
+                                className="pk-square"
+                                style={{
+                                  background: pickerTint(item.displayName),
+                                  color: pickerInk(item.displayName),
+                                }}
+                              >
+                                {item.displayName.slice(0, 1)}
+                              </span>
+                              <span className="pkcol">
+                                <span className="pkname">{item.displayName}</span>
+                                <small>
+                                  {item.enabled ? item.status : "已停用"} · v{item.version}
+                                </small>
+                              </span>
+                              {!connected && <span>未连接</span>}
+                              {connectorSelections.includes(item.slug) && (
+                                <span className="pktick" aria-hidden="true">
+                                  ✓
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
                   <div className="pkfoot">
                     <button
                       type="button"
@@ -1890,7 +2154,7 @@ function App() {
     const samples =
       (effectiveExpert?.samples?.length
         ? effectiveExpert.samples
-        : caps?.experts.find((expert) => expert.id === "general")?.samples) ?? [];
+        : hiredExperts[0]?.samples) ?? [];
     const sampleIcons = ["search", "file", "chat"] as const;
     const homeChips = [
       ...inlineChips.filter((chip) => chip.key === "space"),
@@ -1934,6 +2198,28 @@ function App() {
             </button>
           </span>
         ))}
+        {connectorSelections.map((slug) => {
+          const plugin = connectorPlugins.find((item) => item.slug === slug);
+          const name = plugin?.displayName ?? slug;
+          return (
+            <span className="connector-pill" key={slug}>
+              <button
+                type="button"
+                className="connector-pill-label"
+                onClick={(event) => void openPicker("connectors", event.currentTarget)}
+              >
+                {name}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleConnectorPlugin(slug)}
+                aria-label={"移出 " + name}
+              >
+                ×
+              </button>
+            </span>
+          );
+        })}
       </>
     );
     const hint = active
@@ -1956,7 +2242,7 @@ function App() {
       <button
         type="button"
         className="send"
-        disabled={pending || Boolean(active)}
+        disabled={pending || createPending || Boolean(active)}
         onClick={() => void send()}
         aria-label={label}
         title={hint || label + "（Ctrl + Enter）"}
@@ -1986,7 +2272,7 @@ function App() {
                     version={composerVersion}
                     chips={homeChips}
                     placeholder="问问恩久：校本口径、材料要点"
-                    disabled={Boolean(active)}
+                    disabled={Boolean(active) || createPending}
                     autoFocus={false}
                     onChange={setPrompt}
                     onSubmit={() => void send()}
@@ -2048,7 +2334,7 @@ function App() {
                     version={composerVersion}
                     chips={homeChips}
                     placeholder="说清要交什么：给谁看、做什么用、有什么要求"
-                    disabled={Boolean(active)}
+                    disabled={Boolean(active) || createPending}
                     autoFocus={false}
                     onChange={setPrompt}
                     onSubmit={() => void send()}
@@ -2069,8 +2355,8 @@ function App() {
               {hint && <div className="entry-hint">{hint}</div>}
               {!hiredExperts.length ? (
                 <div className="cap-empty home-empty">
-                  <b>还没有可用专家</b>
-                  <small>聘用后才能开始工作。</small>
+                  <b>未选择专家也可以直接开始</b>
+                  <small>需要专用角色时，再到能力扩展聘用。</small>
                   <button
                     type="button"
                     className="primary"
@@ -2426,7 +2712,10 @@ function App() {
     const currentDraft = creating ? draft : null;
     const creatingSkill = Boolean(currentDraft && isSkillDraft(currentDraft.id));
     const enabled = Boolean(currentDraft?.enabledVersion && currentDraft.enabledRevision === currentDraft.revision);
-    const historyOnly = creating && !creatingSkill && (!currentDraft || enabled);
+    const historyOnly = creating && (!currentDraft || enabled);
+    const canConfirmDraft = currentDraft && !enabled && !active &&
+      currentDraft.name.trim() && currentDraft.description.trim() && currentDraft.instructions.trim();
+    const taskTitle = sessionObj?.title || currentDraft?.name || (creatingSkill ? "创建技能" : creating ? "创建专家" : "未命名会话");
     const firstTurn = data.runs.findIndex((run) => run.session === session);
     const turns = currentDraft
       ? data.runs.filter((run, index) =>
@@ -2458,7 +2747,8 @@ function App() {
             </button>
           )}
           <div>
-            <b>{creatingSkill ? "技能创建助手" : expertName(caps, sessionObj?.agentId ?? (creating ? "expert-builder" : undefined))}</b>
+            <b title={taskTitle}>{taskTitle}</b>
+            {!creating && <span>{expertName(caps, sessionObj?.agentId)}</span>}
             {sessionObj?.trial && <span>试运行</span>}
             <span>{creating || sessionMode === "ask" ? "问一问" : "帮我做"}</span>
             {sessionObj?.expertVersion &&
@@ -2497,12 +2787,12 @@ function App() {
             <div className="turn" key={run.id}>
               <div className="prompt">{run.prompt}</div>
               <label>
-                {run.trial ? "试运行 · 草稿 r" + run.draftRevision : creatingSkill ? "技能创建助手" : expertName(caps, sessionObj?.agentId)} · {states[run.status]}
+                {run.trial ? "试运行 · 草稿 r" + run.draftRevision : expertName(caps, sessionObj?.agentId)} · {states[run.status]}
               </label>
               <TaskTurn run={run} events={eventsByRun.get(run.id) ?? []} drafts={answers.current}
                 revise={active || run.trial || historyOnly || enabled || followPrompt.trim() ? undefined : () => {
                   setFollowPrompt(run.prompt);
-                  history.current?.parentElement?.querySelector<HTMLTextAreaElement>(".follow-composer textarea")?.focus();
+                  followInput.current?.focus();
                 }}
                 answer={api.answer} errorText={friendlyError} artifactStates={data.artifactStates} fileAction={(id,action)=>void act(()=>api.projects.artifact(id,action))} exportReport={id => void act(() => api.exportReport(id))}/>
             </div>
@@ -2515,6 +2805,18 @@ function App() {
           {creating && notice && <p className="message" role="status">{notice}</p>}
 
         </section>
+        {canConfirmDraft && (
+          <div className="task-confirmation-row">
+            <DraftConfirmation
+              key={currentDraft.id + ":" + currentDraft.revision}
+              name={currentDraft.name}
+              skill={creatingSkill}
+              busy={createPending}
+              confirm={() => void enableDraft()}
+              defer={() => followInput.current?.focus()}
+            />
+          </div>
+        )}
         <footer>
           {readingHistory && <button className="task-jump" onClick={() => {
             const box = history.current;
@@ -2539,8 +2841,9 @@ function App() {
           )}
           {!historyOnly && <div className="follow-composer">
             <textarea
+              ref={followInput}
               aria-label="继续任务"
-              placeholder={creatingSkill ? "继续修改技能，或输入「确认安装」…" : creating ? "继续描述专家需求…" : "继续追问，或补充对这一版的要求…"}
+              placeholder={creatingSkill ? "继续补充要求，或输入「确认安装」…" : creating ? "继续补充要求，或输入「确认启用」…" : "继续追问，或补充对这一版的要求…"}
               value={followPrompt}
               disabled={Boolean(active) || createPending || (creating && (!currentDraft || enabled))}
               onChange={(event) => setFollowPrompt(event.target.value)}
@@ -2560,46 +2863,48 @@ function App() {
                 }}>连接器{connectorPills.length ? " · " + connectorPills.length : ""}</button>
               )}
               {currentDraft && !enabled && (
-                <>
-                  <button type="button" disabled={Boolean(active) || createPending} onClick={() => void addDraftResource()}>
-                    添加模板或样例
-                  </button>
-                  {currentDraft.resources.map((resource) => (
-                    <button type="button" key={resource.name} disabled={Boolean(active) || createPending}
-                      aria-label={"移除 " + resource.name} onClick={() => void removeDraftResource(resource.name)}>
-                      {resource.name} ×
-                    </button>
-                  ))}
-                  {creatingSkill && currentDraft.instructions && trialExpertChoices.length > 0 && (
-                    <select aria-label="试运行专家" disabled={Boolean(active) || createPending}
-                      value={trialExpertChoices.some((expert) => expert.id === trialExpertId) ? trialExpertId : trialExpertChoices[0].id}
-                      onChange={(event) => setTrialExpertId(event.target.value)}>
-                      {trialExpertChoices.map((expert) => <option key={expert.id} value={expert.id}>{expert.name}</option>)}
-                    </select>
-                  )}
-                  {currentDraft.instructions && (
-                    <button type="button" disabled={Boolean(active) || createPending} onClick={() => void startTrial()}>
-                      试运行
-                    </button>
-                  )}
-                  {!creatingSkill && (
-                    <>
-                      <button type="button" disabled={Boolean(active) || createPending || !currentDraft.instructions.trim()}
-                        onClick={() => void enableDraft()}>确认启用</button>
+                  <details key={currentDraft.id} className="draft-tools">
+                    <summary>更多操作</summary>
+                    <div>
+                      <button type="button" disabled={Boolean(active) || createPending} onClick={() => void addDraftResource()}>
+                        添加模板或样例
+                      </button>
+                      {currentDraft.resources.map((resource) => (
+                        <button type="button" key={resource.name} disabled={Boolean(active) || createPending}
+                          aria-label={"移除 " + resource.name} onClick={() => void removeDraftResource(resource.name)}>
+                          {resource.name} ×
+                        </button>
+                      ))}
+                      {currentDraft.instructions.trim() && (
+                        creatingSkill && !skillTrialExpert ? (
+                          <span className="draft-tool-hint">{missingTrialExpert}</span>
+                        ) : (
+                          <>
+                            {creatingSkill && skillTrialExpert && (
+                              <select aria-label="试运行专家" disabled={Boolean(active) || createPending}
+                                value={skillTrialExpert.id} onChange={(event) => setTrialExpertId(event.target.value)}>
+                                {hiredExperts.map((expert) => <option key={expert.id} value={expert.id}>{expert.name}</option>)}
+                              </select>
+                            )}
+                            <button type="button" disabled={Boolean(active) || createPending} onClick={() => void startTrial()}>
+                              试运行
+                            </button>
+                          </>
+                        )
+                      )}
                       <button type="button" disabled={Boolean(active) || createPending}
                         onClick={() => void discardExpertCreation()}>放弃本次创建</button>
-                    </>
-                  )}
-                </>
+                    </div>
+                  </details>
               )}
               {active ? (
-                <button type="button" onClick={() => act(() => api.cancel(active.id))}>
+                <button type="button" className="composer-submit" onClick={() => act(() => api.cancel(active.id))}>
                   停止任务
                 </button>
               ) : (
                 <button
                   type="button"
-                  className="primary"
+                  className="primary composer-submit"
                   disabled={pending || createPending || !followPrompt.trim() || (creating && (!currentDraft || enabled))}
                   onClick={() => void followUp()}
                 >
@@ -2993,13 +3298,34 @@ function App() {
             <CapabilityDirectory
               catalog={{ ...caps, connectors: managedCatalog }}
               tab={directoryTab}
-              onTabChange={(tab) => { setDirectoryTab(tab); if (tab === "连接器") void refreshConnectorCatalog(true); }}
+              onTabChange={setDirectoryTab}
               detail={detail}
               onDetail={setDetail}
               onRealHire={hireReal}
               market={market}
               marketDetail={marketDetail}
               recommendations={recommendations}
+              skillMarket={skillMarket}
+              skillMarketStatus={skillMarketStatus}
+              skillMarketDisabled={skillMarketConfig?.disabled ?? []}
+              skillMarketBusy={skillMarketBusy}
+              skillMarketError={skillMarketError}
+              connectorSignedIn={Boolean(connectorAccount)}
+              connectorPlugins={connectorPlugins}
+              connectorMarket={connectorMarket}
+              connectorMarketConfig={connectorMarketConfig}
+              connectorMarketBusy={connectorMarketBusy}
+              connectorMarketError={connectorMarketError}
+              connectorOAuthBusy={connectorOAuthBusy}
+              onConnectorMarketRefresh={() => void loadConnectorMarket()}
+              onConnectorInstall={installConnectorPlugin}
+              onConnectorUninstall={uninstallConnectorPlugin}
+              onConnectorEnable={toggleConnectorPluginEnabled}
+              onConnectorConnect={(slug, authType) => void connectConnectorPlugin(slug, authType)}
+              onConnectorDisconnect={(slug) => void disconnectConnectorPlugin(slug)}
+              onSkillMarketRefresh={() => void loadSkillMarket()}
+              onSkillMarketInstall={installSkillMarket}
+              onSkillMarketUninstall={uninstallSkillMarket}
               marketBusy={marketBusy}
               onMarketInstall={installMarket}
               onMarketUpdate={updateMarket}
@@ -3017,12 +3343,8 @@ function App() {
               connectorPending={connectorPending}
               onOpenDraft={(id) => void openDraft(id)}
               onSettings={() => void openSettings("connection")}
+              errorText={friendlyError}
               onCreate={createIntent}
-              onEditSkill={(id) => void act(async () => {
-                const next = await api.editSkillDraft(id);
-                await openDraft(next.id);
-                await loadCapabilities();
-              })}
               onSkillPackage={skillPackage}
             />
           ) : (
@@ -3032,6 +3354,18 @@ function App() {
         {view === "session" && sessionView()}
       </article>
       </div>
+      {connectorApiKeyTarget && (
+        <ConnectorApiKeyDialog
+          name={connectorApiKeyTarget.displayName}
+          close={() => setConnectorApiKeyTarget(null)}
+          errorText={friendlyError}
+          save={async (key) => {
+            await api.connectorApiKey(connectorApiKeyTarget.slug, key);
+            setConnectorPlugins(await api.connectorPlugins());
+            setNotice("连接器已连接");
+          }}
+        />
+      )}
       {documentPicker && <ConnectorDocumentPicker bindingId={documentPicker}
         close={() => setDocumentPicker(null)} add={(document) => {
           if (externalDocuments.length >= 8 && !externalDocuments.some((item) => item.repository === document.repository))

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Entry, Run } from "../../packages/contracts";
 import type { CapabilityAssessment } from "../../packages/custom-experts/review";
 import { isLive, projectTurn } from "./task-timeline";
@@ -95,6 +95,45 @@ function Elapsed({ start, duration }: { start?: number; duration?: number }) {
   const seconds = Math.max(0, Math.floor((duration ?? now - start) / 1000));
   return <small>{seconds < 60 ? seconds + " 秒" : Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒"}</small>;
 }
+
+export function DraftConfirmation({
+  name, skill, busy, confirm, defer,
+}: {
+  name: string;
+  skill: boolean;
+  busy: boolean;
+  confirm: () => void;
+  defer: () => void;
+}) {
+  const title = useId();
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return null;
+  const action = skill ? "安装" : "启用";
+
+  function continueEditing() {
+    setDismissed(true);
+    defer();
+  }
+
+  return (
+    <section className="task-card awaiting task-confirmation" role="dialog" aria-modal="false"
+      aria-labelledby={title} onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) continueEditing();
+      }}>
+      <div className="task-card-head">
+        <span className="task-mark" aria-hidden="true">◇</span>
+        <span>等待确认</span>
+      </div>
+      <h3 id={title}>{action}{skill ? "技能" : "专家"}「{name}」？</h3>
+      <p>确认后可在「{skill ? "我的技能" : "我的专家"}」中使用。</p>
+      <div className="task-actions task-confirmation-actions">
+        <button type="button" className="primary" disabled={busy} onClick={confirm}>确认{action}</button>
+        <button type="button" disabled={busy} onClick={continueEditing}>继续修改</button>
+      </div>
+    </section>
+  );
+}
+
 export function TaskTurn(props: TurnProps) {
   const { run, events, errorText } = props;
   const turn = useMemo(() => projectTurn(run, events), [run, events]);

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createAgentEngine } from "../packages/agent-engine";
-import { agent } from "../packages/agent-engine/agents";
+import type { AgentSpec } from "../packages/agent-engine/agents";
 import { createLocalSkills, skillKey } from "../packages/local-skills";
 
 test("真实 DSH 只在调用后收到按需技能正文，停用后历史会话也不能加载", { timeout: 90000 }, async () => {
@@ -54,38 +54,45 @@ test("真实 DSH 只在调用后收到按需技能正文，停用后历史会话
     const workspace = await engine.workspace(root, "ask");
     const session = randomUUID();
     engine.store.db.prepare("INSERT INTO sessions(id,workspace,title,agentId) VALUES (?,?,?,?)")
-      .run(session, workspace, "技能核对", "general");
+      .run(session, workspace, "技能核对", "custom-skill-test");
     const profile = join(root, "dsh", workspace, session, "profiles", "sdk-minimal");
     await mkdir(profile, { recursive: true });
     await writeFile(join(profile, "cordis.patch.yml"), JSON.stringify([{
       id: "llm-deepseek", name: "@deepseek-ai/dsh-llm-deepseek-api-key",
       config: { baseURL: "http://127.0.0.1:" + address.port },
     }]));
-    const spec = agent("general");
+    const spec: AgentSpec = {
+      id: "custom-skill-test",
+      name: "技能测试",
+      prompt: "按本轮技能执行。",
+      tools: [],
+      limits: { timeoutSeconds: 60, maxToolCalls: 10 },
+    };
+    const context = { spec, kind: "custom" as const, version: "1",
+      skillRefs: [{ ...optional, loading: "on-demand" as const }] };
     library.setInstalled(selected.id, false);
     assert.throws(() => engine.start({
-      workspace, requestId: randomUUID(), prompt: "使用已卸载技能", bases: [],
+      workspace, agentId: spec.id, requestId: randomUUID(), prompt: "使用已卸载技能", bases: [],
       fileAccess: false, mode: "ask", skills: [selectedKey],
-    }), /技能未安装或已停用/);
+    }, context), /技能未安装或已停用/);
     library.setInstalled(selected.id, true);
     const run = engine.start({
-      workspace, session, requestId: randomUUID(), prompt: "核对可用规则", bases: [],
+      workspace, session, agentId: spec.id, requestId: randomUUID(), prompt: "核对可用规则", bases: [],
       fileAccess: false, mode: "ask", skills: [selectedKey],
-    }, { spec, kind: "builtin", version: "1", skillRefs: [{ ...optional, loading: "on-demand" }] });
+    }, context);
     await engine.active?.done;
     const state = engine.store.snapshot();
     assert.equal(state.runs.find((item) => item.id === run)?.status, "completed");
-    assert.match(requests[0], /规则正文甲/);
-    assert.match(requests[0], new RegExp(optionalKey));
-    assert.doesNotMatch(requests[0], /规则正文乙/);
+    assert.doesNotMatch(requests[0], /规则正文甲|规则正文乙/);
+    assert.match(requests[0], /固定 30 天|可选 45 天/);
     assert.match(requests[1], /规则正文乙/);
-    assert.deepEqual(state.events.filter((item) => item.type === "skill.loaded").map((item) => item.ref), [selectedKey, optionalKey]);
+    assert.deepEqual(state.events.filter((item) => item.type === "skill.loaded").map((item) => item.ref), [optionalKey]);
     assert.deepEqual(state.runs.find((item) => item.id === run)?.skillVersions, { [optionalKey]: "1", [selectedKey]: "1" });
     library.setInstalled(selected.id, false);
     assert.throws(() => engine.start({
-      workspace, session, requestId: randomUUID(), prompt: "沿用上一轮明确点选的技能",
+      workspace, session, agentId: spec.id, requestId: randomUUID(), prompt: "沿用上一轮明确点选的技能",
       bases: [], fileAccess: false, mode: "ask",
-    }), /技能未安装或已停用/);
+    }, context), /技能未安装或已停用/);
   } finally {
     await engine.shutdown();
     await new Promise<void>((done, reject) => server.close((error) => error ? reject(error) : done()));

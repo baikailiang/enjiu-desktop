@@ -59,10 +59,25 @@ export interface Snapshot {
   runs: Run[];
   events: Entry[];
 }
+export interface ConnectorToolBinding {
+  name: string;
+  connectorSlug: string;
+  toolName: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  requiresApproval?: boolean;
+}
+export interface ConnectorRunSelection {
+  slug: string;
+  tools?: string[];
+}
 export interface Start {
   projectId?: string;
   agentId?: string;
   expertId?: string;
+  connectorTools?: ConnectorToolBinding[];
+  connectorStatus?: string;
+  connectorSelections?: ConnectorRunSelection[];
   expertVersion?: string;
   expertKind?: "builtin" | "custom";
   skillVersions?: Record<string, string>;
@@ -163,6 +178,103 @@ export interface ExpertMarketUpdateState {
   latest: string;
   available: boolean;
 }
+export interface SkillMarketItemInfo {
+  id: number;
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  latest_version: string;
+  install_count: number;
+  publisher_name: string;
+  status: string;
+  updated_at?: string;
+}
+export interface SkillMarketVersionInfo {
+  semver: string;
+  sha256: string;
+  fingerprint: string;
+  size: number;
+  file_count: number;
+  prompt_chars: number;
+  changelog: string;
+  published_at?: string;
+  allowed_tools: string[];
+}
+export interface SkillMarketDetailInfo extends SkillMarketItemInfo {
+  versions: SkillMarketVersionInfo[];
+}
+export interface SkillMarketListInfo {
+  items: SkillMarketItemInfo[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+export interface ConnectorPluginInfo {
+  slug: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  installedAt: number;
+  displayName: string;
+  description: string;
+  category: string;
+  authType: "none" | "api-key" | "oauth";
+  mcpUrl: string;
+  status: string;
+}
+export interface ConnectorMarketItemInfo {
+  id: number;
+  slug: string;
+  name: string;
+  display_name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  visibility: string;
+  status: string;
+  latest_version: string;
+  install_count: number;
+  publisher_name: string;
+  updated_at?: string;
+}
+export interface ConnectorMarketVersionInfo {
+  semver: string;
+  sha256: string;
+  fingerprint: string;
+  size: number;
+  file_count: number;
+  mcp_url: string;
+  auth: Record<string, unknown>;
+  changelog: string;
+  published_at?: string;
+}
+export interface ConnectorMarketDetailInfo extends ConnectorMarketItemInfo {
+  versions: ConnectorMarketVersionInfo[];
+}
+export interface ConnectorMarketListInfo {
+  items: ConnectorMarketItemInfo[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+export interface ConnectorMarketConfigInfo {
+  disabled: string[];
+  approval_rules: Record<string, unknown>;
+}
+export interface ConnectorOAuthAttemptInfo {
+  status: "pending" | "completed" | "failed" | "expired" | "cancelled";
+  access_token?: string;
+  expires_at?: number;
+  account?: string;
+  scopes?: string[];
+}
+export interface SkillMarketConfigInfo {
+  catalog: { max_description: number; max_total: number };
+  disabled: string[];
+  approval_rules: Record<string, unknown>;
+}
 export interface ExpertInfo {
   id: string;
   name: string;
@@ -226,7 +338,6 @@ export interface ExpertDraft {
   tools: string[];
   connectors: string[];
   limits: { timeoutSeconds: number; maxToolCalls: number };
-  builtinSkills: string[];
   skills: ExpertDraftSkill[];
   resources: ExpertResource[];
   skillRefs?: SkillReference[];
@@ -243,7 +354,6 @@ export interface ExpertDraftPatch {
   tools?: string[];
   connectors?: string[];
   limits?: { timeoutSeconds?: number; maxToolCalls?: number };
-  builtinSkills?: string[];
   skillRefs?: SkillReference[];
   skills?: {
     id: string;
@@ -261,6 +371,7 @@ export interface ExpertDraftSummary {
   updatedAt: string;
   baseVersion?: string;
   enabledVersion?: string;
+  sessionId?: string;
 }
 export interface SkillInfo {
   id: string;
@@ -272,7 +383,7 @@ export interface SkillInfo {
   connectors?: string[];
   installed: boolean;
   disabled?: boolean;
-  source?: "user" | "expert";
+  source?: "user" | "expert" | "market" | "project" | "bundled";
   packageId?: string;
   version?: string;
   versions?: string[];
@@ -431,6 +542,23 @@ export interface Api {
   connectorTest(id: string): Promise<{ account: string }>;
   connectorRepositories(id: string): Promise<string[]>;
   connectorDocument(id: string, repository: string): Promise<ConnectorDocument>;
+  connectorPlugins(): Promise<ConnectorPluginInfo[]>;
+  connectorMarket(params?: {
+    q?: string;
+    category?: string;
+    sort?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<ConnectorMarketListInfo>;
+  connectorMarketDetail(slug: string): Promise<ConnectorMarketDetailInfo>;
+  connectorMarketConfig(): Promise<ConnectorMarketConfigInfo>;
+  connectorMarketInstall(slug: string, version?: string): Promise<ConnectorPluginInfo[]>;
+  connectorMarketUninstall(slug: string): Promise<ConnectorPluginInfo[]>;
+  connectorMarketEnable(slug: string, enabled: boolean): Promise<ConnectorPluginInfo[]>;
+  connectorOAuthStart(slug: string): Promise<{ id: string; url: string }>;
+  connectorOAuthAttempt(slug: string, id: string): Promise<ConnectorOAuthAttemptInfo>;
+  connectorOAuthDisconnect(slug: string): Promise<void>;
+  connectorApiKey(slug: string, key: string): Promise<void>;
   setExpertHired(id: string, hired: boolean): Promise<CapabilityCatalog>;
   expertMarket(params?: {
     q?: string;
@@ -465,11 +593,23 @@ export interface Api {
     status: string;
     repeated: boolean;
   }>;
+  skillMarket(params?: {
+    q?: string;
+    category?: string;
+    sort?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<SkillMarketListInfo>;
+  skillMarketDetail(slug: string): Promise<SkillMarketDetailInfo>;
+  skillMarketConfig(): Promise<SkillMarketConfigInfo>;
+  skillMarketStatus(): Promise<Array<{ slug: string; version: string }>>;
+  skillMarketInstall(slug: string, version?: string, approved?: boolean): Promise<unknown>;
+  skillMarketUninstall(slug: string, version: string): Promise<unknown>;
   startExpertCreation(message: string): Promise<ExpertDraft>;
+  startSkillCreation(message: string): Promise<ExpertDraft>;
   discardExpertCreation(input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">): Promise<void>;
   sessionDraft(id: string, session: string): Promise<ExpertDraft | undefined>;
   createSkillDraft(): Promise<ExpertDraft>;
-  editSkillDraft(id: string): Promise<ExpertDraft>;
   skillPackage(action: "import" | "import-directory" | "export" | "install" | "disable" | "enable" | "uninstall", id?: string): Promise<CapabilityCatalog>;
   skillDependents(id: string): Promise<{ experts: string[]; schedules: string[] }>;
   expertDraft(id: string): Promise<ExpertDraft>;

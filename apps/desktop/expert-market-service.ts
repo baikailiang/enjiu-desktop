@@ -113,10 +113,10 @@ export function createExpertMarketService(options: { request: Request; binary: B
     detail(bundle: string) {
       return options.request<ExpertMarketDetailInfo>(base + "/items/" + bundleId(bundle));
     },
-    authorize(bundle: string) {
+    authorize(bundle: string, deviceId = "") {
       return options.request<ExpertMarketActionOut>(
         base + "/items/" + bundleId(bundle) + "/authorize",
-        jsonBody({}),
+        jsonBody({ device_id: String(deviceId || "").slice(0, 64) }),
       );
     },
     download(bundle: string, version: string) {

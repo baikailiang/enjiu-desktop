@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectorAccount, ConnectorDocument, ConnectorInfo } from "../../packages/contracts";
 
 export function connectorStatus(connector: ConnectorInfo) {
@@ -6,6 +6,7 @@ export function connectorStatus(connector: ConnectorInfo) {
   if (connector.status === "reauthorize") return "需重新授权";
   if (connector.status === "revoking") return "解绑中";
   if (connector.status === "revoke_failed") return "解绑失败";
+  if (!connector.available) return "不可用";
   return connector.bound ? "已连接" : "未连接";
 }
 
@@ -19,6 +20,10 @@ export function ConnectorAccountSettings(props: {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  function change(setValue: (value: string) => void, value: string) {
+    setValue(value);
+    setError("");
+  }
   async function update(action: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -40,9 +45,9 @@ export function ConnectorAccountSettings(props: {
         event.preventDefault();
         void update(() => props.login(endpoint, username, password));
       }}>
-        <label>恩久服务地址<input type="url" required value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://服务域名/api/v1" /></label>
-        <label>用户名<input required autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-        <label>密码<input type="password" required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        <label>恩久服务地址<input type="url" required disabled={busy} value={endpoint} onChange={(event) => change(setEndpoint, event.target.value)} placeholder="https://服务域名/api/v1" /></label>
+        <label>用户名<input required disabled={busy} autoComplete="username" value={username} onChange={(event) => change(setUsername, event.target.value)} /></label>
+        <label>密码<input type="password" required disabled={busy} autoComplete="current-password" value={password} onChange={(event) => change(setPassword, event.target.value)} /></label>
         {error && <p role="alert">{error}</p>}
         <div className="settings-form-actions">
           {props.account && <button type="button" disabled={busy} onClick={() => void update(props.logout)}>退出账号</button>}
@@ -50,6 +55,57 @@ export function ConnectorAccountSettings(props: {
         </div>
       </form>
     </section>
+  );
+}
+
+export function ConnectorApiKeyDialog(props: {
+  name: string;
+  save: (key: string) => Promise<void>;
+  close: () => void;
+  errorText: (error: unknown, fallback?: string) => string;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+
+  async function save() {
+    if (!key.trim() || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      await props.save(key.trim());
+      props.close();
+    } catch (cause) {
+      setError(props.errorText(cause, "无法保存连接器 API Key，请重试。"));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog ref={dialog} className="connector-document-dialog" aria-labelledby={title}
+      onCancel={(event) => { event.preventDefault(); if (!busy) props.close(); }}>
+      <h2 id={title}>连接「{props.name}」</h2>
+      <form className="settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <label>连接器 API Key
+          <input type="password" required autoFocus autoComplete="off" maxLength={4096}
+            disabled={busy} value={key} onChange={(event) => { setKey(event.target.value); setError(""); }} />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <div className="settings-form-actions">
+          <button type="button" disabled={busy} onClick={props.close}>取消</button>
+          <button type="submit" className="primary" disabled={busy || !key.trim()}>
+            {busy ? "正在保存…" : "连接"}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

@@ -91,6 +91,17 @@ export const catalog = [
     fields: ["key", "name"],
   },
   {
+    name: "skill_manage",
+    description: "Create or delete a user skill. action is create or delete; installed skills cannot be edited. User approval is required before writing.",
+    fields: ["action"],
+    optionalFields: ["id", "name", "description", "instructions", "tools"],
+  },
+  {
+    name: "connector_reconnect",
+    description: "Reconnect an installed connector after its upstream authorization expired. Use only for an authentication failure, then retry the original failed operation once.",
+    fields: ["slug"],
+  },
+  {
     name: "expert_draft_get",
     description:
       "Read the current expert creation draft, including its revision, configuration, skills and resources.",

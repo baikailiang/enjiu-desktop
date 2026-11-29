@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Settings } from "../contracts";
-import { agent, allowedTools, type AgentSpec } from "./agents";
+import type { AgentSpec } from "./agents";
 import {
   activeProvider,
   piAiProviders,
@@ -19,14 +19,19 @@ export async function harness(options: {
   settings: Settings;
   kb: boolean;
   tools?: string[];
+  toolDefs?: Array<{
+    name: string;
+    description?: string;
+    inputSchema?: Record<string, unknown>;
+  }>;
   skillCatalog?: string;
-  spec?: AgentSpec;
+  spec: AgentSpec;
   session: string;
   ask: (message: string, kind: "approval" | "question") => Promise<string>;
 }) {
   const { home, root, plugin, pipe, key, settings, session } = options;
-  const spec = options.spec ?? agent("general"),
-    tools = options.tools ?? allowedTools(spec, options.kb);
+  const spec = options.spec,
+    tools = options.tools ?? spec.tools;
   const provider = activeProvider(settings),
     connection = providerSettings(settings);
   await mkdir(home, { recursive: true });
@@ -79,6 +84,9 @@ export async function harness(options: {
     ENJIU_PIPE: pipe,
     ENJIU_PIPE_KEY: key,
     ENJIU_TOOLS: JSON.stringify(tools),
+    ...(options.toolDefs?.length
+      ? { ENJIU_TOOL_DEFS: JSON.stringify(options.toolDefs.slice(0, 80)) }
+      : {}),
     ENJIU_SKILL_CATALOG: options.skillCatalog ?? "",
     DSH_SYSTEM_PROMPT: spec.prompt,
   });

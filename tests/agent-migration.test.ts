@@ -14,7 +14,7 @@ test("v1 历史会话和报告原地升级且重复启动不丢数据", () => {
   old.close();
   for (let i = 0; i < 2; i++) {
     const store = new Store(file);
-    assert.equal(store.snapshot().sessions[0].agentId, "general");
+    assert.equal(store.snapshot().sessions[0].agentId, "");
     assert.equal(
       store.db.prepare("SELECT format FROM artifacts").get()?.format,
       "md",
