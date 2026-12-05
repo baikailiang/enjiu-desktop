@@ -183,7 +183,7 @@ export function UsageView() {
         <TotalsPanel totals={summary.totals} />
       </SettingsSection>
 
-      <SettingsSection title="按模型" description="按服务商与模型拆分，不同颜色区分各模型。">
+      <SettingsSection title="按模型" description="按服务商与模型拆分">
         {summary.byModel.length ? summary.byModel.map((item, index) => (
           <ModelRow key={item.provider + "\u0000" + item.model} item={item} index={index} />
         )) : <EmptyState>暂无用量。运行任务后这里会显示各模型的 Token 消耗。</EmptyState>}
@@ -191,7 +191,7 @@ export function UsageView() {
 
       <SettingsSection
         title="消费明细"
-        description={`共 ${integer(page.total)} 条记录。`}
+        description={`共 ${integer(page.total)} 条记录`}
         actions={<button type="button" className="settings-action-btn" onClick={() => void exportUsage()} disabled={busy}>导出</button>}
       >
         {page.items.length ? (
@@ -204,10 +204,10 @@ export function UsageView() {
         ) : <EmptyState>暂无明细。每次模型调用会产生一条用量记录。</EmptyState>}
       </SettingsSection>
 
-      <SettingsSection title="数据管理" description="用量记录保存在本地数据库中，导出为 JSONL 文件。">
+      <SettingsSection title="数据管理" description="用量记录保存在本地数据库中，导出为 JSONL 文件">
         <SettingsRow
           title="清空用量记录"
-          description="仅清空当前账号可见的用量记录。"
+          description="仅清空当前账号可见的用量记录"
           control={
             clearConfirmation ? (
               <div className="memory-confirm usage-clear-confirm">
