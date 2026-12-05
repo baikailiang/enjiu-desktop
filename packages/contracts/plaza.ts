@@ -67,6 +67,7 @@ export interface PlazaApi {
   files(id: number, page: number): Promise<{ files: PlazaFile[]; folders: PlazaFolder[]; more: boolean }>;
   preview(id: number, file: string): Promise<PlazaPreview>;
   media(id: number, file: string): Promise<{ bytes: Uint8Array; type: string }>;
+  source(id: number, file: string): Promise<{ bytes: Uint8Array; type: string }>;
   download(id: number, file: string, filename: string): Promise<boolean>;
   follow(author: number, following: boolean): Promise<void>;
   favorite(id: number): Promise<void>;

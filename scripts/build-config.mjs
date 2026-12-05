@@ -1,5 +1,7 @@
 import { createRequire } from "node:module";
-import { copyFile, mkdir } from "node:fs/promises";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const env = (name) => (process.env[name] ?? "").trim();
@@ -15,15 +17,17 @@ export const builds = [
         "@deepseek-ai/*",
         "electron",
         "electron-updater",
+        "koffi",
         "@modelcontextprotocol/*",
+        "pdfjs-dist/*",
       ],
       alias: { exceljs: require.resolve("exceljs/dist/exceljs.min.js") },
       define: {
-        __ENJIU_UPDATE_URL__: JSON.stringify(env("ENJIU_UPDATE_URL")),
-        __ENJIU_UPDATE_FEED__: JSON.stringify(env("ENJIU_UPDATE_FEED")),
-        __ENJIU_UPDATE_CHANNEL__: JSON.stringify(env("ENJIU_UPDATE_CHANNEL")),
-        __ENJIU_UPDATE_PUBLISHER__: JSON.stringify(
-          env("ENJIU_UPDATE_PUBLISHER"),
+        __STEPLUME_UPDATE_URL__: JSON.stringify(env("STEPLUME_UPDATE_URL")),
+        __STEPLUME_UPDATE_FEED__: JSON.stringify(env("STEPLUME_UPDATE_FEED")),
+        __STEPLUME_UPDATE_CHANNEL__: JSON.stringify(env("STEPLUME_UPDATE_CHANNEL")),
+        __STEPLUME_UPDATE_PUBLISHER__: JSON.stringify(
+          env("STEPLUME_UPDATE_PUBLISHER"),
         ),
       },
       banner: {
@@ -93,6 +97,20 @@ export const builds = [
 
 export async function copyStatic() {
   await mkdir("build", { recursive: true });
+  const font = dirname(require.resolve("@fontsource/noto-sans-sc/400.css"));
+  const fontOut = "build/pdf-font";
+  await mkdir(join(fontOut, "files"), { recursive: true });
+  const pdfjs = dirname(require.resolve("pdfjs-dist/package.json"));
+  const pdfjsOut = join("build", "pdfjs");
+  const pdfjsVersion = require("pdfjs-dist/package.json").version;
+  const pdfjsMarker = join(pdfjsOut, ".version");
+  const pdfjsCopied =
+    existsSync(pdfjsMarker) && readFileSync(pdfjsMarker, "utf8") === pdfjsVersion;
+  if (!pdfjsCopied) {
+    await cp(join(pdfjs, "cmaps"), join(pdfjsOut, "cmaps"), { recursive: true, force: true });
+    await cp(join(pdfjs, "standard_fonts"), join(pdfjsOut, "standard_fonts"), { recursive: true, force: true });
+    writeFileSync(pdfjsMarker, pdfjsVersion);
+  }
   await Promise.all([
     copyFile("apps/desktop/index.html", "build/index.html"),
     copyFile("apps/desktop/assets/brand.png", "build/brand.png"),
@@ -105,5 +123,14 @@ export async function copyStatic() {
     ),
     copyFile("apps/desktop/web-prompt.html", "build/web-prompt.html"),
     copyFile("apps/desktop/web-prompt.css", "build/web-prompt.css"),
+    copyFile("apps/desktop/pdf-print.html", "build/pdf-print.html"),
+    copyFile("apps/desktop/pdf-print.css", "build/pdf-print.css"),
+    copyFile(join(font, "LICENSE"), join(fontOut, "LICENSE")),
+    ...["400.css", "700.css"].map(async name => {
+      const css = await readFile(join(font, name), "utf8");
+      await writeFile(join(fontOut, name), css.replace(/, url\([^)]*\.woff\) format\('woff'\)/g, ""));
+    }),
+    ...(await readdir(join(font, "files"))).filter(name => /-(400|700)-normal\.woff2$/.test(name))
+      .map(name => copyFile(join(font, "files", name), join(fontOut, "files", name))),
   ]);
 }

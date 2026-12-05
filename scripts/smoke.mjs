@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { tsImport } from "tsx/esm/api";
 const require = createRequire(import.meta.url);
-const profile = await mkdtemp(join(tmpdir(), "enjiu-ui-"));
+const profile = await mkdtemp(join(tmpdir(), "steplume-ui-"));
 const { createExpertService } = await tsImport("../packages/custom-experts/index.ts", import.meta.url);
 const { createLocalSkills } = await tsImport("../packages/local-skills/index.ts", import.meta.url);
 const { Store } = await tsImport("../packages/agent-engine/store.ts", import.meta.url);
@@ -222,7 +222,7 @@ const skillInstalled=installedCatalog.skills.some(x=>x.packageId===skillDraft.id
 if(installedCatalog.skillDrafts.length)throw Error('已安装和已绑定会话的草稿不应进入我的技能草稿列表');
 (await element(()=>document.querySelector('[data-label="定时工作"]'),'缺少定时工作入口')).click();
 (await element(()=>document.querySelector('.schedule-head .schedule-primary:not([disabled])'),'缺少新建定时工作')).click();
-(await element(()=>[...document.querySelectorAll('.schedule-create-choices button')].find(x=>x.textContent.includes('用一句话创建')),'缺少描述创建')).click();
+(await element(()=>[...document.querySelectorAll('.schedule-create-choices button')].find(x=>x.textContent.includes('通过对话创建')),'缺少描述创建')).click();
 const description=await element(()=>document.querySelector('.schedule-dialog textarea'),'缺少描述定时工作输入框');
 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(description,'每周一 08:30 汇总教研动态');
 description.dispatchEvent(new InputEvent('input',{bubbles:true}));
@@ -231,7 +231,7 @@ await element(()=>document.querySelector('.schedule-dialog input[type=time]')?.v
 (await element(()=>[...document.querySelectorAll('.schedule-dialog button')].find(x=>x.textContent.trim()==='创建并启用'&&!x.disabled),'无法保存定时计划')).click();
 const schedulePlan=await element(()=>[...document.querySelectorAll('.schedule-card')].find(x=>x.textContent.includes('汇总教研动态')),'计划卡未出现');
 const scheduledPlan=(await window.desk.schedules()).plans.find(x=>x.draft.name.includes('汇总教研动态'));
-schedulePlan.querySelector('summary').click();
+schedulePlan.querySelector('.schedule-more-toggle').click();
 (await element(()=>[...document.querySelectorAll('.schedule-more button')].find(x=>x.textContent.trim()==='立即执行一次'),'缺少执行入口')).click();
 await element(()=>document.querySelector('.schedule-table tr:nth-child(1) td')&&document.querySelector('.schedule-table').textContent.includes('失败'),'执行失败记录未展示');
 const scheduleOk=(await window.desk.schedules()).runs.some(x=>x.planId===scheduledPlan.id&&x.trigger==='manual'&&x.status==='failed');
@@ -256,19 +256,31 @@ Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(
 trialInput.dispatchEvent(new InputEvent('input',{bubbles:true}));
 await element(()=>button('继续发送 ↑')?.matches(':enabled'),'试运行文字指令无法发送');
 trialInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
-await element(()=>document.querySelector('.inline-error')?.textContent===trialHint,'试运行文字指令的提示应与更多操作一致');
+await element(()=>document.querySelector('.feedback-inline.error')?.textContent===trialHint,'试运行文字指令的提示应与更多操作一致');
 
 dir.click();
 (await element(()=>[...document.querySelectorAll('.dir-tabs button')].find(x=>x.textContent.trim()==='连接器'),'缺少连接器市场入口')).click();
 const connectorMarket=await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('连接器市场')),'缺少连接器市场');
-await element(()=>document.querySelector('.directory .cap-empty')?.textContent.includes('登录后可查看连接器市场'),'缺少未登录空态');
+if(document.querySelector('.directory .feedback-empty')?.textContent.includes('登录后可查看连接器市场'))throw Error('未登录连接器市场不应显示登录空态');
+if(document.querySelector('.connector-market-view'))throw Error('未登录时不应渲染连接器市场内容');
 if(document.querySelector('.directory [aria-label="排序"]') || button('全部') || document.querySelector('.directory').textContent.includes('没有找到匹配的能力'))throw Error('未登录连接器市场不应显示通用空态或筛选');
-if(!button('恩久账号'))throw Error('缺少恩久账号入口');
-(await element(()=>button('去登录')?.matches('.primary')&&button('去登录'),'缺少醒目的登录入口')).click();
-await element(()=>document.querySelector('input[autocomplete=current-password]'),'缺少恩久账号登录表单');
+if(!document.querySelector('.account-card'))throw Error('缺少账号入口');
+(await element(()=>document.querySelector('.account-card'),'缺少账号入口')).click();
+(await element(()=>document.querySelector('.account-pop-item'),'缺少设置入口')).click();
+(await element(()=>[...document.querySelectorAll('.settings-menu button')].find(x=>x.textContent.trim()==='连接'),'缺少连接设置入口')).click();
+await element(()=>document.querySelector('input[autocomplete=current-password]'),'缺少 Steplume 账号登录表单');
 const accountForm=!!document.querySelector('input[autocomplete=username]')&&!document.body.innerText.includes('企业用户 Bearer 令牌');
 await element(()=>document.querySelector('input[type=password]'),'缺少连接设置密码输入框');
-return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts.every(e=>e.hired),detail.includes('用这个专家开工'),!document.querySelector('.cap-drawer'),!!document.querySelector('input[type=password]'),prefilled,routeOk,enabled,stayed,skillPrefill,skillInstalled,!!connectorMarket,accountForm,scheduleOk,mineHidesDrafts,expertDetail]
+const settingsPasswordForm=!!document.querySelector('input[type=password]');
+(await element(()=>button('资料库'),'缺少资料库入口')).click();
+await element(()=>document.querySelector('.library-page'),'资料库页面未渲染');
+await element(()=>document.querySelector('.lib-tree'),'缺少资料来源树');
+await element(()=>[...document.querySelectorAll('.lib-tree button')].some(x=>x.textContent.includes('个人资料')),'缺少个人资料来源');
+(await element(()=>[...document.querySelectorAll('.lib-tree button')].find(x=>x.textContent.includes('最近文件')),'缺少最近来源')).click();
+await element(()=>document.querySelector('.library-page .lib-list'),'资料库列表未渲染');
+const libraryList=await window.desk.library.list({source:'personal'});
+if(!libraryList||!Array.isArray(libraryList.entries))throw Error('资料库 IPC 未就绪');
+return [s.workspaces.filter(w=>w.kind!=='ask').length,c.experts.length,c.experts.every(e=>e.hired),detail.includes('用这个专家开工'),!document.querySelector('.cap-drawer'),settingsPasswordForm,prefilled,routeOk,enabled,stayed,skillPrefill,skillInstalled,!!connectorMarket,accountForm,scheduleOk,mineHidesDrafts,expertDetail]
 })()`,
         awaitPromise: true,
         returnByValue: true,

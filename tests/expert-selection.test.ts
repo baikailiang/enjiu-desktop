@@ -30,7 +30,7 @@ test("active selection materialises plugin root and paths", () => {
   assert.match(block, /Expert plugin path: C:\/plugins\/experts\/demo/);
   assert.match(block, /Expert prompt file: C:\/plugins\/experts\/demo\/agents\/main\.md/);
   assert.match(block, /C:\/plugins\/experts\/demo/);
-  assert.doesNotMatch(block, /\$\{ENJIU_PLUGIN_ROOT\}/);
+  assert.doesNotMatch(block, /\$\{STEPLUME_PLUGIN_ROOT\}/);
 });
 
 test("long expert prompt is truncated with a file pointer", () => {
@@ -56,7 +56,7 @@ test("cancelled block stops the previous role", () => {
 });
 
 test("session expert can switch and remembers the previous selection", () => {
-  const root = join(tmpdir(), "enjiu-session-" + process.pid + "-" + Date.now());
+  const root = join(tmpdir(), "steplume-session-" + process.pid + "-" + Date.now());
   mkdirSync(root, { recursive: true });
   try {
     const store = new Store(join(root, "state.sqlite"));

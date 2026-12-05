@@ -4,6 +4,27 @@ import type { UiSelection } from "../../packages/contracts";
 const clean = (value: unknown) =>
   typeof value === "string" ? value.slice(0, 200) : "";
 
+const width = (value: unknown) => {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(480, Math.max(200, Math.round(n))) : 252;
+};
+function ids(value: unknown) {
+  return Array.isArray(value) ? [...new Set(value.filter((id): id is string =>
+    typeof id === "string" && /^[\w-]{1,80}$/.test(id)))].slice(0, 200) : undefined;
+}
+function tree(row: Record<string, unknown>) {
+  const expandedGroupIds = ids(row.expandedGroupIds);
+  return {
+    ...(typeof row.workspaceTreeOpen === "boolean" ? { workspaceTreeOpen: row.workspaceTreeOpen } : {}),
+    ...(Array.isArray(row.expandedWorkspaceIds) ? {
+      expandedWorkspaceIds: [...new Set(row.expandedWorkspaceIds.filter((id): id is string =>
+        typeof id === "string" && /^[\w-]{1,80}$/.test(id)))].slice(0, 200),
+    } : {}),
+    ...(typeof row.groupsOpen === "boolean" ? { groupsOpen: row.groupsOpen } : {}),
+    ...(expandedGroupIds ? { expandedGroupIds } : {}),
+  };
+}
+
 export function readSelection(file: string): UiSelection {
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Record<
@@ -14,9 +35,16 @@ export function readSelection(file: string): UiSelection {
       workspace: clean(raw?.workspace),
       session: clean(raw?.session),
       sidebarCollapsed: raw?.sidebarCollapsed === true,
+      sidebarWidth: width(raw?.sidebarWidth),
+      ...tree(raw ?? {}),
     };
   } catch {
-    return { workspace: "", session: "", sidebarCollapsed: false };
+    return {
+      workspace: "",
+      session: "",
+      sidebarCollapsed: false,
+      sidebarWidth: 252,
+    };
   }
 }
 
@@ -29,6 +57,8 @@ export function writeSelection(file: string, value: unknown): UiSelection {
     workspace: clean(row.workspace),
     session: clean(row.session),
     sidebarCollapsed: row.sidebarCollapsed === true,
+    sidebarWidth: width(row.sidebarWidth),
+    ...tree(row),
   };
   writeFileSync(file + ".tmp", JSON.stringify(next));
   renameSync(file + ".tmp", file);

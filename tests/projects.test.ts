@@ -19,7 +19,7 @@ import { storageUsage } from "../apps/desktop/project-storage";
 import { material } from "../packages/agent-engine/files";
 
 test("项目目录、独立任务位置与成果在重启、重新定位和撤销资料授权后保持一致", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-projects-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-projects-"));
   const [profile, documents, primary, extra, next] = [
     "profile",
     "documents",
@@ -42,7 +42,6 @@ test("项目目录、独立任务位置与成果在重启、重新定位和撤�
         prompt: "报价审核",
         bases: [],
       },
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -112,7 +111,7 @@ test("项目目录、独立任务位置与成果在重启、重新定位和撤�
     assert.equal(await readFile(await storage.publish(id), "utf8"), "人工批注");
     const linked = storage.create("链接检查", next),
       task2 = begin(linked.id);
-    await symlink(extra, join(next, "恩久成果"), "junction");
+    await symlink(extra, join(next, "Steplume 成果"), "junction");
     assert.throws(() => storage.taskDir(task2.session), /重新定位/);
   } finally {
     store.db.close();
@@ -120,8 +119,47 @@ test("项目目录、独立任务位置与成果在重启、重新定位和撤�
   }
 });
 
+test("工作区外观可持久化，任务改名保留旧成果路径，删除清除记录并保留文件", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-workspace-tasks-"));
+  const [profile, docs, source] = ["profile", "docs", "source"].map(name => join(root, name));
+  await Promise.all([profile, docs, source].map(path => mkdir(path)));
+  const store = new Store(join(profile, "desktop.sqlite"));
+  try {
+    const storage = new ProjectStorage(store.db, docs, profile);
+    const project = storage.create("采购", source, { name: "采购", icon: "book", color: "#236eca" });
+    assert.equal(project.icon, "book");
+    const styled = storage.edit(project.id, { name: "采购工作区", icon: "flag", color: "#449f77" });
+    assert.equal(styled.color, "#449f77");
+    assert.throws(() => storage.edit(project.id, { ...styled, icon: "invalid" as "flag", color: "#449f77" }), /图标和颜色/);
+    const workspace = store.workspace(profile, "ask");
+    const task = store.begin({ requestId: randomUUID(), workspace, projectId: project.id, prompt: "原任务名", bases: [] },
+      undefined, undefined, undefined, session => storage.bind(session, project.id));
+    assert.throws(() => storage.renameTask(task.session, "改名"), /先结束/);
+    store.finish(task.id, "completed", "已完成");
+    const artifact = randomUUID();
+    store.db.prepare("INSERT INTO artifacts(id,run,content,format) VALUES(?,?,?,'md')").run(artifact, task.id, "成果文件");
+    storage.record(artifact, "报告", "md");
+    const file = await storage.publish(artifact);
+    store.db.prepare("UPDATE sessions SET taskLeaf='' WHERE id=?").run(task.session);
+    store.tx(() => storage.renameTask(task.session, "新任务名"));
+    assert.equal(store.snapshot().sessions[0].title, "新任务名");
+    assert.equal(await storage.publish(artifact), file);
+    assert.equal(await readFile(file, "utf8"), "成果文件");
+    assert.equal(store.tx(() => storage.deleteTask(task.session)), workspace);
+    assert.equal(store.snapshot().sessions.length, 0);
+    assert.equal(store.snapshot().runs.length, 0);
+    assert.equal(store.snapshot().events.length, 0);
+    assert.equal(storage.artifacts(project.id, () => true).length, 0);
+    assert.deepEqual({ ...store.db.prepare("SELECT workspace FROM task_runtime_cleanup WHERE id=?").get(task.session) }, { workspace });
+    assert.equal(await readFile(file, "utf8"), "成果文件");
+  } finally {
+    store.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("清理只移除本应用上次退出遗留的暂存文件，跳过当前运行和持久数据", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-cache-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-cache-"));
   try {
     const temp = join(root, "plugins", "cache", "tmp");
     await mkdir(temp, { recursive: true });

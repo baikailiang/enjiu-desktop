@@ -4,6 +4,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type {
   WebCredentialRequest,
   WebTakeoverRequest,
@@ -19,6 +20,7 @@ interface ActivePrompt {
   window: BrowserWindow;
   mode: "credentials" | "takeover";
   done: boolean;
+  submitted: boolean;
   resolve: (result: PromptResult | undefined) => void;
   detach: () => void;
 }
@@ -37,10 +39,12 @@ export function createWebPrompts(options: {
 }): WebPrompts {
   let active: ActivePrompt | undefined;
   let disposed = false;
+  let promptQueue = Promise.resolve();
+  const page = join(options.dir, "web-prompt.html");
+  const pageUrl = pathToFileURL(page).href;
 
-  function finish(result: PromptResult | undefined) {
-    const current = active;
-    if (!current || current.done) return;
+  function finish(result: PromptResult | undefined, current = active) {
+    if (!current || active !== current || current.done) return;
     current.done = true;
     active = undefined;
     current.detach();
@@ -56,8 +60,10 @@ export function createWebPrompts(options: {
     if (
       !current ||
       current.done ||
+      current.submitted ||
       event.sender !== current.window.webContents ||
-      event.senderFrame !== current.window.webContents.mainFrame
+      event.senderFrame !== current.window.webContents.mainFrame ||
+      event.senderFrame.url.split("?")[0] !== pageUrl
     )
       return { error: "窗口未授权" };
     if (!payload || typeof payload !== "object")
@@ -77,17 +83,19 @@ export function createWebPrompts(options: {
         return { error: "请填写有效的账号" };
       if (!password || password.length > 2000)
         return { error: "请填写有效的密码" };
-      setTimeout(() => finish({ action: "login", username, password }), 30);
+      current.submitted = true;
+      setTimeout(() => finish({ action: "login", username, password }, current), 30);
       return { ok: true };
     }
     if (action !== "continue") return { error: "提交方式无效" };
-    setTimeout(() => finish({ action: "continue" }), 30);
+    current.submitted = true;
+    setTimeout(() => finish({ action: "continue" }, current), 30);
     return { ok: true };
   }
 
   ipcMain.handle("web-prompt:result", onResult);
 
-  async function open(
+  async function openWindow(
     mode: "credentials" | "takeover",
     request: {
       origin: string;
@@ -98,7 +106,6 @@ export function createWebPrompts(options: {
     },
   ): Promise<PromptResult | undefined> {
     if (disposed || request.signal.aborted) return undefined;
-    if (active) finish(undefined);
     const window = new BrowserWindow({
       width: 470,
       height: mode === "credentials" ? 500 : 340,
@@ -114,6 +121,7 @@ export function createWebPrompts(options: {
       backgroundColor: "#ffffff",
       webPreferences: {
         preload: join(options.dir, "web-prompt-preload.cjs"),
+        partition: "steplume-web-prompt",
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -127,20 +135,20 @@ export function createWebPrompts(options: {
     window.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
       cb(false),
     );
+    window.webContents.session.setPermissionCheckHandler(() => false);
+    let prompt: ActivePrompt;
     const result = new Promise<PromptResult | undefined>((resolve) => {
-      const abort = () => finish(undefined);
-      active = {
+      const abort = () => finish(undefined, prompt);
+      active = prompt = {
         window,
         mode,
         done: false,
+        submitted: false,
         resolve,
         detach: () => request.signal.removeEventListener("abort", abort),
       };
       request.signal.addEventListener("abort", abort, { once: true });
-      window.on("close", () => finish(undefined));
-      window.on("closed", () => {
-        if (active?.window === window) finish(undefined);
-      });
+      window.on("closed", abort);
       window.once("ready-to-show", () => {
         if (!window.isDestroyed()) {
           window.show();
@@ -149,7 +157,7 @@ export function createWebPrompts(options: {
       });
     });
     try {
-      await window.loadFile(join(options.dir, "web-prompt.html"), {
+      await window.loadFile(page, {
         query: {
           mode,
           origin: request.origin.slice(0, 300),
@@ -159,9 +167,21 @@ export function createWebPrompts(options: {
         },
       });
     } catch {
-      finish(undefined);
+      finish(undefined, prompt!);
     }
     return result;
+  }
+  async function open(mode: Parameters<typeof openWindow>[0], request: Parameters<typeof openWindow>[1]) {
+    if (disposed || request.signal.aborted) return undefined;
+    const next = promptQueue.then(() => openWindow(mode, request));
+    promptQueue = next.then(() => {}, () => {});
+    let abort!: () => void;
+    const cancelled = new Promise<undefined>(resolve => {
+      abort = () => resolve(undefined);
+      request.signal.addEventListener("abort", abort, { once: true });
+    });
+    try { return await Promise.race([next, cancelled]); }
+    finally { request.signal.removeEventListener("abort", abort); }
   }
 
   return {

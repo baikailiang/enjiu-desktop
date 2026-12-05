@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import brand from "../../brand.config.json";
 import {
   accessSync,
   constants,
@@ -18,8 +19,10 @@ import {
 } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Project, ProjectArtifact } from "../contracts/projects";
+import { projectColors, projectIcons, type Project, type ProjectArtifact, type ProjectDetails } from "../contracts/projects";
 import { wordReport } from "./office";
+import { buildPptxReport } from "./pptx";
+import { parsePdfReport, parsePptxReport, type PdfReport } from "./report-spec";
 
 function inside(root: string, path: string) {
   const rel = relative(root, path);
@@ -46,12 +49,15 @@ function directory(path: string, writable = false) {
 }
 // Check each component before creating the next, including existing junctions.
 function childDirectory(root: string, ...parts: string[]) {
+  return resolveChildDirectory(root, parts, true);
+}
+function resolveChildDirectory(root: string, parts: string[], create: boolean) {
   let current = directory(root);
   for (const part of parts) {
     if (!part || part === "." || part === ".." || basename(part) !== part)
       throw Error("任务目录无效");
     current = join(current, part);
-    if (!existsSync(current)) mkdirSync(current);
+    if (create && !existsSync(current)) mkdirSync(current);
     directory(current);
   }
   return current;
@@ -62,6 +68,7 @@ export class ProjectStorage {
     private documents: string,
     private data: string,
     private installation?: string,
+    private renderPdf?: (report: PdfReport) => Promise<Buffer>,
   ) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,root TEXT NOT NULL,status TEXT NOT NULL,updated INTEGER NOT NULL);
@@ -76,6 +83,9 @@ export class ProjectStorage {
         .some((col) => col.name === "digest")
     )
       db.exec("ALTER TABLE artifact_files ADD COLUMN digest TEXT");
+    const columns = new Set(db.prepare("PRAGMA table_info(projects)").all().map(row => row.name));
+    if (!columns.has("icon")) db.exec("ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
+    if (!columns.has("color")) db.exec("ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '#49856b'");
   }
   list(): Project[] {
     const folders = this.db
@@ -90,6 +100,8 @@ export class ProjectStorage {
         root: String(row.root),
         status: row.status as Project["status"],
         updated: Number(row.updated),
+        icon: projectIcons.find((icon) => icon === row.icon) ?? projectIcons[0],
+        color: projectColors.find((color) => color === row.color) ?? projectColors[0],
         folders: folders
           .filter((f) => f.project === row.id)
           .map((f) => ({ id: String(f.id), path: String(f.path) })),
@@ -138,16 +150,29 @@ export class ProjectStorage {
       throw Error("工作区名称限 1 至 80 字");
     return value.trim();
   }
-  create(name: string, path: string) {
+  private appearance(value?: Pick<ProjectDetails, "icon" | "color">) {
+    if (!value) return { icon: projectIcons[0], color: projectColors[0] };
+    if (!projectIcons.includes(value.icon) || !projectColors.includes(value.color))
+      throw Error("请选择可用的工作区图标和颜色");
+    return value;
+  }
+  create(name: string, path: string, details?: ProjectDetails) {
     const id = randomUUID(),
       root = this.selected(path, true);
     if (
       this.list().some((p) => p.status !== "removed" && !relative(p.root, root))
     )
       throw Error("此目录已关联工作区");
-    this.db
-      .prepare("INSERT INTO projects VALUES(?,?,?,'active',?)")
-      .run(id, this.name(name), root, Date.now());
+    const { icon, color } = this.appearance(details);
+    this.db.prepare("INSERT INTO projects(id,name,root,status,updated,icon,color) VALUES(?,?,?,'active',?,?,?)")
+      .run(id, this.name(name), root, Date.now(), icon, color);
+    return this.get(id);
+  }
+  edit(id: string, details: ProjectDetails) {
+    if (this.get(id).status === "removed") throw Error("工作区已移除");
+    const { icon, color } = this.appearance(details);
+    this.db.prepare("UPDATE projects SET name=?,icon=?,color=?,updated=? WHERE id=?")
+      .run(this.name(details.name), icon, color, Date.now(), id);
     return this.get(id);
   }
   change(id: string, action: string, value = "") {
@@ -205,7 +230,7 @@ export class ProjectStorage {
     const saved = this.db
       .prepare("SELECT value FROM storage_preferences WHERE key='root'")
       .get();
-    return saved ? String(saved.value) : join(this.documents, "恩久工作台");
+    return saved ? String(saved.value) : join(this.documents, brand.workDirectory);
   }
   setDefault(path: string) {
     this.db
@@ -219,7 +244,7 @@ export class ProjectStorage {
         .prepare("SELECT 1 FROM storage_preferences WHERE key='root'")
         .get()
     )
-      return childDirectory(realpathSync.native(this.documents), "恩久工作台");
+      return childDirectory(realpathSync.native(this.documents), brand.workDirectory);
     return directory(root, true);
   }
   // The independent base is pinned in the transaction that creates the session.
@@ -232,30 +257,72 @@ export class ProjectStorage {
     ].join("-");
     this.db
       .prepare(
-        "UPDATE sessions SET taskBase=?,taskDate=? WHERE id=? AND taskDate=''",
+        "UPDATE sessions SET taskBase=?,taskDate=?,taskLeaf=COALESCE(NULLIF(taskLeaf,''),?) WHERE id=? AND taskDate=''",
       )
-      .run(project ? "" : this.ensureDefault(), date, session);
+      .run(project ? "" : this.ensureDefault(), date,
+        taskLeaf(session, String(this.db.prepare("SELECT title FROM sessions WHERE id=?").get(session)?.title ?? "")), session);
     if (project)
       this.db
         .prepare("UPDATE projects SET updated=? WHERE id=?")
         .run(Date.now(), project);
   }
   taskDir(session: string, legacy = true): string | undefined {
+    return this.resolveTaskDirectory(session, legacy, true);
+  }
+  private resolveTaskDirectory(session: string, legacy: boolean, create: boolean): string | undefined {
     const s = this.db
       .prepare(
-        "SELECT title,projectId,taskBase,taskDate FROM sessions WHERE id=?",
+        "SELECT title,projectId,taskBase,taskDate,taskLeaf FROM sessions WHERE id=?",
       )
       .get(session);
     if (!s) throw Error("任务不存在");
     if (!s.taskDate) {
       if (!legacy) return undefined;
       this.bind(session, String(s.projectId || ""));
-      return this.taskDir(session, false);
+      return this.resolveTaskDirectory(session, false, create);
     }
-    const leaf = taskLeaf(session, String(s.title));
+    const leaf = String(s.taskLeaf || taskLeaf(session, String(s.title)));
     return s.projectId
-      ? childDirectory(this.get(String(s.projectId)).root, "恩久成果", leaf)
-      : childDirectory(String(s.taskBase), String(s.taskDate), leaf);
+      ? resolveChildDirectory(this.get(String(s.projectId)).root, [brand.artifactDirectory, leaf], create)
+      : resolveChildDirectory(String(s.taskBase), [String(s.taskDate), leaf], create);
+  }
+  savedArtifactPath(id: string) {
+    const row = this.db.prepare(`SELECT f.name, f.state, r.session FROM artifact_files f
+      JOIN artifacts a ON a.id=f.id JOIN runs r ON r.id=a.run WHERE f.id=?`).get(id);
+    if (row?.state !== "saved") throw Error("成果文件尚未保存");
+    const root = this.resolveTaskDirectory(String(row.session), false, false);
+    const name = String(row.name);
+    if (!root || !name || name === "." || name === ".." || basename(name) !== name) throw Error("成果路径无效");
+    const path = join(root, name);
+    if (!lstatSync(path).isFile()) throw Error("成果文件已移动或不可用");
+    accessSync(path, constants.R_OK);
+    return path;
+  }
+  projectTask(id: string) {
+    const row = this.db.prepare("SELECT id,workspace,title,taskLeaf FROM sessions WHERE id=? AND projectId IS NOT NULL AND projectId<>'' AND trial=0 AND agentId<>'expert-builder'").get(id);
+    if (!row) throw Error("工作区任务不存在");
+    if (this.db.prepare("SELECT 1 FROM runs WHERE session=? AND status IN ('queued','preparing','running','waiting','cancelling')").get(id))
+      throw Error("请先结束此任务");
+    return { workspace: String(row.workspace), title: String(row.title), leaf: String(row.taskLeaf) };
+  }
+  renameTask(id: string, title: string) {
+    const task = this.projectTask(id);
+    const name = typeof title === "string" ? title.trim() : "";
+    if (!name || name.length > 120 || /[\r\n]/.test(name)) throw Error("任务名称限 1 至 120 字");
+    this.db.prepare("UPDATE sessions SET title=?,taskLeaf=? WHERE id=?")
+      .run(name, task.leaf || taskLeaf(id, task.title), id);
+  }
+  deleteTask(id: string) {
+    const task = this.projectTask(id);
+    this.db.prepare("INSERT INTO task_runtime_cleanup(id,workspace) VALUES(?,?)").run(id, task.workspace);
+    this.db.prepare("DELETE FROM artifact_files WHERE id IN (SELECT a.id FROM artifacts a JOIN runs r ON r.id=a.run WHERE r.session=?)").run(id);
+    this.db.prepare("DELETE FROM artifacts WHERE run IN (SELECT id FROM runs WHERE session=?)").run(id);
+    this.db.prepare("DELETE FROM events WHERE run IN (SELECT id FROM runs WHERE session=?)").run(id);
+    this.db.prepare("DELETE FROM calls WHERE run IN (SELECT id FROM runs WHERE session=?)").run(id);
+    this.db.prepare("DELETE FROM runs WHERE session=?").run(id);
+    this.db.prepare("DELETE FROM connector_session_owners WHERE session=?").run(id);
+    this.db.prepare("DELETE FROM sessions WHERE id=?").run(id);
+    return task.workspace;
   }
   record(id: string, title: string, format: string) {
     this.db
@@ -265,31 +332,80 @@ export class ProjectStorage {
       .run(id, safeName(title) + "-" + id + "." + format);
   }
   artifacts(
-    project: string,
+    project: string | null,
     visible: (session: string, run: string) => boolean,
   ): ProjectArtifact[] {
-    return this.db
-      .prepare(
-        `SELECT a.id,a.format,r.session,r.id run,e.detail,e.text,f.state,f.message
+    return this.artifactRows(project)
+      .filter(row => visible(row.artifact.session, row.run))
+      .map(row => row.artifact);
+  }
+  libraryArtifacts(visibleSession: (session: string) => boolean) {
+    const access = new Map<string, boolean>();
+    return this.artifactRows().filter(({ artifact }) => {
+      const cached = access.get(artifact.session);
+      if (cached !== undefined) return cached;
+      const visible = visibleSession(artifact.session);
+      access.set(artifact.session, visible);
+      return visible;
+    });
+  }
+  private artifactRows(project?: string | null) {
+    const all = project === undefined;
+    const query = this.db.prepare(`SELECT a.id,a.format,r.session,r.id run,e.detail,e.text,e.at,f.state,f.message,
+        s.title taskTitle,p.id projectId,p.name projectName
       FROM artifacts a JOIN runs r ON r.id=a.run JOIN sessions s ON s.id=r.session
       JOIN artifact_files f ON f.id=a.id LEFT JOIN events e ON e.ref=a.id AND e.type='artifact.created'
-      WHERE s.projectId=? ORDER BY a.rowid DESC`,
-      )
-      .all(project)
-      .filter((row) => visible(String(row.session), String(row.run)))
-      .map((row) => ({
+      LEFT JOIN projects p ON p.id=s.projectId
+      WHERE s.teamThread IS NULL
+        AND ${all ? "(s.projectId IS NULL OR p.status<>'removed')" : "s.projectId IS ?"}
+      ORDER BY a.rowid DESC`);
+    return (all ? query.all() : query.all(project)).map(row => ({
+      artifact: {
         id: String(row.id),
         session: String(row.session),
         title: String(row.detail || row.text || "报告"),
         format: String(row.format),
         state: row.state as ProjectArtifact["state"],
         message: String(row.message),
-      }));
+      },
+      run: String(row.run),
+      taskTitle: String(row.taskTitle),
+      projectId: row.projectId ? String(row.projectId) : undefined,
+      projectName: row.projectName ? String(row.projectName) : undefined,
+      createdAt: Number(row.at ?? 0),
+    }));
   }
   async flush() {
-    await Promise.allSettled(this.writing.values());
+    await Promise.allSettled([...this.writing.values(), ...this.rendering.values()]);
   }
   private writing = new Map<string, Promise<string>>();
+  private rendering = new Map<string, Promise<Buffer>>();
+
+  async artifactBytes(id: string): Promise<Buffer> {
+    const row = this.db.prepare("SELECT format, content FROM artifacts WHERE id=?").get(id);
+    if (!row) throw Error("成果不存在");
+    const content = String(row.content);
+    if (row.format === "docx") return wordReport(content);
+    if (row.format === "xlsx") return Buffer.from(content, "base64");
+    if (row.format !== "pdf" && row.format !== "pptx") return Buffer.from(content);
+    // New reports retain their validated JSON until first render succeeds, then use the same bytes for every export.
+    if (!content.startsWith("{")) return Buffer.from(content, "base64");
+    const existing = this.rendering.get(id);
+    if (existing) return existing;
+    const format = row.format;
+    const render = async () => {
+      if (format === "pdf" && !this.renderPdf) throw Error("当前运行环境无法生成 PDF");
+      const bytes = format === "pdf" ? await this.renderPdf!(parsePdfReport(content)) : await buildPptxReport(parsePptxReport(content));
+      const limit = format === "pdf" ? 8 : 12;
+      if (bytes.length > limit * 1024 * 1024) throw Error(`成果超过 ${limit} MiB，请缩短或拆分`);
+      if (!this.db.prepare("UPDATE artifacts SET content=? WHERE id=? AND content=?")
+        .run(bytes.toString("base64"), id, content).changes) throw Error("成果记录已变化，请重试");
+      return bytes;
+    };
+    const task = render().finally(() => this.rendering.delete(id));
+    this.rendering.set(id, task);
+    return task;
+  }
   publish(id: string) {
     const current = this.writing.get(id);
     if (current) return current;
@@ -300,7 +416,7 @@ export class ProjectStorage {
   private async writeArtifact(id: string) {
     const row = this.db
       .prepare(
-        `SELECT a.format,a.content,r.session,f.name,f.state,f.digest FROM artifacts a
+        `SELECT r.session,f.name,f.state,f.digest FROM artifacts a
       JOIN runs r ON r.id=a.run JOIN artifact_files f ON f.id=a.id WHERE a.id=?`,
       )
       .get(id);
@@ -334,10 +450,7 @@ export class ProjectStorage {
           .run(id);
         return path;
       }
-      const bytes =
-        row.format === "docx"
-          ? await wordReport(String(row.content))
-          : Buffer.from(String(row.content));
+      const bytes = await this.artifactBytes(id);
       this.db
         .prepare("UPDATE artifact_files SET digest=? WHERE id=?")
         .run(createHash("sha256").update(bytes).digest("hex"), id);

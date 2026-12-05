@@ -1,9 +1,9 @@
 import raw from "../../update.config.json";
 
-declare const __ENJIU_UPDATE_URL__: string;
-declare const __ENJIU_UPDATE_FEED__: string;
-declare const __ENJIU_UPDATE_CHANNEL__: string;
-declare const __ENJIU_UPDATE_PUBLISHER__: string;
+declare const __STEPLUME_UPDATE_URL__: string;
+declare const __STEPLUME_UPDATE_FEED__: string;
+declare const __STEPLUME_UPDATE_CHANNEL__: string;
+declare const __STEPLUME_UPDATE_PUBLISHER__: string;
 
 const text = (value: unknown, max = 2000) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -16,21 +16,21 @@ function publishers(value: unknown): string[] {
     .filter((row) => row.length > 0);
 }
 
-const envPublisher = text(process.env.ENJIU_UPDATE_PUBLISHER, 300);
-const bakedPublisher = baked(__ENJIU_UPDATE_PUBLISHER__);
+const envPublisher = text(process.env.STEPLUME_UPDATE_PUBLISHER, 300);
+const bakedPublisher = baked(__STEPLUME_UPDATE_PUBLISHER__);
 
 export const updateConfig = {
   url:
-    text(process.env.ENJIU_UPDATE_URL) ||
-    baked(__ENJIU_UPDATE_URL__) ||
+    text(process.env.STEPLUME_UPDATE_URL) ||
+    baked(__STEPLUME_UPDATE_URL__) ||
     text(raw.url),
   feed:
-    text(process.env.ENJIU_UPDATE_FEED) ||
-    baked(__ENJIU_UPDATE_FEED__) ||
+    text(process.env.STEPLUME_UPDATE_FEED) ||
+    baked(__STEPLUME_UPDATE_FEED__) ||
     text(raw.feed),
   channel:
-    text(process.env.ENJIU_UPDATE_CHANNEL, 32) ||
-    baked(__ENJIU_UPDATE_CHANNEL__) ||
+    text(process.env.STEPLUME_UPDATE_CHANNEL, 32) ||
+    baked(__STEPLUME_UPDATE_CHANNEL__) ||
     text(raw.channel, 32) ||
     "latest",
   publisher: envPublisher

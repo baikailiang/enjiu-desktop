@@ -15,7 +15,7 @@ import { resolveTaskTools } from "../packages/capabilities";
 import { Store } from "../packages/agent-engine/store";
 
 async function setup() {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-expert-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-expert-"));
   const service = createExpertService(root);
   const draft = service.createDraft();
   const saved = service.saveDraft(draft.id, draft.revision, {
@@ -214,7 +214,7 @@ test("会话和运行记录绑定专家版本与草稿修订号", () => {
 });
 
 test("仓库样例专家包可被解析并带技能与模板", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-sample-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-sample-"));
   const service = createExpertService(root);
   const target = join(root, "library", "sample-quote-audit", "versions", "v1");
   await cp("samples/experts/quote-audit", target, { recursive: true });
@@ -236,7 +236,7 @@ test("仓库样例专家包可被解析并带技能与模板", async () => {
 });
 
 test("Word 模板文字和占位符参与最终报告", async () => {
-  const file = join(await mkdtemp(join(tmpdir(), "enjiu-template-")), "t.docx");
+  const file = join(await mkdtemp(join(tmpdir(), "steplume-template-")), "t.docx");
   await writeFile(
     file,
     await Packer.toBuffer(

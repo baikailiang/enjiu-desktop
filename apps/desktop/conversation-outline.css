@@ -1,0 +1,143 @@
+.conversation .history-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.conversation .history-wrap .history {
+  flex: 1;
+}
+.conversation-outline {
+  position: absolute;
+  left: 6px;
+  top: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: 26px;
+}
+.outline-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.outline-ticks::-webkit-scrollbar {
+  display: none;
+}
+.outline-tick-track {
+  position: relative;
+  flex: none;
+  width: 100%;
+  margin-block: auto;
+}
+.outline-tick {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: #b9c0c6;
+  cursor: pointer;
+  transition:
+    width 0.14s ease,
+    background 0.14s ease;
+}
+.outline-tick::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.outline-tick:hover,
+.outline-tick.hovered,
+.outline-tick:focus-visible {
+  width: 17px;
+  background: #6b6d73;
+  outline: none;
+}
+.outline-tick.active {
+  width: 15px;
+  background: var(--ink);
+}
+.outline-tick.active.hovered {
+  width: 19px;
+}
+.conversation-outline-panel {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 0;
+  width: min(360px, 76vw);
+  max-height: min(70vh, 100%);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #e7e7e9;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 14px 40px #20212424;
+  animation: outline-panel-in 0.14s ease-out;
+}
+@keyframes outline-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.outline-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+}
+.outline-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outline-row:hover,
+.outline-row.active {
+  background: #f2f4f5;
+  color: var(--ink);
+}
+.turn.outline-hit .prompt {
+  animation: outline-hit 1.4s ease;
+}
+@keyframes outline-hit {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  20% {
+    box-shadow: 0 0 0 3px #a9c9e6;
+  }
+}
+@media (max-width: 900px) {
+  .conversation-outline {
+    left: 3px;
+    width: 18px;
+  }
+  .outline-tick {
+    right: 2px;
+  }
+  .conversation-outline-panel {
+    left: calc(100% + 6px);
+    width: min(320px, 80vw);
+  }
+}

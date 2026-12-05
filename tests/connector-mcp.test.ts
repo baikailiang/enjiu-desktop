@@ -66,13 +66,14 @@ function mockMcp() {
       respond({
         tools: [{
           name: "echo",
+          annotations: { readOnlyHint: true },
           description: "Echo text",
           inputSchema: {
             type: "object",
             properties: { text: { type: "string" } },
             required: ["text"],
           },
-        }],
+        }, { name: "modify", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } }],
       });
       return;
     }
@@ -97,7 +98,7 @@ function mockMcp() {
 }
 
 test("MCP 连接器可发现工具、调用工具并注入跨连接器 Header", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-connector-mcp-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-connector-mcp-"));
   const protect = (value: string) => Buffer.from(value);
   const unprotect = (value: Buffer) => value.toString();
   const { server, calls } = mockMcp();
@@ -126,6 +127,8 @@ test("MCP 连接器可发现工具、调用工具并注入跨连接器 Header", 
       extensions: {
         "ai.enjiu": {
           displayName: "Target",
+          allowedTools: ["echo"],
+          scheduledReadOnly: true,
           auth: { type: "none" },
           injections: [{
             from: "source-connector",
@@ -165,6 +168,16 @@ test("MCP 连接器可发现工具、调用工具并注入跨连接器 Header", 
       assert.equal(calls[0].args.text, "hello");
     } finally {
       await prepared.close();
+    }
+    const selection = { slug: "target-connector", version: "1.0.0", tools: ["echo"] };
+    await assert.rejects(runtime.prepareRun([{ ...selection, tools: ["modify"] }], true), /未开放/);
+    await assert.rejects(runtime.prepareRun([{ ...selection, version: "2.0.0" }], true), /版本/);
+    const scheduled = await runtime.prepareRun([selection], true);
+    try {
+      assert.equal(scheduled.tools[0].requiresApproval, false);
+      assert.equal(await scheduled.call(scheduled.tools[0].name, { text: "定时执行" }), "定时执行");
+    } finally {
+      await scheduled.close();
     }
   } finally {
     server.closeAllConnections();

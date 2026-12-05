@@ -11,7 +11,7 @@ import {
 } from "../packages/skills";
 
 test("解析 SKILL.md 的 frontmatter、资源和 allowed-tools", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-core-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-core-"));
   try {
     const dir = join(root, "quote-check");
     await mkdir(join(dir, "resources"), { recursive: true });

@@ -1,0 +1,528 @@
+<div id="steplume-groups-demo" aria-label="Steplume 会话与任务分组原型">
+  <div class="window-bar">
+    <span class="window-brand" aria-hidden="true"><i data-lucide="sparkles"></i></span>
+    <span>Steplume</span>
+    <span class="window-controls" aria-hidden="true"><i data-lucide="minus"></i><i data-lucide="square"></i><i data-lucide="x"></i></span>
+  </div>
+  <div class="app-layout">
+    <aside class="sidebar" aria-label="侧栏">
+      <nav class="primary-nav" aria-label="新建与导航">
+        <button type="button" class="nav-row" data-action="compose" data-mode="ask"><i data-lucide="message-circle" aria-hidden="true"></i><span>新建聊天</span></button>
+        <button type="button" class="nav-row" data-action="compose" data-mode="do"><i data-lucide="plus" aria-hidden="true"></i><span>新建任务</span></button>
+        <span class="nav-row shell-link"><i data-lucide="layout-grid" aria-hidden="true"></i><span>能力扩展</span></span>
+        <span class="nav-row shell-link"><i data-lucide="clock-3" aria-hidden="true"></i><span>定时工作</span></span>
+        <span class="nav-row shell-link"><i data-lucide="library" aria-hidden="true"></i><span>资料库</span></span>
+      </nav>
+      <nav class="history" aria-label="工作区、分组与最近记录"></nav>
+    </aside>
+    <main class="content"></main>
+  </div>
+  <dialog class="dialog" aria-labelledby="group-dialog-title"></dialog>
+  <div class="toast" role="status" hidden></div>
+</div>
+
+<style>
+  #steplume-groups-demo {
+    --canvas: light-dark(#fff, #202124);
+    --sidebar: light-dark(#f6f7f8, #26272a);
+    --ink: light-dark(#232428, #f0f0f2);
+    --dim: light-dark(#666a72, #a9acb4);
+    --line: light-dark(#e5e6ea, #393b40);
+    --hover: light-dark(#eceef1, #33363b);
+    --selected: light-dark(#e8ebf0, #383e49);
+    --primary: light-dark(#24262b, #e8eaf0);
+    --on-primary: light-dark(#fff, #24262b);
+    --danger: light-dark(#ad363e, #ffa5aa);
+    --progress: light-dark(#387251, #86c39e);
+    --focus: light-dark(#5b74a6, #a3baff);
+    --shadow: 0 12px 32px light-dark(#1c253024, #0007);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    text-align: left;
+  }
+  #steplume-groups-demo *, #steplume-groups-demo *::before, #steplume-groups-demo *::after { box-sizing: border-box; }
+  #steplume-groups-demo [hidden] { display: none !important; }
+  #steplume-groups-demo :is(h1,h2,h3,p) { margin: 0; }
+  #steplume-groups-demo :is(button,textarea,input,select) { color: inherit; font: inherit; }
+  #steplume-groups-demo button { background: none; border: 0; border-radius: 7px; cursor: pointer; }
+  #steplume-groups-demo button:hover { background: var(--hover); }
+  #steplume-groups-demo :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  #steplume-groups-demo :is([data-lucide], .lucide) { display: inline-block; width: 16px; height: 16px; flex: 0 0 16px; vertical-align: middle; }
+  #steplume-groups-demo i[data-lucide]::before { display: block; text-align: center; font: 15px/16px "Segoe UI Symbol", sans-serif; content: "·"; }
+  #steplume-groups-demo i[data-lucide="folder"]::before { content: "▱"; }
+  #steplume-groups-demo i[data-lucide="folder-open"]::before { content: "▰"; }
+  #steplume-groups-demo i[data-lucide="chevron-right"]::before { content: "›"; }
+  #steplume-groups-demo i[data-lucide="chevron-down"]::before { content: "⌄"; }
+  #steplume-groups-demo i[data-lucide="plus"]::before { content: "+"; }
+  #steplume-groups-demo i[data-lucide="ellipsis"]::before { content: "···"; font-weight: 700; }
+  #steplume-groups-demo i[data-lucide="pin"]::before { content: "⚑"; }
+  #steplume-groups-demo i[data-lucide="pin-off"]::before { content: "⚐"; }
+  #steplume-groups-demo i[data-lucide="trash-2"]::before { content: "⌫"; }
+  #steplume-groups-demo i[data-lucide="message-circle"]::before { content: "○"; }
+  #steplume-groups-demo i[data-lucide="list-checks"]::before { content: "☷"; }
+  #steplume-groups-demo i[data-lucide="layout-grid"]::before { content: "⊞"; }
+  #steplume-groups-demo i[data-lucide="clock-3"]::before { content: "◷"; }
+  #steplume-groups-demo i[data-lucide="library"]::before { content: "▥"; }
+  #steplume-groups-demo i[data-lucide="sparkles"]::before { content: "✧"; }
+  #steplume-groups-demo i[data-lucide="minus"]::before { content: "−"; }
+  #steplume-groups-demo i[data-lucide="square"]::before { content: "□"; }
+  #steplume-groups-demo i[data-lucide="x"]::before { content: "×"; }
+  #steplume-groups-demo i[data-lucide="arrow-up"]::before { content: "↑"; }
+  #steplume-groups-demo i[data-lucide="pencil"]::before { content: "✎"; }
+  #steplume-groups-demo i[data-lucide="folder-input"]::before { content: "↳"; }
+  #steplume-groups-demo i[data-lucide="check"]::before { content: "✓"; }
+  #steplume-groups-demo i[data-lucide="loader-circle"]::before { content: "◌"; }
+  #steplume-groups-demo .window-bar { height: 44px; padding: 0 15px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  #steplume-groups-demo .window-brand { width: 23px; height: 23px; border-radius: 6px; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); }
+  #steplume-groups-demo .window-controls { margin-left: auto; display: flex; gap: 18px; color: var(--dim); }
+  #steplume-groups-demo .app-layout { display: grid; grid-template-columns: min(252px, 39%) minmax(0, 1fr); min-height: 550px; }
+  #steplume-groups-demo .sidebar { min-width: 0; background: var(--sidebar); border-right: 1px solid var(--line); padding: 13px 11px 18px; }
+  #steplume-groups-demo .primary-nav, #steplume-groups-demo .history { display: grid; gap: 2px; }
+  #steplume-groups-demo .history { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); gap: 9px; }
+  #steplume-groups-demo .nav-row, #steplume-groups-demo .node, #steplume-groups-demo .section-name, #steplume-groups-demo .menu-choice { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; }
+  #steplume-groups-demo .nav-row { padding: 6px 9px; min-height: 34px; }
+  #steplume-groups-demo .shell-link { color: var(--dim); }
+  #steplume-groups-demo .nav-row[aria-current], #steplume-groups-demo .node[aria-current], #steplume-groups-demo .row:has(.node[aria-current]) { background: var(--selected); }
+  #steplume-groups-demo .section-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding-right: 3px; color: var(--dim); }
+  #steplume-groups-demo .section-name { font-size: 12px; font-weight: 600; padding: 4px 7px; min-height: 30px; }
+  #steplume-groups-demo .section-head > .section-name { flex: 1; }
+  #steplume-groups-demo .section-meta { padding-right: 5px; font-size: 11px; }
+  #steplume-groups-demo .row { display: flex; align-items: center; min-width: 0; border-radius: 7px; position: relative; }
+  #steplume-groups-demo .node { flex: 1; padding: 5px 7px; min-height: 33px; }
+  #steplume-groups-demo .node > .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #steplume-groups-demo .row > .icon-button { flex-shrink: 0; margin-right: 3px; }
+  #steplume-groups-demo .folder-node { font-weight: 600; }
+  #steplume-groups-demo .node :is(i,svg), #steplume-groups-demo .icon-button { color: var(--dim); }
+  #steplume-groups-demo .node .running-mark { color: var(--progress); }
+  #steplume-groups-demo .children { margin-left: 14px; padding-left: 7px; border-left: 1px solid var(--line); }
+  #steplume-groups-demo .icon-button { padding: 4px; display: inline-grid; place-items: center; width: 27px; min-height: 27px; }
+  #steplume-groups-demo .group-section { padding: 2px 0; }
+  #steplume-groups-demo .empty { padding: 4px 8px 7px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+  #steplume-groups-demo .popup { position: absolute; z-index: 3; top: calc(100% + 2px); right: 0; width: max-content; max-width: min(210px, calc(100vw - 42px)); min-width: 139px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); box-shadow: var(--shadow); }
+  #steplume-groups-demo .popup.above { top: auto; bottom: calc(100% + 2px); }
+  #steplume-groups-demo .menu-choice { width: 100%; padding: 6px 8px; min-height: 32px; font-size: 13px; overflow-wrap: anywhere; }
+  #steplume-groups-demo .menu-choice.danger { color: var(--danger); }
+  #steplume-groups-demo .menu-divider { margin: 3px 2px; border: 0; border-top: 1px solid var(--line); }
+  #steplume-groups-demo .content { min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
+  #steplume-groups-demo .content-bar { min-height: 54px; padding: 9px 22px; display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 4px; border-bottom: 1px solid var(--line); }
+  #steplume-groups-demo .content-bar strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  #steplume-groups-demo .slash { color: var(--dim); }
+  #steplume-groups-demo .context-label { display: inline-flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+  #steplume-groups-demo .entry { width: min(100%, 650px); margin: 0 auto; padding: clamp(35px, 8vw, 78px) 28px 38px; }
+  #steplume-groups-demo .entry h1 { margin-bottom: 19px; font-size: clamp(21px, 3.6vw, 27px); line-height: 1.35; font-weight: 600; letter-spacing: -0.02em; }
+  #steplume-groups-demo .composer { display: grid; border: 1px solid var(--line); border-radius: 13px; padding: 12px; background: var(--canvas); }
+  #steplume-groups-demo .composer:focus-within { border-color: var(--focus); }
+  #steplume-groups-demo .composer textarea { width: 100%; min-height: 88px; padding: 5px 4px; resize: vertical; border: 0; background: var(--canvas); }
+  #steplume-groups-demo .composer textarea:focus-visible { outline-offset: 0; }
+  #steplume-groups-demo .composer textarea::placeholder { color: var(--dim); }
+  #steplume-groups-demo .composer-footer { display: flex; align-items: end; justify-content: space-between; gap: 7px; flex-wrap: wrap; }
+  #steplume-groups-demo .select-field { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--dim); font-size: 12px; }
+  #steplume-groups-demo :is(select,input) { min-width: 0; max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); }
+  #steplume-groups-demo select { width: min(145px, 33vw); color: var(--ink); }
+  #steplume-groups-demo select:focus-visible { outline-offset: 1px; }
+  #steplume-groups-demo button.solid { color: var(--on-primary); background: var(--primary); }
+  #steplume-groups-demo button.solid:hover { opacity: .87; }
+  #steplume-groups-demo .send { padding: 7px 10px; min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+  #steplume-groups-demo .record { padding: 25px 28px 40px; width: min(100%, 650px); margin: 0 auto; display: grid; gap: 21px; }
+  #steplume-groups-demo .record h1 { font-size: 22px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  #steplume-groups-demo .record-prompt { justify-self: end; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 13px; border-radius: 10px; background: var(--sidebar); max-width: 90%; }
+  #steplume-groups-demo .record-status { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
+  #steplume-groups-demo .dialog { width: min(375px, calc(100% - 28px)); max-height: 90%; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--ink); padding: 19px; box-shadow: var(--shadow); }
+  #steplume-groups-demo .dialog::backdrop { background: light-dark(#17203355, #0008); }
+  #steplume-groups-demo .dialog h2 { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+  #steplume-groups-demo .dialog p { color: var(--dim); }
+  #steplume-groups-demo .dialog form { display: grid; gap: 13px; }
+  #steplume-groups-demo .dialog label { display: grid; gap: 5px; }
+  #steplume-groups-demo .dialog .error { color: var(--danger); font-size: 12px; }
+  #steplume-groups-demo .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+  #steplume-groups-demo .dialog-actions button { padding: 7px 12px; }
+  #steplume-groups-demo button.delete-confirm { background: var(--danger); color: var(--canvas); }
+  #steplume-groups-demo button.delete-confirm:hover { opacity: .87; }
+  #steplume-groups-demo .toast { position: absolute; z-index: 5; bottom: 14px; right: 14px; max-width: calc(100% - 28px); padding: 7px 12px; background: var(--primary); color: var(--on-primary); border-radius: 7px; overflow-wrap: anywhere; font-size: 13px; }
+  @media (max-width: 580px) {
+    #steplume-groups-demo .app-layout { grid-template-columns: min(210px, 43%) minmax(0, 1fr); }
+    #steplume-groups-demo .sidebar { padding-inline: 6px; }
+    #steplume-groups-demo :is(.content-bar,.entry,.record) { padding-inline: 12px; }
+    #steplume-groups-demo .children { margin-left: 8px; padding-left: 3px; }
+    #steplume-groups-demo .node { gap: 4px; padding-inline: 4px; }
+    #steplume-groups-demo .popup { right: auto; left: 0; }
+  }
+  @media (pointer: coarse) {
+    #steplume-groups-demo :is(.node,.nav-row,.section-name,.menu-choice) { min-height: 44px; }
+    #steplume-groups-demo .icon-button { width: 38px; min-height: 44px; margin-right: 0; }
+  }
+</style>
+
+<script>
+(() => {
+  const root = document.getElementById('steplume-groups-demo');
+  const history = root.querySelector('.history');
+  const content = root.querySelector('.content');
+  const dialog = root.querySelector('.dialog');
+  const toast = root.querySelector('.toast');
+  const state = {
+    groups: [
+      { id: 'release', name: '桌面端迭代', pinnedAt: 1 },
+      { id: 'research', name: '调研与资料', pinnedAt: 0 },
+      { id: 'daily', name: '日常协作', pinnedAt: 0 },
+    ],
+    items: [
+      { id: 'a', type: 'ask', title: '讨论侧栏信息架构', group: 'release', body: '帮我梳理侧栏的会话、任务和工作区入口。' },
+      { id: 'b', type: 'do', title: '整理发布检查清单', group: 'release', workspace: true, running: true, body: '整理桌面端发布前的功能回归、安装验证和更新检查项。' },
+      { id: 'c', type: 'ask', title: '收集分组交互参考', group: 'research', body: '梳理常用工具的侧栏分组与置顶交互。' },
+      { id: 'd', type: 'ask', title: '讨论下周演示流程', group: '', body: '按五分钟整理一下下周的产品演示流程。' },
+      { id: 'e', type: 'do', title: '导出客户反馈汇总', group: '', body: '按功能模块汇总客户反馈，并导出表格。' },
+    ],
+    expanded: new Set(['release']), groupsOpen: true, workspacesOpen: false, workspaceOpen: false,
+    view: 'compose', mode: 'do', draftGroup: 'release', prompt: '', selected: '', menu: null,
+  };
+  let serial = 1;
+  let toastTimer;
+  let restoreMenuFocus = null;
+
+  const html = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+  const icon = (name) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
+  const syncIcons = () => globalThis.lucide?.createIcons({ attrs: { width: 16, height: 16 } });
+  const groups = () => [...state.groups].sort((left, right) => right.pinnedAt - left.pinnedAt);
+  const groupById = (id) => state.groups.find((entry) => entry.id === id);
+  const itemById = (id) => state.items.find((entry) => entry.id === id);
+  const current = (active) => active ? ' aria-current="page"' : '';
+  const expanded = (open) => ` aria-expanded="${open}"`;
+  const typeIcon = (type) => type === 'ask' ? 'message-circle' : 'list-checks';
+  const typeLabel = (type) => type === 'ask' ? '聊天' : '任务';
+  const caret = (open) => icon(open ? 'chevron-down' : 'chevron-right');
+
+  function moreButton(kind, id, label, scope = '') {
+    const open = state.menu?.kind === kind && state.menu?.id === id && state.menu?.scope === scope;
+    return `<button type="button" class="icon-button" data-action="menu" data-kind="${kind}" data-id="${id}" data-scope="${scope}"
+      aria-label="${html(label)}"${expanded(open)}>${icon('ellipsis')}</button>`;
+  }
+
+  function action(label, glyph, name, id, extra = '') {
+    return `<button type="button" class="menu-choice${name === 'delete' ? ' danger' : ''}" data-action="${name}" data-id="${id}" ${extra}>${icon(glyph)}<span>${html(label)}</span></button>`;
+  }
+
+  function groupMenu(group) {
+    if (state.menu?.kind !== 'group' || state.menu.id !== group.id) return '';
+    return `<div class="popup" role="group" aria-label="分组操作">
+      ${action('在此新建聊天', 'message-circle', 'compose', group.id, 'data-mode="ask"')}
+      ${action('在此新建任务', 'list-checks', 'compose', group.id, 'data-mode="do"')}
+      <hr class="menu-divider">
+      ${action(group.pinnedAt ? '取消置顶' : '置顶分组', group.pinnedAt ? 'pin-off' : 'pin', 'pin', group.id)}
+      ${action('编辑分组', 'pencil', 'edit', group.id)}
+      ${action('删除分组', 'trash-2', 'delete', group.id)}
+    </div>`;
+  }
+
+  function itemMenu(item, scope) {
+    if (state.menu?.kind !== 'item' || state.menu.id !== item.id || state.menu.scope !== scope) return '';
+    return `<div class="popup" role="group" aria-label="${state.menu.moving ? '选择目标分组' : '记录操作'}">
+      ${state.menu.moving
+        ? [{ id: '', name: '未分组' }, ...groups()].map((group) => action(group.name, group.id === item.group ? 'check' : 'folder', 'assign', item.id, `data-group="${group.id}"${group.id === item.group ? ' aria-current="true"' : ''}`)).join('')
+        : action('移动到分组', 'folder-input', 'move', item.id)}
+    </div>`;
+  }
+
+  function itemRow(item, scope) {
+    const selected = state.view === 'record' && state.selected === item.id;
+    return `<div class="row">
+      <button type="button" class="node item-node" data-action="open-item" data-id="${item.id}"${current(selected)}>${icon(typeIcon(item.type))}
+        <span class="label" title="${html(item.title)}">${html(item.title)}</span>
+        ${item.running ? `<span class="running-mark" role="img" aria-label="运行中" title="运行中">${icon('loader-circle')}</span>` : ''}</button>
+      ${moreButton('item', item.id, `${item.title} 的更多操作`, scope)}${itemMenu(item, scope)}
+    </div>`;
+  }
+
+  function groupRow(group) {
+    const open = state.expanded.has(group.id);
+    const entries = state.items.filter((item) => item.group === group.id);
+    return `<div class="group-section" data-group-row="${group.id}">
+      <div class="row">
+        <button type="button" class="node folder-node" data-action="toggle-group" data-id="${group.id}"${expanded(open)}>
+          ${caret(open)}${icon(open ? 'folder-open' : 'folder')}<span class="label" title="${html(group.name)}">${html(group.name)}</span>
+          ${!open && entries.some((item) => item.running) ? `<span class="running-mark" role="img" aria-label="有任务运行中" title="有任务运行中">${icon('loader-circle')}</span>` : ''}
+          ${group.pinnedAt ? `<span role="img" aria-label="已置顶" title="已置顶">${icon('pin')}</span>` : ''}
+        </button>
+        ${moreButton('group', group.id, `${group.name} 的分组操作`)}${groupMenu(group)}
+      </div>
+      ${open ? `<div class="children">${entries.map((item) => itemRow(item, 'group')).join('') || '<p class="empty">暂无会话或任务</p>'}</div>` : ''}
+    </div>`;
+  }
+
+  function renderHistory() {
+    history.innerHTML = `<section aria-label="工作区">
+      <div class="section-head"><button type="button" class="section-name" data-action="toggle-workspaces"${expanded(state.workspacesOpen)}>工作区${caret(state.workspacesOpen)}</button></div>
+      ${state.workspacesOpen ? `<div class="row"><button type="button" class="node folder-node" data-action="toggle-workspace"${expanded(state.workspaceOpen)}>${caret(state.workspaceOpen)}${icon('folder')}<span class="label">桌面端发布</span></button></div>
+        ${state.workspaceOpen ? `<div class="children">${state.items.filter((item) => item.workspace).map((item) => itemRow(item, 'workspace')).join('')}</div>` : ''}` : ''}
+    </section>
+    <section aria-label="分组">
+      <div class="section-head"><button type="button" class="section-name" data-action="toggle-groups"${expanded(state.groupsOpen)}>分组${caret(state.groupsOpen)}</button>
+        <button type="button" class="icon-button" data-action="create" aria-label="新建分组" title="新建分组">${icon('plus')}</button></div>
+      ${state.groupsOpen ? groups().map(groupRow).join('') || '<p class="empty">还没有分组</p>' : ''}
+    </section>
+    <section aria-label="最近">
+      <div class="section-head"><span class="section-name">最近</span><span class="section-meta">未分组</span></div>
+      ${state.items.filter((item) => !item.group).map((item) => itemRow(item, 'recent')).join('') || '<p class="empty">暂无未分组记录</p>'}
+    </section>`;
+    syncIcons();
+    positionMenu();
+  }
+
+  function positionMenu() {
+    const popup = history.querySelector('.popup');
+    if (!popup) return;
+    popup.style.maxHeight = '';
+    popup.classList.remove('above');
+    const bounds = root.getBoundingClientRect();
+    const row = popup.parentElement.getBoundingClientRect();
+    const below = bounds.bottom - row.bottom - 9;
+    const above = row.top - bounds.top - 9;
+    if (popup.offsetHeight > below && above > below) popup.classList.add('above');
+    const available = popup.classList.contains('above') ? above : below;
+    if (popup.offsetHeight > available) {
+      popup.style.maxHeight = `${available}px`;
+      popup.style.overflowY = 'auto';
+    } else {
+      popup.style.overflowY = '';
+    }
+  }
+
+  function renderContent(autofocus = false) {
+    const composing = state.view === 'compose';
+    root.querySelectorAll('.primary-nav button').forEach((button) => {
+      if (composing && button.dataset.mode === state.mode) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    if (composing) {
+      const mode = state.mode;
+      content.innerHTML = `<div class="content-bar"><strong>新建${typeLabel(mode)}</strong></div>
+        <section class="entry">
+          <h1>${mode === 'ask' ? '有什么想先问清的？' : '这次要一起做什么？'}</h1>
+          <form class="composer">
+            <textarea name="prompt" aria-label="${mode === 'ask' ? '聊天内容' : '任务描述'}" maxlength="280" required placeholder="${mode === 'ask' ? '输入你想聊的话题…' : '描述你想完成的任务…'}">${html(state.prompt)}</textarea>
+            <div class="composer-footer">
+              <label class="select-field">${icon('folder')}分组<select name="draftGroup">
+                <option value="">未分组</option>${groups().map((group) => `<option value="${group.id}"${group.id === state.draftGroup ? ' selected' : ''}>${html(group.name)}</option>`).join('')}
+              </select></label>
+              <button class="solid send" type="button" data-action="commit">${mode === 'ask' ? '发送' : '创建任务'}${icon('arrow-up')}</button>
+            </div>
+          </form>
+        </section>`;
+      if (autofocus) content.querySelector('textarea').focus();
+    } else {
+      const item = itemById(state.selected);
+      const group = groupById(item.group);
+      content.innerHTML = `<div class="content-bar"><span class="context-label">${icon('folder')}${html(group?.name ?? '未分组')}</span><span class="slash" aria-hidden="true">/</span><strong>${typeLabel(item.type)}</strong></div>
+        <section class="record">
+          <h1>${html(item.title)}</h1>
+          <p class="record-prompt">${html(item.body)}</p>
+          ${item.workspace ? `<p class="record-status">${icon('folder')}桌面端发布</p>` : ''}
+          <p class="record-status">${icon(item.running ? 'loader-circle' : 'check')}${item.running ? '运行中' : '已创建'}</p>
+        </section>`;
+    }
+    syncIcons();
+  }
+
+  function showToast(message) {
+    clearTimeout(toastTimer);
+    toast.textContent = message;
+    toast.hidden = false;
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 2700);
+  }
+
+  function openEditor(kind, id) {
+    const group = groupById(id);
+    const deleting = kind === 'delete';
+    const count = state.items.filter((item) => item.group === id).length;
+    const label = deleting ? `删除「${group.name}」？` : group ? '编辑分组' : '新建分组';
+    dialog.innerHTML = `<form data-editor="${kind}" data-id="${id || ''}">
+      <h2 id="group-dialog-title">${html(label)}</h2>
+      ${deleting ? `<p>${count ? `组内 ${count} 条记录将回到「最近」，会话和任务内容会保留。` : '该分组目前为空。'}</p>` :
+        `<label>分组名称<input name="name" maxlength="30" required placeholder="例如：产品调研" value="${html(group?.name ?? '')}"></label><p class="error" role="alert" hidden></p>`}
+      <div class="dialog-actions"><button type="button" data-action="cancel">取消</button>
+        <button type="button" data-action="commit" class="${deleting ? 'delete-confirm' : 'solid'}">${deleting ? '删除分组' : group ? '保存修改' : '创建分组'}</button></div>
+    </form>`;
+    dialog.showModal();
+    const input = dialog.querySelector('input');
+    if (input) { input.focus(); input.select(); }
+    else dialog.querySelector('[data-action="cancel"]').focus();
+  }
+
+  function focusMenuTrigger(menu) {
+    if (!menu) return;
+    const button = Array.from(history.querySelectorAll('[data-action="menu"]')).find((entry) =>
+      entry.dataset.kind === menu.kind && entry.dataset.id === menu.id && entry.dataset.scope === menu.scope,
+    );
+    (button || history.querySelector('[data-action="create"]')).focus();
+  }
+
+  function closeMenu(restoreFocus = false) {
+    const menu = state.menu;
+    if (!menu) return;
+    state.menu = null;
+    renderHistory();
+    if (restoreFocus) focusMenuTrigger(menu);
+  }
+
+  function revealGroup(id) {
+    if (!id) return;
+    state.groupsOpen = true;
+    state.expanded.add(id);
+  }
+
+  root.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) {
+      if (!event.target.closest('.popup')) closeMenu();
+      return;
+    }
+    const { action: name, id = '', mode, kind, scope, group } = button.dataset;
+    const priorMenu = state.menu;
+    if (name !== 'move') state.menu = null;
+    switch (name) {
+      case 'menu':
+        if (priorMenu?.kind !== kind || priorMenu.id !== id || priorMenu.scope !== scope) {
+          state.menu = { kind, id, scope };
+        }
+        renderHistory();
+        if (state.menu) history.querySelector('.popup button')?.focus();
+        else focusMenuTrigger(priorMenu);
+        return;
+      case 'move':
+        if (priorMenu) priorMenu.moving = true;
+        renderHistory();
+        history.querySelector('.popup button[aria-current]')?.focus();
+        return;
+      case 'toggle-groups': state.groupsOpen = !state.groupsOpen; break;
+      case 'toggle-workspaces': state.workspacesOpen = !state.workspacesOpen; break;
+      case 'toggle-workspace': state.workspaceOpen = !state.workspaceOpen; break;
+      case 'toggle-group':
+        if (state.expanded.has(id)) state.expanded.delete(id);
+        else state.expanded.add(id);
+        break;
+      case 'compose':
+        Object.assign(state, { view: 'compose', mode, draftGroup: id, prompt: '' });
+        revealGroup(id);
+        renderHistory();
+        renderContent(true);
+        return;
+      case 'open-item':
+        Object.assign(state, { view: 'record', selected: id });
+        renderContent();
+        break;
+      case 'create':
+      case 'edit':
+      case 'delete':
+        restoreMenuFocus = priorMenu;
+        renderHistory();
+        openEditor(name, id);
+        return;
+      case 'pin': {
+        const target = groupById(id);
+        target.pinnedAt = target.pinnedAt ? 0 : ++serial;
+        showToast(target.pinnedAt ? '分组已置顶' : '已取消置顶');
+        renderHistory();
+        focusMenuTrigger(priorMenu);
+        return;
+      }
+      case 'assign': {
+        const item = itemById(id);
+        item.group = group;
+        revealGroup(group);
+        showToast(group ? `已移到「${groupById(group).name}」` : '已移回「最近」');
+        renderHistory();
+        if (state.view === 'record') renderContent();
+        const destination = history.querySelector(`[data-action="menu"][data-kind="item"][data-id="${id}"][data-scope="${group ? 'group' : 'recent'}"]`);
+        destination?.focus();
+        return;
+      }
+      case 'cancel': dialog.close(); return;
+      case 'commit': commitForm(button.form); return;
+      default: return;
+    }
+    renderHistory();
+    Array.from(history.querySelectorAll(`[data-action="${name}"]`)).find((entry) => (entry.dataset.id ?? '') === id)?.focus();
+  });
+
+  root.addEventListener('input', (event) => {
+    if (event.target.name === 'prompt') {
+      state.prompt = event.target.value;
+      event.target.setCustomValidity('');
+    }
+    if (event.target.name === 'name') dialog.querySelector('.error').hidden = true;
+  });
+  root.addEventListener('change', (event) => {
+    if (event.target.name === 'draftGroup') state.draftGroup = event.target.value;
+  });
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.menu) { event.preventDefault(); closeMenu(true); }
+    if (event.key === 'Enter' && !event.isComposing && event.target.matches('.dialog input')) {
+      event.preventDefault();
+      commitForm(event.target.form);
+    }
+  });
+  window.addEventListener('resize', positionMenu);
+  dialog.addEventListener('close', () => {
+    if (restoreMenuFocus) focusMenuTrigger(restoreMenuFocus);
+    else history.querySelector('[data-action="create"]').focus();
+    restoreMenuFocus = null;
+  });
+
+  function commitForm(form) {
+    const { editor, id } = form.dataset;
+    if (form.matches('.composer')) {
+      const body = state.prompt.trim();
+      if (!body) {
+        form.elements.prompt.setCustomValidity('请输入内容');
+        form.elements.prompt.reportValidity();
+        return;
+      }
+      const title = Array.from(body.replace(/\s+/g, ' ')).slice(0, 56).join('');
+      const item = { id: `item-${++serial}`, title, body, type: state.mode, group: state.draftGroup };
+      state.items.unshift(item);
+      revealGroup(item.group);
+      Object.assign(state, { view: 'record', selected: item.id, prompt: '' });
+      showToast(item.group ? `已创建于「${groupById(item.group).name}」` : '已创建于「最近」');
+    } else if (editor === 'delete') {
+      state.groups = state.groups.filter((group) => group.id !== id);
+      state.items.forEach((item) => { if (item.group === id) item.group = ''; });
+      if (state.draftGroup === id) state.draftGroup = '';
+      state.expanded.delete(id);
+      dialog.close();
+      showToast('分组已删除');
+    } else if (editor) {
+      const name = form.elements.name.value.trim();
+      const error = form.querySelector('.error');
+      const duplicate = state.groups.some((group) => group.id !== id && group.name.toLowerCase() === name.toLowerCase());
+      if (!name || duplicate) {
+        error.textContent = name ? '这个分组名称已存在' : '请输入分组名称';
+        error.hidden = false;
+        form.elements.name.focus();
+        return;
+      }
+      if (editor === 'create') {
+        const newId = `group-${++serial}`;
+        state.groups.unshift({ id: newId, name, pinnedAt: 0 });
+        revealGroup(newId);
+      } else {
+        groupById(id).name = name;
+      }
+      dialog.close();
+      showToast(editor === 'create' ? '分组已创建' : '分组已更新');
+    }
+    renderHistory();
+    renderContent();
+  }
+
+  renderHistory();
+  renderContent();
+})();
+</script>

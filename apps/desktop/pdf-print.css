@@ -1,0 +1,18 @@
+:root { font-family: "Noto Sans SC", sans-serif; font-size: 10.5pt; line-height: 1.65; color: #192a29; }
+body { margin: 0; }
+main { overflow-wrap: anywhere; }
+header { margin-bottom: 18pt; padding-bottom: 13pt; border-bottom: 1pt solid #c2d3cb; }
+h1, h2 { break-after: avoid; line-height: 1.35; }
+h1 { margin: 0; font-size: 23pt; color: #163e36; }
+h2 { margin: 16pt 0 7pt; font-size: 14pt; color: #24564a; }
+p, ul { margin: 0 0 8pt; orphans: 2; widows: 2; }
+p, li, th, td { white-space: pre-wrap; }
+ul { padding-inline-start: 17pt; }
+header p { margin: 7pt 0 0; color: #50645f; }
+table { width: 100%; margin: 8pt 0 12pt; border-collapse: collapse; table-layout: fixed; font-size: 9pt; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { padding: 5pt 6pt; border: 0.5pt solid #ccd9d2; text-align: left; vertical-align: top; }
+th { background: #ebf2ee; font-weight: 700; }
+tbody tr:nth-child(even) { background: #f7f9f8; }
+.sources { font-size: 9pt; color: #52655f; }

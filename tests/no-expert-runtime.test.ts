@@ -11,7 +11,7 @@ test(
   "没有选择专家时使用通用执行上下文完成任务",
   { timeout: 90000 },
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "enjiu-no-expert-"));
+    const root = await mkdtemp(join(tmpdir(), "steplume-no-expert-"));
     const server = createServer(async (request, response) => {
       for await (const _chunk of request) {
         // Drain the request body before responding.
@@ -97,7 +97,7 @@ test(
       const spec = {
         id: "",
         name: "通用任务",
-        prompt: "你是恩久桌面工作台的通用任务助手。",
+        prompt: "你是 Steplume 桌面工作台的通用任务助手。",
         tools: [],
         limits: { timeoutSeconds: 60, maxToolCalls: 10 },
       };

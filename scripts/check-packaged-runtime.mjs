@@ -1,7 +1,8 @@
 // Runs via stdin in the shipped Electron (ELECTRON_RUN_AS_NODE=1), cwd = resources/app.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -17,7 +18,28 @@ registerHooks({
   },
 });
 const { DeepSeekHarness } = await import("@deepseek-ai/dsh-sdk-client");
-const home = await mkdtemp(join(tmpdir(), "enjiu-packaged-sdk-"));
+for (const name of ["web-prompt.html", "web-prompt.js", "web-prompt-preload.cjs", "web-prompt.css"])
+  await access(resolve("build", name));
+const browserHelp = execFileSync(process.execPath,
+  [resolve("node_modules/@playwright/mcp/cli.js"), "--help"],
+  { encoding: "utf8", windowsHide: true, timeout: 15000 });
+assert.match(browserHelp, /--browser/);
+console.log("安装版网页助手组件和登录窗口资源加载通过");
+const core = resolve("..", "memorycore");
+for (const path of ["runtime.json", "LICENSE", "tdai-gateway.standalone.yaml", "src/gateway/server.ts"])
+  await access(join(core, path));
+execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-"], {
+  cwd: core, windowsHide: true, timeout: 45000,
+  stdio: ["pipe", "inherit", "inherit"],
+  input: `import { DatabaseSync } from "node:sqlite";
+    import * as jieba from "@node-rs/jieba";
+    const db = new DatabaseSync(":memory:");
+    db.exec("CREATE VIRTUAL TABLE probe USING fts5(content)");
+    if (typeof jieba.Jieba !== "function") throw Error("MemoryCore 的中文分词依赖未加载");
+    db.close();`,
+});
+console.log("安装版 MemoryCore 资源、中文分词和 SQLite FTS5 验证通过");
+const home = await mkdtemp(join(tmpdir(), "steplume-packaged-sdk-"));
 try {
   const harness = new DeepSeekHarness({
     cwd: home, processCwd: home, dshHome: home,
@@ -42,7 +64,7 @@ try {
             name: "@deepseek-ai/dsh-llm-pi-ai",
             config: {
               providers: {
-                openai: { apiKeyEnv: "ENJIU_PI_AI_KEY" },
+                openai: { apiKeyEnv: "STEPLUME_PI_AI_KEY" },
               },
             },
           },
@@ -59,7 +81,7 @@ try {
     provider: "openai",
     model: "gpt-4.1",
     initializeTimeoutMs: 60000,
-    env: { ...process.env, ENJIU_PI_AI_KEY: "fixture" },
+    env: { ...process.env, STEPLUME_PI_AI_KEY: "fixture" },
   });
   try {
     await piAi.start();

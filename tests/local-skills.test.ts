@@ -8,7 +8,7 @@ import { createLocalSkills } from "../packages/local-skills";
 import { createExpertService } from "../packages/custom-experts";
 
 test("独立技能导入、安装、版本、专家引用、停用与真实卸载", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skills-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skills-"));
   try {
     const library = createLocalSkills(join(root, "skills"));
     const imported = library.importPackage(resolve("samples/skills/quote-delivery.skill.json"));
@@ -67,7 +67,7 @@ test("独立技能导入、安装、版本、专家引用、停用与真实卸�
 });
 
 test("技能名称不能与已安装技能或其他草稿重复", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-names-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-names-"));
   try {
     const library = createLocalSkills(join(root, "skills"));
     const first = library.importPackage(resolve("samples/skills/quote-delivery.skill.json"));
@@ -102,7 +102,7 @@ test("技能名称不能与已安装技能或其他草稿重复", async () => {
 });
 
 test("技能创建草稿可以主动放弃并清理", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-discard-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-discard-"));
   try {
     const library = createLocalSkills(join(root, "skills"));
     const draft = library.createDraft();
@@ -117,7 +117,7 @@ test("技能创建草稿可以主动放弃并清理", async () => {
 });
 
 test("目录导入保全本地样例，伪造的越界资源不会留下草稿", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-import-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-import-"));
   try {
     const library = createLocalSkills(join(root, "skills"));
     await mkdir(join(root, "resources"));

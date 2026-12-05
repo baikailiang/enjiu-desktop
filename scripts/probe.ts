@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { harness } from "../packages/agent-engine/adapter";
 import { listenTools } from "../packages/agent-engine/broker";
-const home = await mkdtemp(join(tmpdir(), "恩久 SDK ")),
+const home = await mkdtemp(join(tmpdir(), "Steplume SDK ")),
   session = crypto.randomUUID();
 const broker = await listenTools(async () => {
   throw Error("探针不执行业务工具");

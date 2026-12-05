@@ -9,6 +9,8 @@ playwright-report/
 release-skills/
 dist/
 out/
+# electron-builder 自定义输出目录（STEPLUME_OUTPUT_DIR=release-0.2.2 这类）
+release-0.*/
 
 # 逆向分析本地工作区（体积大，不入库）
 .rea-analysis/
@@ -18,7 +20,11 @@ rea-workspace/
 # 工具本地数据
 .workbuddy/
 
+# 本地联调启动脚本（含本机绝对路径）
+dev-local.ps1
+
 # 密钥与本地配置
+/.memorycore-runtime*/
 .env
 .env.*
 !.env.example

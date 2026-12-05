@@ -1,3 +1,19 @@
+export const projectIcons = ["folder", "briefcase", "book", "note", "chart", "grid", "star", "tag", "heart", "flag", "globe", "spark", "rocket", "bulb"] as const;
+export const projectColors = ["#49856b", "#449f77", "#236eca", "#b8700f", "#c4484e", "#bb4f84", "#725bd3", "#9c7800", "#bd5924", "#228d87", "#3585b8", "#657285", "#8664a4", "#547a72"] as const;
+export type ProjectIcon = (typeof projectIcons)[number];
+export type ProjectColor = (typeof projectColors)[number];
+
+export interface ProjectDetails {
+  name: string;
+  icon: ProjectIcon;
+  color: ProjectColor;
+}
+export interface ProjectRootPick {
+  token: string;
+  name: string;
+  path: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -5,6 +21,8 @@ export interface Project {
   folders: { id: string; path: string }[];
   status: "active" | "archived" | "removed";
   updated: number;
+  icon?: ProjectIcon;
+  color?: ProjectColor;
 }
 export interface ProjectArtifact {
   id: string;
@@ -22,6 +40,10 @@ export interface StorageUsage {
 }
 export interface ProjectApi {
   create(name: string): Promise<Project | undefined>;
+  pickRoot(): Promise<ProjectRootPick | undefined>;
+  save(details: ProjectDetails, rootToken?: string, projectId?: string, folderTokens?: string[]): Promise<Project>;
+  renameTask(session: string, title: string): Promise<void>;
+  deleteTask(session: string): Promise<void>;
   change(
     id: string,
     action:

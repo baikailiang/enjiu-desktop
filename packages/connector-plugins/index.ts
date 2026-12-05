@@ -32,6 +32,8 @@ export interface ConnectorPlugin {
   auth: ConnectorAuth;
   injections: ConnectorInjection[];
   skills: string[];
+  allowedTools?: string[];
+  scheduledReadOnly?: boolean;
 }
 
 export interface ConnectorPluginOptions {
@@ -147,10 +149,18 @@ export function parseConnectorPlugin(files: {
   const server = Object.values(servers)[0];
   if (!server) throw Error("连接器没有 MCP 服务");
   const row = object(server, "MCP 服务");
-  if (row.type !== undefined && row.type !== "streamable-http")
-    throw Error("暂只支持 streamable-http MCP");
+  if (row.type !== undefined && row.type !== "streamable-http" && row.type !== "http")
+    throw Error("这个连接器使用的 MCP 连接方式暂不支持，请联系连接器提供方更新后再安装");
+  const allowedTools = meta.allowedTools;
+  if (allowedTools !== undefined && (!Array.isArray(allowedTools) || !allowedTools.length ||
+      allowedTools.length > 50 || allowedTools.some(tool => typeof tool !== "string" || !/^[\w.-]{1,100}$/.test(tool))))
+    throw Error("连接器工具白名单无效");
+  if (meta.scheduledReadOnly === true && !allowedTools)
+    throw Error("定时连接器必须声明只读工具白名单");
   return {
     slug: name,
+    allowedTools: allowedTools ? [...new Set(allowedTools as string[])] : undefined,
+    scheduledReadOnly: meta.scheduledReadOnly === true,
     name,
     displayName: typeof meta.displayName === "string" && meta.displayName.trim()
       ? meta.displayName.trim().slice(0, 120)

@@ -9,7 +9,7 @@ import type { ExpertService } from "../packages/custom-experts";
 import type { ExpertMarketRegistry } from "../packages/expert-market";
 
 test("远程技能配置会过滤 disabled 并标记 approval", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-policy-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-policy-"));
   try {
     for (const [slug, name] of [
       ["blocked-skill", "被停用技能"],

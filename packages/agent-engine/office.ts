@@ -2,9 +2,9 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { readFile } from "node:fs/promises";
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
-import { openMaterial } from "./files";
-export async function readWorkbook(root: string, path: string) {
-  const file = await openMaterial(root, path, /\.xlsx$/i);
+import { openMaterial, type MaterialRead } from "./files";
+export async function readWorkbook(root: string, path: string, beforeRead?: MaterialRead) {
+  const file = await openMaterial(root, path, /\.xlsx$/i, beforeRead);
   let bytes: Buffer;
   try {
     const stat = await file.stat();

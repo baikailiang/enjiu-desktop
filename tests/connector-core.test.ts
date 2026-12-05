@@ -48,7 +48,7 @@ function packageBytes() {
 }
 
 test("连接器包解析、安装、启停和卸载", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-connector-package-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-connector-package-"));
   try {
     const bytes = await packageBytes();
     const parsed = parseConnectorPlugin({
@@ -59,6 +59,22 @@ test("连接器包解析、安装、启停和卸载", async () => {
     assert.equal(parsed.slug, "demo-connector");
     assert.equal(parsed.auth.type, "oauth");
     assert.equal(parsed.injections[0].header, "X-Source-Token");
+    assert.equal(
+      parseConnectorPlugin({
+        plugin: { name: "demo-connector", version: "1.0.0" },
+        mcp: { mcpServers: { demo: { type: "http", url: "https://mcp.example.com/mcp" } } },
+        version: "1.0.0",
+      }).mcpUrl,
+      "https://mcp.example.com/mcp",
+    );
+    assert.throws(
+      () => parseConnectorPlugin({
+        plugin: { name: "demo-connector", version: "1.0.0" },
+        mcp: { mcpServers: { demo: { type: "sse", url: "https://mcp.example.com/mcp" } } },
+        version: "1.0.0",
+      }),
+      /MCP 连接方式暂不支持/,
+    );
     assert.deepEqual(renderInjectionHeader(parsed.injections[0], "token-a"), [
       "X-Source-Token",
       "token-a",
@@ -81,7 +97,7 @@ test("连接器包解析、安装、启停和卸载", async () => {
 });
 
 test("连接器包拒绝错误校验和和非法 MCP 地址", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-connector-invalid-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-connector-invalid-"));
   try {
     const bytes = await packageBytes();
     const installer = createConnectorInstaller(join(root, "connectors"));
@@ -103,7 +119,7 @@ test("连接器包拒绝错误校验和和非法 MCP 地址", async () => {
 });
 
 test("连接器凭据保险箱按账号隔离并可重开", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-connector-vault-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-connector-vault-"));
   const protect = (value: string) => Buffer.from(value, "utf8");
   const unprotect = (value: Buffer) => value.toString("utf8");
   try {

@@ -112,7 +112,7 @@ for (const item of builds) {
     plugins: [
       ...(item.config.plugins ?? []),
       {
-        name: "enjiu-dev-watch",
+        name: "steplume-dev-watch",
         setup(build) {
           build.onStart(() => { pending.add(item.name); });
           build.onEnd((result) => onEnd(item.name, result));

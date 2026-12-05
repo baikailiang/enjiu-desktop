@@ -2,12 +2,10 @@ import type { ConnectorInfo, TaskMode } from "../contracts";
 import { catalog } from "../dsh-tools/catalog";
 
 export const connectors: ConnectorInfo[] = [
-  { id: "github", name: "GitHub", system: "GitHub", description: "读取本轮授权的 GitHub 资料",
-    scope: "只读", kind: "oauth", bound: false, available: false },
   {
     id: "enterprise-knowledge",
     name: "企业知识库",
-    system: "恩久知识库",
+    system: "Steplume 知识库",
     description: "按登录用户检索发布至知识广场的成功导入文档。",
     scope: "只读 · 当前账号可见范围",
     kind: "enterprise",
@@ -26,7 +24,13 @@ export const connectors: ConnectorInfo[] = [
   },
 ];
 
-const fileTools = new Set(["list_materials", "read_text", "read_excel"]);
+const fileTools = new Set([
+  "list_materials",
+  "read_text",
+  "read_excel",
+  "search_materials",
+  "transform_table",
+]);
 const knowledgeTools = new Set([
   "knowledge_search",
   "search_rules",
@@ -41,14 +45,23 @@ const webTools = new Set([
   "web_wait_for_user",
   "web_close",
 ]);
-const reportTools = new Set(["create_report", "create_word_report"]);
+const reportTools = new Set([
+  "create_report",
+  "create_word_report",
+  "create_excel_report",
+  "create_csv_report",
+  "create_pdf_report",
+  "create_pptx_report",
+]);
 const nonGlobalTools = new Set([
+  "task_command",
+  "task_file",
   "expert_draft_get",
   "expert_draft_question",
   "expert_draft_patch",
   "plaza_read_document",
-  "github_list_repositories",
-  "github_read_document",
+  "media_search",
+  "media_read",
   "load_skill",
   "find_skills",
   "read_skill_resource",
@@ -76,7 +89,7 @@ export function resolveTaskTools(options: {
   managedOutput?: boolean;
   mode: TaskMode;
   enterpriseAvailable: boolean;
-  managedConnector?: boolean;
+  browserAccess?: boolean;
   managedTools?: string[];
   custom?: boolean;
   packageSkills?: Record<string, string[]>;
@@ -88,8 +101,6 @@ export function resolveTaskTools(options: {
   for (const id of selectedConnectors) {
     const connector = connectorById(id);
     if (!connector) throw Error("连接器不存在：" + id);
-    if (connector.kind === "oauth" && !options.managedConnector)
-      throw Error("请重新选择已授权的 " + connector.name + " 连接器");
     if (id === "enterprise-knowledge" && !options.enterpriseAvailable)
       throw Error("企业知识库尚未连接，请先在连接设置中完成企业连接");
     if (id === "web-sites" && !globalToolNames.some((tool) => webTools.has(tool)))
@@ -97,8 +108,10 @@ export function resolveTaskTools(options: {
   }
   if (!selectedConnectors.includes("enterprise-knowledge"))
     for (const tool of knowledgeTools) allowed.delete(tool);
-  if (!selectedConnectors.includes("web-sites"))
-    for (const tool of webTools) allowed.delete(tool);
+  if (!selectedConnectors.includes("web-sites")) {
+    for (const tool of webTools)
+      if (!options.browserAccess || tool === "web_type") allowed.delete(tool);
+  }
   if (!options.bases) for (const tool of knowledgeTools) allowed.delete(tool);
   if (!options.hasWorkspace || !options.fileAccess)
     for (const tool of fileTools) allowed.delete(tool);

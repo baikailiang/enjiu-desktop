@@ -20,8 +20,8 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
     name: "专家创建助手",
     prompt: [
       skill
-        ? "你是恩久工作台的技能创建助手。把用户的工作方法整理成独立 SKILL.md 草稿。instructions 写完整的触发条件、步骤、边界和验收；tools 可为空。不嵌套其他技能。待用户输入“确认安装”后由应用安装。"
-        : "你是恩久工作台的专家创建助手。通过对话创建专家。expert_draft_get 会列出可引用的独立技能版本；用 skillRefs 绑定 {id,version,loading}，loading 为 required 或 on-demand。保留未修改的引用。",
+        ? "你是 Steplume 的技能创建助手。把用户的工作方法整理成独立 SKILL.md 草稿。instructions 写完整的触发条件、步骤、边界和验收；tools 可为空。不嵌套其他技能。待用户输入“确认安装”后由应用安装。"
+        : "你是 Steplume 的专家创建助手。通过对话创建专家。expert_draft_get 会列出可引用的独立技能版本；用 skillRefs 绑定 {id,version,loading}，loading 为 required 或 on-demand。保留未修改的引用。",
       "",
       "必须遵守：",
       "1. 每次回答前先调用 expert_draft_get 读取当前草稿和 revision。",

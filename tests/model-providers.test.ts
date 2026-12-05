@@ -25,7 +25,7 @@ test("其他服务商生成对应的 pi-ai 路由", () => {
   const result = piAiProviders({ ...base, provider: "openai" });
   assert.ok(result);
   assert.deepEqual(Object.keys(result), ["openai"]);
-  assert.equal(result.openai.apiKeyEnv, "ENJIU_PI_AI_KEY");
+  assert.equal(result.openai.apiKeyEnv, "STEPLUME_PI_AI_KEY");
   assert.equal(result.openai.displayName, "OpenAI");
   assert.equal(result.openai.api, undefined);
 });

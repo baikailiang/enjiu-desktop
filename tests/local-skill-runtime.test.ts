@@ -10,7 +10,7 @@ import type { AgentSpec } from "../packages/agent-engine/agents";
 import { createLocalSkills, skillKey } from "../packages/local-skills";
 
 test("真实 DSH 只在调用后收到按需技能正文，停用后历史会话也不能加载", { timeout: 90000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-engine-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-engine-"));
   const library = createLocalSkills(join(root, "skills"));
   function install(name: string, instructions: string) {
     const draft = library.createDraft({ patch: { name, description: "交期复核", instructions }, resources: [] });

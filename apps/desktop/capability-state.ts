@@ -145,6 +145,10 @@ export function createCapabilityState(
           installed: true,
           source: entry.source,
           version: entry.version,
+          // 市场技能需要用 slug 关联市场条目、安装版本和卸载入口；内置/项目技能没有包操作
+          ...(entry.source === "market"
+            ? { packageId: entry.marketSlug ?? entry.sourceId }
+            : {}),
         })),
       ],
       connectors: (managedConnectors ? [] : connectors.filter((connector) => connector.kind !== "oauth")).map((connector) => ({

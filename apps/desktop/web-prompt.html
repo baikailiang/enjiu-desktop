@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>网页助手</title>
@@ -12,7 +12,7 @@
   </head>
   <body>
     <main>
-      <p class="brand">恩久 · 网页助手</p>
+      <p class="brand">Steplume · 网页助手</p>
       <h1 id="title">登录网站</h1>
       <p class="site">凭据接收地址 <strong id="origin"></strong></p>
       <p class="muted" id="pageOrigin"></p>
@@ -29,6 +29,7 @@
       <section id="takeover" hidden>
         <p id="reason"></p>
         <p class="warning">完成后点击继续，助手会在同一个浏览器会话中接着查询。</p>
+        <p class="error" id="takeoverError" role="alert" hidden></p>
         <div class="actions">
           <button type="button" id="takeoverCancel">取消</button>
           <button class="primary" id="continue">完成验证，继续</button>

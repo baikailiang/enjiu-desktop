@@ -1,20 +1,31 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
-  ScheduleDraft, ScheduleOptions, SchedulePlan, ScheduleRun, ScheduleRunState,
-  ScheduleSnapshot, ScheduleTemplate, ScheduleTrigger,
+  ScheduleDraft, ScheduleOptions, SchedulePlan, ScheduleRun, ScheduleRunQuery, ScheduleRunState, ScheduleRunStats,
+  ScheduleSnapshot, ScheduleTemplate, ScheduleTrigger, ScheduleView,
 } from "../contracts/schedule";
 import type { Start } from "../contracts";
 import { beijingDate, nextScheduleAt, validScheduleDates } from "./schedule-time";
 
 const defaults: ScheduleOptions = { notify: true, confirm: false, retries: 1, failurePause: false, retention: 12, intensity: "deep" };
 const terminal = new Set(["failed", "cancelled", "interrupted", "completed"]);
+const interruptedMessage = "工作台已退出，请核对输入与授权后重试";
+const exhaustedInterrupted = "执行次数已用完，最后一次执行中断，可在执行记录中重试";
+const exhaustedCancelled = "执行次数已用完，最后一次执行已停止";
 const minute = 60_000;
 const txt = (value: unknown, limit: number) => typeof value === "string" ? value.trim().slice(0, limit) : "";
 
 type PlanRow = { id: string; owner: string; revision: number; body: string; state: SchedulePlan["state"] | "deleted"; next_at: number | null; count: number; failures: number; reason: string | null; expiry_notified: number };
 type RunRow = { id: string; plan_id: string; revision: number; body: string; trigger: ScheduleTrigger; status: ScheduleRunState | "starting"; planned_at: number; ready_at: number; started_at: number | null; finished_at: number | null; run_id: string | null; session: string | null; result: string | null; retry_of: string | null; attempt: number; unread: number; deleted?: number };
 type EngineRun = { id: string; session: string; status: string; result: string };
+
+export interface ScheduleArtifactRun {
+  id: string;
+  planId: string;
+  planName: string;
+  startedAt: number;
+  trigger: ScheduleTrigger;
+}
 
 export class ScheduleAuthorizationError extends Error {}
 
@@ -29,25 +40,30 @@ function validateOptions(value: ScheduleOptions) {
 function validateDraft(input: ScheduleDraft) {
   if (!input || !Array.isArray(input.skills) || input.skills.length > 24 ||
       input.skills.some((item) => typeof item !== "string" || !item || item.length > 240) ||
-      !Array.isArray(input.documents) || input.documents.length > 8 ||
       !Array.isArray(input.weekdays) || !Array.isArray(input.semesterStarts) || input.semesterStarts.length > 16)
     throw Error("定时工作配置无效");
-  if (!txt(input.name, 60) || !txt(input.prompt, 8000) || !txt(input.expertId, 128))
-    throw Error("请填写名称、指令并选择专家");
+  if (!txt(input.name, 60) || !txt(input.prompt, 8000))
+    throw Error("请填写名称和指令");
   if (input.name.trim().length > 60 || input.prompt.trim().length > 8000)
     throw Error("名称最多 60 字，指令最多 8000 字");
   if (input.workspace !== undefined && (typeof input.workspace !== "string" || input.workspace.length > 128))
     throw Error("本地资料文件夹无效");
+  if (input.files !== undefined &&
+      (!Array.isArray(input.files) || input.files.length > 20 ||
+       input.files.some((file) => !file || typeof file.name !== "string" || typeof file.path !== "string" ||
+         !file.name || !file.path || file.name.length > 255 || file.path.length > 1024)))
+    throw Error("定时工作资料文件无效");
+  if (input.connectorSelections !== undefined &&
+      (!Array.isArray(input.connectorSelections) || input.connectorSelections.length > 8 ||
+       input.connectorSelections.some(item => !item || typeof item.slug !== "string" || !/^[a-z][a-z0-9-]{2,48}$/.test(item.slug) ||
+          typeof item.version !== "string" || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(item.version) ||
+          !Array.isArray(item.tools) || item.tools.length > 50 ||
+          item.tools.some((tool: unknown) => typeof tool !== "string" || !/^[\w.-]{1,100}$/.test(tool))) ||
+       new Set(input.connectorSelections.map(item => item.slug)).size !== input.connectorSelections.length))
+    throw Error("请明确选择连接器版本和所需工具");
   if (input.options) validateOptions(input.options);
-  if (typeof input.browseConnector !== "boolean" || typeof input.remind !== "boolean") throw Error("计划选项无效");
-  if (input.browseConnector || input.documents.length) {
-    if (!input.connectorBinding || !/^[a-f0-9-]{36}$/.test(input.connectorBinding)) throw Error("请选择已授权的连接器");
-    if (input.documents.some((item) => !item || item.bindingId !== input.connectorBinding ||
-        !txt(item.repository, 140) || !txt(item.path, 512) || !/^[0-9a-f]{40}$/.test(item.version) ||
-        typeof item.ref !== "string" || item.ref.length < 20 || item.ref.length > 2400))
-      throw Error("外部资料引用无效，请重新选择");
-  }
-  const draft = { ...input, name: txt(input.name, 60), prompt: txt(input.prompt, 8000),
+  if (typeof input.remind !== "boolean") throw Error("计划选项无效");
+  const draft = { ...input, expertId: txt(input.expertId, 128), name: txt(input.name, 60), prompt: txt(input.prompt, 8000),
     skills: [...new Set(input.skills)], weekdays: [...new Set(input.weekdays)].sort((a, b) => a - b) };
   validScheduleDates(draft);
   return draft;
@@ -61,7 +77,11 @@ export function createScheduleService(options: {
   owner: () => string | undefined;
   busy: () => boolean;
   validate: (draft: ScheduleDraft) => void;
-  start: (input: Start, intensity: ScheduleOptions["intensity"]) => Promise<string>;
+  start: (
+    input: Start,
+    intensity: ScheduleOptions["intensity"],
+    context?: { plannedAt?: number; trigger?: string },
+  ) => Promise<string>;
   cancel: (id: string) => Promise<void>;
   changed?: () => void;
   publishArtifacts?: (engineId: string) => void;
@@ -89,12 +109,15 @@ export function createScheduleService(options: {
     );
     CREATE INDEX IF NOT EXISTS schedule_run_status ON schedule_runs(status,ready_at);
     CREATE INDEX IF NOT EXISTS schedule_run_plan ON schedule_runs(plan_id,planned_at);
+    CREATE INDEX IF NOT EXISTS schedule_run_time ON schedule_runs(planned_at,id);
     CREATE TABLE IF NOT EXISTS schedule_defaults(owner TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS schedule_templates(id TEXT PRIMARY KEY, owner TEXT NOT NULL, body TEXT NOT NULL);
   `);
 
   if (!db.prepare("PRAGMA table_info(schedule_plans)").all().some((column) => column.name === "expiry_notified"))
     db.exec("ALTER TABLE schedule_plans ADD COLUMN expiry_notified INTEGER NOT NULL DEFAULT 0");
+  db.prepare("UPDATE schedule_runs SET status='interrupted',result=?,finished_at=? WHERE status='queued'")
+    .run(interruptedMessage, now());
 
   function tx<T>(callback: () => T) {
     db.exec("BEGIN IMMEDIATE");
@@ -155,16 +178,133 @@ export function createScheduleService(options: {
       runId: row.run_id ?? undefined, session: row.session ?? undefined, result: row.result ?? undefined,
       retryOf: row.retry_of ?? undefined, attempt: row.attempt, unread: Boolean(row.unread), deletedPlan: Boolean(row.deleted) };
   }
+  const pageLimit = 100, pageDefault = 50;
+  function weekStart(stamp: number) {
+    const [year, month, date] = beijingDate(stamp).split("-").map(Number);
+    const midnight = Date.UTC(year, month - 1, date);
+    return midnight - ((new Date(midnight).getUTCDay() + 6) % 7) * 86_400_000 - 8 * 3_600_000;
+  }
+  function scopedPlanIds(projectId?: string) {
+    if (!projectId) return undefined;
+    return allPlans().filter((row) => parseDraft(row).projectId === projectId).map((row) => row.id);
+  }
+  function runScope(query: ScheduleRunQuery, ids: string[] | undefined) {
+    if (ids && !ids.length) return undefined;
+    const clauses = ["(p.owner='' OR p.owner=?)"];
+    const params: (string | number)[] = [owner()];
+    if (ids) {
+      clauses.push("r.plan_id IN (" + ids.map(() => "?").join(",") + ")");
+      params.push(...ids);
+    }
+    if (query.filter === "completed") clauses.push("r.status='completed'");
+    else if (query.filter === "review") clauses.push("r.status='review'");
+    else if (query.filter === "failed") clauses.push("r.status IN ('failed','authorization','interrupted')");
+    else if (query.filter === "unread") clauses.push("r.unread=1");
+    if (Number.isFinite(query.rangeDays) && Number(query.rangeDays) > 0) {
+      clauses.push("r.planned_at >= ?");
+      params.push(now() - Number(query.rangeDays) * 86_400_000);
+    }
+    return { where: clauses.join(" AND "), params };
+  }
+  function runStats(ids: string[] | undefined): ScheduleRunStats {
+    if (ids && !ids.length)
+      return { weekTotal: 0, weekCompleted: 0, weekFinished: 0, pending: 0, unread: 0, reviewByPlan: {} };
+    const start = weekStart(now());
+    const base = "FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id WHERE (p.owner='' OR p.owner=?)";
+    const scope = ids ? " AND r.plan_id IN (" + ids.map(() => "?").join(",") + ")" : "";
+    const params = ids ? [owner(), ...ids] : [owner()];
+    const row = db.prepare(`SELECT
+      SUM(CASE WHEN r.planned_at >= ? THEN 1 ELSE 0 END) AS week_total,
+      SUM(CASE WHEN r.planned_at >= ? AND r.status='completed' THEN 1 ELSE 0 END) AS week_completed,
+      SUM(CASE WHEN r.planned_at >= ? AND r.status NOT IN ('queued','starting','running') THEN 1 ELSE 0 END) AS week_finished,
+      SUM(CASE WHEN r.status='review' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN r.unread=1 THEN 1 ELSE 0 END) AS unread
+      ${base}${scope}`).get(start, start, start, ...params) as Record<string, number | null> | undefined;
+    const reviewByPlan: Record<string, number> = {};
+    for (const entry of db.prepare(`SELECT r.plan_id AS id, COUNT(*) AS count ${base}${scope} AND r.status='review'
+      GROUP BY r.plan_id`).all(...params) as unknown as { id: string; count: number }[]) reviewByPlan[entry.id] = entry.count;
+    return {
+      weekTotal: Number(row?.week_total ?? 0), weekCompleted: Number(row?.week_completed ?? 0),
+      weekFinished: Number(row?.week_finished ?? 0), pending: Number(row?.pending ?? 0),
+      unread: Number(row?.unread ?? 0), reviewByPlan,
+    };
+  }
+  function latestRuns(ids: string[] | undefined) {
+    if (ids && !ids.length) return [];
+    const scope = ids ? " AND r.plan_id IN (" + ids.map(() => "?").join(",") + ")" : "";
+    const params = ids ? [owner(), ...ids] : [owner()];
+    return (db.prepare(`SELECT * FROM (
+      SELECT r.*, p.state='deleted' AS deleted,
+        ROW_NUMBER() OVER (PARTITION BY r.plan_id ORDER BY r.planned_at DESC, r.id DESC) AS rn
+      FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE (p.owner='' OR p.owner=?)${scope}
+    ) WHERE rn=1`).all(...params) as unknown as RunRow[]).map(toRun);
+  }
+  function pageRuns(query: ScheduleRunQuery, ids: string[] | undefined) {
+    const limit = Math.min(Math.max(Math.trunc(Number(query.limit) || pageDefault), 1), pageLimit);
+    const base = runScope(query, ids);
+    if (!base) return { runs: [] as ScheduleRun[], nextCursor: undefined, total: 0 };
+    const total = Number((db.prepare(`SELECT COUNT(*) AS count FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE ${base.where}`).get(...base.params) as { count?: number } | undefined)?.count ?? 0);
+    const clauses = [base.where];
+    const params = [...base.params];
+    const cursor = query.cursor;
+    if (cursor && Number.isFinite(cursor.plannedAt) && typeof cursor.id === "string" && cursor.id) {
+      clauses.push("(r.planned_at < ? OR (r.planned_at = ? AND r.id < ?))");
+      params.push(cursor.plannedAt, cursor.plannedAt, cursor.id);
+    }
+    const rows = db.prepare(`SELECT r.*, p.state='deleted' AS deleted FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE ${clauses.join(" AND ")} ORDER BY r.planned_at DESC, r.id DESC LIMIT ?`)
+      .all(...params, limit + 1) as unknown as RunRow[];
+    const page = rows.slice(0, limit), last = page.at(-1);
+    return {
+      runs: page.map(toRun),
+      nextCursor: rows.length > limit && last ? { plannedAt: last.planned_at, id: last.id } : undefined,
+      total,
+    };
+  }
+  function view(query: ScheduleRunQuery = {}): ScheduleView {
+    const rows = allPlans();
+    const scoped = query.projectId ? rows.filter((row) => parseDraft(row).projectId === query.projectId) : rows;
+    const ids = query.projectId ? scoped.map((row) => row.id) : undefined;
+    const page = pageRuns(query, ids);
+    return {
+      plans: scoped.map((row) => ({
+        id: row.id, revision: row.revision, draft: parseDraft(row),
+        state: row.state as SchedulePlan["state"], nextAt: row.next_at ?? undefined,
+        count: row.count, reason: row.reason ?? undefined,
+      })),
+      latest: latestRuns(ids), runs: page.runs, stats: runStats(ids),
+      nextCursor: page.nextCursor, total: page.total, defaults: prefs(),
+    };
+  }
+  function runsForPlan(id: string, limit = 6) {
+    plan(id);
+    const runs = (db.prepare(`SELECT r.*, p.state='deleted' AS deleted FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE r.plan_id=? ORDER BY r.planned_at DESC, r.id DESC LIMIT ?`)
+      .all(id, Math.min(Math.max(Math.trunc(limit) || 6, 1), 50)) as unknown as RunRow[]).map(toRun);
+    const total = Number((db.prepare("SELECT COUNT(*) AS count FROM schedule_runs WHERE plan_id=?").get(id) as { count?: number } | undefined)?.count ?? 0);
+    return { runs, total };
+  }
+  function runById(id: string) {
+    return toRun(run(id));
+  }
+  function exportRuns(query: ScheduleRunQuery) {
+    const scope = runScope(query, scopedPlanIds(query.projectId));
+    if (!scope) return [];
+    return (db.prepare(`SELECT r.*, p.state='deleted' AS deleted FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE ${scope.where} ORDER BY r.planned_at DESC, r.id DESC`).all(...scope.params) as unknown as RunRow[]).map(toRun);
+  }
   function save(input: ScheduleDraft, id?: string, revision?: number, paused = false) {
     const draft = validateDraft(input);
     options.validate(draft);
     const stamp = now(), current = owner();
-    if ((draft.browseConnector || draft.documents.length) && !current) throw Error("请登录恩久账号后保存连接器计划");
+    if (draft.connectorSelections?.length && !current) throw Error("请登录 Steplume 账号后保存连接器计划");
     const saved = tx(() => {
       const prior = id ? plan(id) : undefined;
       if (prior && prior.revision !== revision) throw Error("计划已更新，请重新打开后修改");
       if (prior?.state === "ended") throw Error("已结束的计划可以另存为新计划");
-      if (prior && !prior.owner && current && (draft.browseConnector || draft.documents.length))
+      if (prior && !prior.owner && current && draft.connectorSelections?.length)
         db.prepare("UPDATE schedule_plans SET owner=? WHERE id=?").run(current, prior.id);
       const state = prior?.state === "paused" || paused ? "paused" : "active";
       const at = nextScheduleAt(draft, stamp, prior?.count ?? 0);
@@ -196,11 +336,34 @@ export function createScheduleService(options: {
         stopQueued(id, "计划已暂停");
         return;
       }
-      if (pendingCount(id) >= 3) throw Error("请先处理至少一份待确认产出");
-      const next = nextScheduleAt(parseDraft(row), now(), row.count);
-      db.prepare("UPDATE schedule_plans SET state=?,next_at=?,failures=0,reason=NULL WHERE id=?")
-        .run(next === undefined ? "ended" : "active", next ?? null, id);
+      const pending = pendingCount(id);
+      if (pending >= 3) {
+        const reason = row.reason?.trim();
+        throw Error(reason && reason !== "已暂停" && reason !== "有 3 份产出待确认"
+          ? `${reason}。另有 ${pending} 份产出待确认，请先处理后启用`
+          : "请先处理至少一份待确认产出");
+      }
+      const draft = parseDraft(row);
+      options.validate(draft);
+      const next = nextScheduleAt(draft, now(), row.count);
+      if (next === undefined)
+        throw Error(draft.validity === "count" && row.count >= draft.limit!
+          ? `该计划的 ${draft.limit} 次执行已用完，请提高执行次数后再启用`
+          : "该计划已没有下一次执行时间，请修改有效期或执行时间后再启用");
+      db.prepare("UPDATE schedule_plans SET state='active',next_at=?,failures=0,reason=NULL WHERE id=?")
+        .run(next, id);
     });
+    changed();
+  }
+  async function end(id: string) {
+    const active = tx(() => {
+      const row = plan(id);
+      if (row.state === "ended") throw Error("该计划已结束");
+      stopQueued(id, "计划已结束");
+      db.prepare("UPDATE schedule_plans SET state='ended',next_at=NULL,reason=? WHERE id=?").run("已手动结束", id);
+      return db.prepare("SELECT run_id FROM schedule_runs WHERE plan_id=? AND status='running'").get(id)?.run_id;
+    });
+    if (typeof active === "string") await options.cancel(active);
     changed();
   }
   async function remove(id: string, discard: boolean) {
@@ -217,7 +380,7 @@ export function createScheduleService(options: {
   function saveTemplate(id: string) {
     const draft = parseDraft(plan(id));
     const template: ScheduleTemplate = { id: randomUUID(), name: draft.name, description: draft.prompt, category: "我的", personal: true,
-      draft: { ...draft, connectorBinding: undefined, browseConnector: false, documents: [] } };
+      draft: { ...draft, connectorSelections: undefined } };
     db.prepare("INSERT INTO schedule_templates VALUES (?,?,?)").run(template.id, owner(), JSON.stringify(template));
     changed();
   }
@@ -234,8 +397,8 @@ export function createScheduleService(options: {
   function takeOccurrence(row: PlanRow, trigger: ScheduleTrigger, stamp: number, at: number) {
     const count = row.count + 1;
     const next = nextScheduleAt(parseDraft(row), stamp, count);
-    db.prepare("UPDATE schedule_plans SET next_at=?,state=?,count=? WHERE id=?")
-      .run(next ?? null, next === undefined ? "ended" : "active", count, row.id);
+    db.prepare("UPDATE schedule_plans SET next_at=?,state='active',count=? WHERE id=?")
+      .run(next ?? null, count, row.id);
     return enqueue(row, trigger, at);
   }
   function pendingCount(id: string) {
@@ -254,8 +417,11 @@ export function createScheduleService(options: {
       const count = row.count + 1;
       const d = parseDraft(row);
       const ended = d.frequency === "once" || (d.validity === "count" && count >= d.limit!);
-      db.prepare("UPDATE schedule_plans SET count=?,state=?, next_at=? WHERE id=?")
-        .run(count, ended ? "ended" : row.state, ended ? null : row.next_at, row.id);
+      if (ended)
+        db.prepare("UPDATE schedule_plans SET count=?,state='ended',next_at=NULL,reason=? WHERE id=?")
+          .run(count, d.frequency === "once" ? "已手动执行，仅执行一次的计划已结束" : "已手动执行，执行次数已用完", row.id);
+      else
+        db.prepare("UPDATE schedule_plans SET count=?,next_at=? WHERE id=?").run(count, row.next_at, row.id);
       return enqueue(row, "manual", at);
     });
     changed();
@@ -264,9 +430,10 @@ export function createScheduleService(options: {
   function retry(id: string) {
     const result = tx(() => {
       const entry = run(id), row = plan(entry.plan_id);
-      if (!["failed", "authorization"].includes(entry.status) || busyPlan(row.id) || pendingCount(row.id) >= 3)
+      if (!["failed", "authorization", "interrupted"].includes(entry.status) || busyPlan(row.id) || pendingCount(row.id) >= 3)
         throw Error("这次执行暂不可重试");
-      return enqueue(row, "retry", now(), entry);
+      const source = entry.status === "interrupted" ? { ...row, body: entry.body, revision: entry.revision } : row;
+      return enqueue(source, "retry", now(), entry);
     });
     changed();
     return result;
@@ -295,6 +462,28 @@ export function createScheduleService(options: {
     const entry = recordForEngine(engineId);
     return !entry || entry.status === "completed";
   }
+  function artifactRuns(engineIds: string[]) {
+    const result = new Map<string, ScheduleArtifactRun | null>();
+    if (!engineIds.length) return result;
+    const current = owner();
+    const rows = db.prepare(`
+      SELECT e.id engineId,r.id,r.plan_id,r.status,r.started_at,r.planned_at,r.trigger,p.owner,
+        COALESCE(NULLIF(json_extract(p.body,'$.name'),''),json_extract(r.body,'$.name'),'定时计划') planName
+      FROM runs e
+      LEFT JOIN schedule_runs registered ON registered.run_id=e.id
+      JOIN schedule_runs r ON r.id=COALESCE(registered.id,e.requestId)
+      JOIN schedule_plans p ON p.id=r.plan_id
+      WHERE e.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(engineIds));
+    for (const row of rows) {
+      result.set(String(row.engineId), row.status === "completed" && (row.owner === "" || row.owner === current)
+        ? {
+          id: String(row.id), planId: String(row.plan_id), planName: String(row.planName),
+          startedAt: Number(row.started_at ?? row.planned_at), trigger: row.trigger as ScheduleTrigger,
+        }
+        : null);
+    }
+    return result;
+  }
   function settle(row: RunRow, state: ScheduleRunState, result: string, session?: string) {
     const draft = parseDraft(row), settings = draft.options ?? defaults;
     const planRow = db.prepare("SELECT * FROM schedule_plans WHERE id=?").get(row.plan_id) as unknown as PlanRow;
@@ -305,6 +494,9 @@ export function createScheduleService(options: {
         .run(state, result.slice(0, 18_000), now(), Number(settings.notify), row.id);
       if (updatePlan && (state === "completed" || state === "review")) {
         db.prepare("UPDATE schedule_plans SET failures=0 WHERE id=?").run(row.plan_id);
+        if (planRow.state === "active" && planRow.next_at === null)
+          db.prepare("UPDATE schedule_plans SET state='ended',reason=? WHERE id=? AND state='active'")
+            .run("已完成", row.plan_id);
       }
       if (updatePlan && state === "review" && pendingCount(row.plan_id) >= 3 && planRow.state === "active") {
         db.prepare("UPDATE schedule_plans SET state='paused',next_at=NULL,reason=? WHERE id=?").run("有 3 份产出待确认", row.plan_id);
@@ -321,8 +513,16 @@ export function createScheduleService(options: {
           if ((settings.failurePause || failures >= 3) && planRow.state === "active") {
             notice = "失败后已暂停";
             db.prepare("UPDATE schedule_plans SET state='paused',next_at=NULL,reason=? WHERE id=?").run(notice, row.plan_id);
+          } else if (planRow.state === "active" && planRow.next_at === null) {
+            db.prepare("UPDATE schedule_plans SET state='ended',reason=? WHERE id=? AND state='active'")
+              .run(result || "执行失败", row.plan_id);
           }
         }
+      }
+      if ((state === "interrupted" || state === "cancelled") && updatePlan &&
+          planRow.state === "active" && planRow.next_at === null) {
+        db.prepare("UPDATE schedule_plans SET state='ended',reason=? WHERE id=? AND state='active'")
+          .run(state === "interrupted" ? exhaustedInterrupted : exhaustedCancelled, row.plan_id);
       }
       if (settings.retention) db.prepare(`UPDATE schedule_runs SET result=NULL WHERE id IN (
         SELECT id FROM schedule_runs WHERE plan_id=? AND status='completed' AND result IS NOT NULL
@@ -332,7 +532,7 @@ export function createScheduleService(options: {
     if (state === "completed" && row.run_id) options.publishArtifacts?.(row.run_id);
     if (settings.notify && state !== "cancelled") {
       notice ??= state === "review" ? "产出待确认" : state === "completed" ? "执行完成" :
-        state === "authorization" ? "授权待恢复" : "执行失败";
+        state === "authorization" ? "授权待恢复" : state === "interrupted" ? "待重试" : "执行失败";
       options.notify?.({ title: notice, text: draft.name, session });
     }
     changed();
@@ -341,25 +541,39 @@ export function createScheduleService(options: {
     const entries = db.prepare("SELECT * FROM schedule_runs WHERE status IN ('starting','running')").all() as unknown as RunRow[];
     for (const row of entries) {
       const actual = db.prepare("SELECT id,session,status,result FROM runs WHERE requestId=?").get(row.id) as unknown as EngineRun | undefined;
-      if (!actual && row.status === "starting") {
-        db.prepare("UPDATE schedule_runs SET status='queued',started_at=NULL WHERE id=?").run(row.id);
-        continue;
-      }
       if (!actual) {
-        settle(row, "failed", "工作台中断，找不到这次运行的执行记录");
+        settle(row, "interrupted", interruptedMessage);
         continue;
       }
       if (row.run_id !== actual.id || row.status !== "running")
         db.prepare("UPDATE schedule_runs SET run_id=?,session=?,status='running' WHERE id=?").run(actual.id, actual.session, row.id);
       if (!terminal.has(actual.status)) continue;
       const authError = db.prepare(`SELECT 1 FROM events WHERE run=? AND type='tool.failed'
-        AND (text LIKE 'github_%授权%' OR text LIKE 'github_%账号%') LIMIT 1`).get(actual.id);
-      const state = authError ? "authorization" : actual.status === "completed"
+        AND (text LIKE 'connector_%授权%' OR text LIKE 'connector_%账号%' OR text LIKE 'connector_% 401%') LIMIT 1`).get(actual.id);
+      const prepareAuthError = db.prepare("SELECT 1 FROM events WHERE run=? AND type='run.authorization_failed' LIMIT 1").get(actual.id);
+      const state = authError || prepareAuthError ? "authorization" : actual.status === "completed"
         ? parseDraft(row).options?.confirm ? "review" : "completed"
-        : actual.status === "cancelled" ? "cancelled" : "failed";
+        : actual.status === "cancelled" ? "cancelled" : actual.status === "interrupted" ? "interrupted" : "failed";
       settle({ ...row, run_id: actual.id }, state,
         authError ? "连接器授权已变化，请重新授权并检查计划绑定" : actual.result, actual.session);
     }
+    // 重启时排队中的重试会被直接标记为中断，不会经过 settle，这里按同一规则收口已用完次数的计划。
+    const orphaned = db.prepare(`SELECT p.id AS id, (
+        SELECT r.status FROM schedule_runs r WHERE r.plan_id=p.id
+        ORDER BY COALESCE(r.finished_at, r.planned_at) DESC, r.id DESC LIMIT 1
+      ) AS latest
+      FROM schedule_plans p
+      WHERE p.state='active' AND p.next_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.plan_id=p.id AND r.status IN ('queued','starting','running'))`)
+      .all() as unknown as { id: string; latest: string | null }[];
+    let ended = false;
+    for (const entry of orphaned) {
+      if (entry.latest !== "interrupted" && entry.latest !== "cancelled") continue;
+      db.prepare("UPDATE schedule_plans SET state='ended',reason=? WHERE id=? AND state='active'")
+        .run(entry.latest === "interrupted" ? exhaustedInterrupted : exhaustedCancelled, entry.id);
+      ended = true;
+    }
+    if (ended) changed();
   }
   function checkValidity(stamp: number) {
     for (const row of allPlans()) {
@@ -411,16 +625,21 @@ export function createScheduleService(options: {
       });
       if (!due) return;
       changed();
-      const d = parseDraft(due);
+      const d = parseDraft(due) as ScheduleDraft & { browseConnector?: boolean; documents?: unknown[] };
       try {
+        if (d.browseConnector || d.documents?.length)
+          throw new ScheduleAuthorizationError("请编辑计划并从连接器市场重新选用连接器");
         options.validate(d);
+        const materialFiles = (d.files ?? []).map((file) => ({ id: "schedule-file:" + randomUUID(), name: file.name, path: file.path }));
         const id = await options.start({
           requestId: due.id, expertId: d.expertId, mode: "do", workspace: d.workspace, ...(d.projectId ? {projectId:d.projectId} : {}),
           prompt: d.prompt, bases: [], skills: d.skills,
-          connectorSelection: d.connectorBinding && (d.browseConnector || d.documents.length) ? {
-            bindingId: d.connectorBinding, browse: d.browseConnector, sources: d.documents.map((value) => value.ref),
-          } : undefined,
-        }, d.options?.intensity ?? "standard");
+          connectorSelections: d.connectorSelections,
+          ...(materialFiles.length ? { materialFiles } : {}),
+        }, d.options?.intensity ?? "standard", {
+          plannedAt: due.planned_at,
+          trigger: due.trigger,
+        });
         const actual = db.prepare("SELECT session FROM runs WHERE id=?").get(id);
         db.prepare("UPDATE schedule_runs SET status='running',run_id=?,session=? WHERE id=?")
           .run(id, String(actual?.session ?? ""), due.id);
@@ -445,7 +664,7 @@ export function createScheduleService(options: {
     return Boolean(db.prepare("SELECT 1 FROM schedule_plans WHERE state='active' LIMIT 1").get() ||
       db.prepare("SELECT 1 FROM schedule_runs WHERE status IN ('queued','starting','running') LIMIT 1").get());
   }
-  return { snapshot, save, pause, remove, runNow, retry, review, markRead, saveDefaults, saveTemplate, tick, hasWork, isScheduled, canExport,
+  return { snapshot, view, runsForPlan, runById, exportRuns, save, pause, end, remove, runNow, retry, review, markRead, saveDefaults, saveTemplate, tick, hasWork, isScheduled, canExport, artifactRuns,
     dispose: () => { disposed = true; } };
 }
 
@@ -453,7 +672,7 @@ export function scheduleRecordsCsv(runs: ScheduleRun[]) {
   const formatter = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Shanghai" });
   const triggers = { scheduled: "定时触发", catchup: "错过补跑", manual: "手动触发", retry: "重试" };
   const states = { queued: "排队中", running: "执行中", completed: "成功", review: "待确认", discarded: "已放弃",
-    failed: "失败", authorization: "授权待恢复", cancelled: "已停止" };
+    failed: "失败", authorization: "授权待恢复", cancelled: "已停止", interrupted: "待重试" };
   const rows = [["计划", "计划时间", "开始时间", "完成时间", "触发", "状态", "摘要"],
     ...runs.map((entry) => [entry.name,
       ...[entry.plannedAt, entry.startedAt, entry.finishedAt].map((at) => at ? formatter.format(at) : ""),

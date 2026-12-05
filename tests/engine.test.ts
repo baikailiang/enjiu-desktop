@@ -27,7 +27,7 @@ test("幂等请求、跨工作区拒绝与唯一终态", () => {
   s.db.close();
 });
 test("中文材料与越界路径", async () => {
-  const root = await mkdtemp(join(tmpdir(), "恩久 材料 "));
+  const root = await mkdtemp(join(tmpdir(), "Steplume 材料 "));
   await writeFile(join(root, "报价.md"), "18 天");
   assert.equal(await material(root, "报价.md"), "18 天");
   for (const p of ["../报价.md", "C:/报价.md", "NUL.txt", "报价.md:其他.txt"])

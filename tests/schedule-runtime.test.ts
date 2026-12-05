@@ -8,7 +8,7 @@ import test from "node:test";
 import { createAgentEngine } from "../packages/agent-engine";
 
 test("真实 DSH 的定时执行可生成本地报告并结束，无需等待交互审批", { timeout: 90_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-scheduled-runtime-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-scheduled-runtime-"));
   let turn = 0;
   const server = createServer(async (request, response) => {
     let raw = "";
@@ -54,7 +54,7 @@ test("真实 DSH 的定时执行可生成本地报告并结束，无需等待交
       config: { baseURL: "http://127.0.0.1:" + address.port },
     }]));
     const id = engine.start({ session, workspace, agentId: spec.id, mode: "do", fileAccess: false, requestId: randomUUID(), prompt: "生成简报", bases: [] },
-      { spec, version: "1", kind: "custom" }, undefined, { intensity: "deep", owner: "teacher-user" });
+      { spec, version: "1", kind: "custom" }, { scheduled: { intensity: "deep", owner: "teacher-user" } });
     await engine.active?.done;
     assert.equal(engine.store.snapshot().runs.find((run) => run.id === id)?.status, "completed");
     assert.equal(engine.store.connectorOwner(session), "teacher-user");

@@ -13,7 +13,7 @@ import { createLocalSkills } from "../packages/local-skills";
 
 for (const standalone of [false, true])
 test((standalone ? "独立技能" : "专家") + "创建选项与范围确认通过 DSH 工具链，拒绝时不写入草稿", { timeout: 90000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-builder-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-builder-"));
   const localSkills = createLocalSkills(join(root, "skills"));
   const experts = createExpertService(join(root, "experts"));
   const drafts = standalone ? localSkills : experts;

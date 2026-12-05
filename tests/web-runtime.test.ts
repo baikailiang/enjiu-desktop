@@ -20,12 +20,12 @@ function edgeInstalled() {
 const skip = edgeInstalled() ? false : "未安装 Microsoft Edge";
 
 test(
-  "网页助手经 DSH 工具桥完成查询且密码不进入会话与数据库",
+  "普通任务提供网址后可登录并读取页面，密码不进入模型或任务记录",
   { skip, timeout: 180000 },
   async () => {
     const password = "Engine-" + randomUUID().slice(0, 10);
     const site = await startMockSite({ password });
-    const root = await mkdtemp(join(tmpdir(), "enjiu-web-engine-"));
+    const root = await mkdtemp(join(tmpdir(), "steplume-web-engine-"));
     const bodies: string[] = [];
     let served = 0;
     const server = createServer(async (request, response) => {
@@ -41,6 +41,7 @@ test(
         (tool: { name: string }) => tool.name,
       );
       assert.ok(names.includes("web_login"), "网页工具应注册到 DSH: " + names.join(","));
+      assert.ok(!names.includes("web_type"), "普通网页分析不应开放通用表单填写");
       const id = "msg-" + ++served;
       const calls = [
         { name: "web_open", input: { url: site.url + "/" } },
@@ -113,6 +114,7 @@ test(
     const engine = createAgentEngine({
       data: root,
       plugin: resolve("build/tools.mjs"),
+      legacyConnectors: false,
       settings: () => ({
         model: "deepseek-v4-flash",
         apiKey: "fixture",
@@ -158,8 +160,12 @@ test(
         workspace,
         session,
         requestId: "web-fixture",
-        prompt: "登录演示门户并查询待审核报价数量",
+        prompt: `登录演示门户 ${site.url}/ 并查询待审核报价数量`,
         bases: [],
+      }, {
+        kind: "custom", version: "1",
+        spec: { id: "web", name: "网页测试", prompt: "按要求查询授权的演示门户。", tools: [],
+          limits: { timeoutSeconds: 120, maxToolCalls: 12 } },
       });
       const answer = setInterval(() => {
         const events = engine.store.snapshot().events;

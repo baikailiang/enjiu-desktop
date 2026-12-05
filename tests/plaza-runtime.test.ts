@@ -8,7 +8,7 @@ import test from "node:test";
 import { createAgentEngine } from "../packages/agent-engine";
 
 test("真实 DSH 只接收本轮引用的知识广场资料", { timeout: 90_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-plaza-runtime-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-plaza-runtime-"));
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     let raw = "";
@@ -63,14 +63,14 @@ test("真实 DSH 只接收本轮引用的知识广场资料", { timeout: 90_000 
     const input = { workspace, session, requestId: randomUUID(), prompt: "读这份资料", bases: [], fileAccess: false, mode: "do" as const };
     const docs = [{ id: "plaza-1", kbId: 22, title: "机械制造基础", name: "课堂任务单.md", version: "a".repeat(40) }];
     const context = { spec, version: "1", kind: "custom" as const };
-    const id = engine.start(input, context, undefined, undefined, {
+    const id = engine.start(input, context, { knowledge: {
       owner: "teacher", selectionKey: "fixture-selection",
       documents: docs,
       async read(document) {
         assert.equal(document, "plaza-1");
         return { ...docs[0], text: "测试用课程正文" };
       },
-    });
+    } });
     await engine.active?.done;
     assert.equal(engine.store.snapshot().runs.find((run) => run.id === id)?.status, "completed");
     assert.equal(engine.store.connectorOwner(session), "teacher");

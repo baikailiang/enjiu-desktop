@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 export interface InlineChip {
   key: string;
@@ -6,17 +6,22 @@ export interface InlineChip {
   onRemove: () => void;
 }
 
-export function TokenInput(props: {
+type TokenInputProps = {
   value: string;
   version: number;
   chips: InlineChip[];
   placeholder: string;
   disabled?: boolean;
   autoFocus?: boolean;
+  label?: string;
+  inputRef?: RefObject<HTMLDivElement | null>;
   onChange: (value: string) => void;
   onSubmit: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
+};
+
+export function TokenInput(props: TokenInputProps) {
+  const localRef = useRef<HTMLDivElement>(null);
+  const ref = props.inputRef ?? localRef;
   const text = useRef(props.value);
   const chips = useRef(props.chips);
   const remove = useRef(props.chips);
@@ -80,7 +85,7 @@ export function TokenInput(props: {
     editor.classList.toggle("empty", !value && !chips.current.length);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     rebuild();
   }, [chipKey, props.version]);
 
@@ -92,17 +97,64 @@ export function TokenInput(props: {
       suppressContentEditableWarning
       role="textbox"
       aria-multiline="true"
-      aria-label={props.placeholder}
+      aria-label={props.label ?? props.placeholder}
       data-placeholder={props.placeholder}
       onInput={read}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        if (props.disabled || event.key !== "Enter" || event.nativeEvent.isComposing)
+          return;
+        if (event.altKey) {
           event.preventDefault();
-          props.onSubmit();
+          const selection = window.getSelection();
+          if (!selection || !selection.rangeCount) return;
+          const range = selection.getRangeAt(0);
+          range.deleteContents();
+          const br = document.createElement("br");
+          range.insertNode(br);
+          const anchor = document.createTextNode("\u200b");
+          br.parentNode?.insertBefore(anchor, br.nextSibling);
+          range.setStart(anchor, 0);
+          range.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          read();
+          return;
         }
+        if (event.shiftKey) return;
+        event.preventDefault();
+        props.onSubmit();
       }}
     />
   );
+}
+
+export function TaskComposer({
+  mode, add, approval, send, controls, selection, references, ...input
+}: Omit<TokenInputProps, "chips"> & {
+  mode: "ask" | "do";
+  add: ReactNode;
+  send: ReactNode;
+  approval?: ReactNode;
+  controls?: ReactNode;
+  selection?: ReactNode;
+  references?: ReactNode;
+}) {
+  const editor = <TokenInput {...input} chips={[]} />;
+  return <div className="task-composer" data-mode={mode}>
+    {mode === "ask" ? (
+      <div className="askbox">
+        <div className="askmain">{add}{editor}{send}</div>
+        {controls && <div className="askmeta">{controls}</div>}
+      </div>
+    ) : (
+      <div className="docard">
+        <div className="do-row">{editor}</div>
+        <div className="dotools">{add}{approval}{controls}<span className="askgrow" />{send}</div>
+      </div>
+    )}
+    {selection && <div className="entry-selection">{selection}</div>}
+    {references}
+  </div>;
 }
 
 export function ModeSwitch(props: {

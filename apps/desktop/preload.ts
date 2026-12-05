@@ -1,8 +1,68 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { Api, UiSelection, UpdateState } from "../../packages/contracts";
+import type { CollabFileUploadProgress, CollabWatchEvent } from "../../packages/contracts/collab";
+import type { LibraryTeamUploadProgress } from "../../packages/contracts/library";
 const api: Api = {
+  groups: {
+    create: name => ipcRenderer.invoke("group:create", name),
+    rename: (id, name) => ipcRenderer.invoke("group:rename", id, name),
+    pin: (id, pinned) => ipcRenderer.invoke("group:pin", id, pinned),
+    remove: id => ipcRenderer.invoke("group:remove", id),
+    move: (session, groupId) => ipcRenderer.invoke("group:move", session, groupId),
+  },
+  collab: {
+    listProjects: () => ipcRenderer.invoke("collab:list"),
+    createProject: name => ipcRenderer.invoke("collab:create", name),
+    getProject: id => ipcRenderer.invoke("collab:project", id),
+    setMember: (id, username, role) => ipcRenderer.invoke("collab:set-member", id, username, role),
+    removeMember: (id, member) => ipcRenderer.invoke("collab:remove-member", id, member),
+    createThread: (id, title) => ipcRenderer.invoke("collab:create-thread", id, title),
+    getThread: (id, before) => ipcRenderer.invoke("collab:thread", id, before),
+    sendMessage: (...args) => ipcRenderer.invoke("collab:send", ...args),
+    localTeamRuns: id => ipcRenderer.invoke("collab:local-team:list", id),
+    startLocalTeam: (...args) => ipcRenderer.invoke("collab:local-team:start", ...args),
+    stopLocalTeam: (id, run) => ipcRenderer.invoke("collab:local-team:stop", id, run),
+    publishLocalTeam: (id, run) => ipcRenderer.invoke("collab:local-team:publish", id, run),
+    pickLocalTeamFiles: () => ipcRenderer.invoke("pickMaterialFiles", true),
+    reply: (id, turn, input) => ipcRenderer.invoke("collab:reply", id, turn, input),
+    updateCard: (id, update) => ipcRenderer.invoke("collab:update-card", id, update),
+    stopTurn: (id, turn) => ipcRenderer.invoke("collab:stop-turn", id, turn),
+    retryTurn: (id, turn, requestId) => ipcRenderer.invoke("collab:retry-turn", id, turn, requestId),
+    download: (id, artifact, name) => ipcRenderer.invoke("collab:download", id, artifact, name),
+    listProjectFiles: (id, q, offset) => ipcRenderer.invoke("collab:files:list", id, q, offset),
+    pickProjectFile: id => ipcRenderer.invoke("collab:files:pick", id),
+    uploadProjectFile: (id, pickId) => ipcRenderer.invoke("collab:files:upload", id, pickId),
+    onProjectFileProgress: onProgress => {
+      const listener = (_event: Electron.IpcRendererEvent, progress: CollabFileUploadProgress) => onProgress(progress);
+      ipcRenderer.on("collab:files:progress", listener);
+      return () => ipcRenderer.off("collab:files:progress", listener);
+    },
+    previewProjectFile: (...args) => ipcRenderer.invoke("collab:files:preview", ...args),
+    downloadProjectFile: (...args) => ipcRenderer.invoke("collab:files:download", ...args),
+    removeProjectFile: (...args) => ipcRenderer.invoke("collab:files:remove", ...args),
+    archiveArtifact: (...args) => ipcRenderer.invoke("collab:files:archive", ...args),
+    getRepository: (...args) => ipcRenderer.invoke("collab:repo:get", ...args),
+    bindRepository: (...args) => ipcRenderer.invoke("collab:repo:bind", ...args),
+    listRepoJobs: (...args) => ipcRenderer.invoke("collab:repo:jobs", ...args),
+    startRepoJob: (...args) => ipcRenderer.invoke("collab:repo:start", ...args),
+    getRepoJob: (...args) => ipcRenderer.invoke("collab:repo:job", ...args),
+    cancelRepoJob: (...args) => ipcRenderer.invoke("collab:repo:cancel", ...args),
+    downloadRepoPatch: (...args) => ipcRenderer.invoke("collab:repo:patch", ...args),
+    publishRepoJob: (...args) => ipcRenderer.invoke("collab:repo:publish", ...args),
+    subscribe: (id, token) => ipcRenderer.invoke("collab:subscribe", id, token),
+    unsubscribe: token => ipcRenderer.invoke("collab:unsubscribe", token),
+    onEvent: onEvent => {
+      const listener = (_event: Electron.IpcRendererEvent, token: string, event: CollabWatchEvent) => onEvent(token, event);
+      ipcRenderer.on("collab:event", listener);
+      return () => ipcRenderer.off("collab:event", listener);
+    },
+  },
   projects: {
     create: name => ipcRenderer.invoke("project:create",name),
+    pickRoot: () => ipcRenderer.invoke("project:pickRoot"),
+    save: (...args) => ipcRenderer.invoke("project:save", ...args),
+    renameTask: (...args) => ipcRenderer.invoke("project:renameTask", ...args),
+    deleteTask: id => ipcRenderer.invoke("project:deleteTask", id),
     change: (...args) => ipcRenderer.invoke("project:change",...args),
     artifacts: id => ipcRenderer.invoke("project:artifacts",id),
     openProject: id => ipcRenderer.invoke("project:open",id),
@@ -13,20 +73,100 @@ const api: Api = {
     openDefault: () => ipcRenderer.invoke("storage:open"),
     clearCache: () => ipcRenderer.invoke("storage:clear"),
   },
+  library: {
+    list: (params) => ipcRenderer.invoke("library:list", params),
+    folders: () => ipcRenderer.invoke("library:folders"),
+    import: (parent) => ipcRenderer.invoke("library:import", parent),
+    bytes: (ref) => ipcRenderer.invoke("library:bytes", ref),
+    open: (ref) => ipcRenderer.invoke("library:open", ref),
+    artifactSession: (ref) => ipcRenderer.invoke("library:artifactSession", ref),
+    revealArtifact: (ref) => ipcRenderer.invoke("library:revealArtifact", ref),
+    favorite: (ref, favorite) => ipcRenderer.invoke("library:favorite", ref, favorite),
+    createFolder: (parent, name) => ipcRenderer.invoke("library:createFolder", parent, name),
+    rename: (ref, name) => ipcRenderer.invoke("library:rename", ref, name),
+    move: (ref, parent) => ipcRenderer.invoke("library:move", ref, parent),
+    delete: (ref) => ipcRenderer.invoke("library:delete", ref),
+    reveal: (ref) => ipcRenderer.invoke("library:reveal", ref),
+    teams: () => ipcRenderer.invoke("library:teams"),
+    pickTeam: (query) => ipcRenderer.invoke("library:pickTeam", query),
+    createTeam: (name) => ipcRenderer.invoke("library:createTeam", name),
+    teamMembers: (teamId) => ipcRenderer.invoke("library:teamMembers", teamId),
+    setTeamMember: (teamId, username, role) =>
+      ipcRenderer.invoke("library:setTeamMember", teamId, username, role),
+    removeTeamMember: (teamId, userId) => ipcRenderer.invoke("library:removeTeamMember", teamId, userId),
+    teamItems: (teamId, folderId, query) =>
+      ipcRenderer.invoke("library:teamItems", teamId, folderId, query),
+    teamCreateFolder: (teamId, parentId, name) =>
+      ipcRenderer.invoke("library:teamCreateFolder", teamId, parentId, name),
+    teamRename: (teamId, kind, id, name) =>
+      ipcRenderer.invoke("library:teamRename", teamId, kind, id, name),
+    teamMove: (teamId, kind, id, parentId) =>
+      ipcRenderer.invoke("library:teamMove", teamId, kind, id, parentId),
+    teamRemove: (teamId, kind, id) => ipcRenderer.invoke("library:teamRemove", teamId, kind, id),
+    teamPickFiles: () => ipcRenderer.invoke("library:teamPickFiles"),
+    teamUpload: (teamId, folderId, uploadId, token, name) =>
+      ipcRenderer.invoke("library:teamUpload", teamId, folderId, uploadId, token, name),
+    teamShare: (ref, teamId, folderId, uploadId, name) =>
+      ipcRenderer.invoke("library:teamShare", ref, teamId, folderId, uploadId, name),
+    teamBytes: (teamId, fileId, name) => ipcRenderer.invoke("library:teamBytes", teamId, fileId, name),
+    teamOpen: (teamId, fileId, name) => ipcRenderer.invoke("library:teamOpen", teamId, fileId, name),
+    teamDownload: (teamId, fileId, name) =>
+      ipcRenderer.invoke("library:teamDownload", teamId, fileId, name),
+    onTeamUploadProgress: (fn) => {
+      const listener = (_event: Electron.IpcRendererEvent, progress: LibraryTeamUploadProgress) => fn(progress);
+      ipcRenderer.on("libraryTeamUploadProgress", listener);
+      return () => ipcRenderer.removeListener("libraryTeamUploadProgress", listener);
+    },
+    onTeamAccessLost: (fn) => {
+      const listener = () => fn();
+      ipcRenderer.on("libraryTeamAccessLost", listener);
+      return () => ipcRenderer.removeListener("libraryTeamAccessLost", listener);
+    },
+  },
   agents: () => ipcRenderer.invoke("agents"),
   state: (cursor) => ipcRenderer.invoke("state", cursor),
   workspace: () => ipcRenderer.invoke("workspace"),
+  pickScheduleFiles: () => ipcRenderer.invoke("pickScheduleFiles"),
+  pickMaterialFiles: () => ipcRenderer.invoke("pickMaterialFiles"),
+  taskMediaSource: request => ipcRenderer.invoke("taskMedia:source", request),
   start: (v) => ipcRenderer.invoke("start", v),
+  requestFullAccess: (session) => ipcRenderer.invoke("requestFullAccess", session),
+  revokeFullAccess: (token) => ipcRenderer.invoke("revokeFullAccess", token),
+  fileProtectionList: query => ipcRenderer.invoke("fileProtection:list", query),
+  restoreProtectedFile: id => ipcRenderer.invoke("fileProtection:restore", id),
+  exportProtectedFile: id => ipcRenderer.invoke("fileProtection:export", id),
+  securityRules: () => ipcRenderer.invoke("security:rules"),
+  saveSecurityRules: value => ipcRenderer.invoke("security:save", value),
+  securityAudit: query => ipcRenderer.invoke("security:audit", query),
+  securityAuditPage: query => ipcRenderer.invoke("security:auditPage", query),
+  exportSecurityAudit: query => ipcRenderer.invoke("security:auditExport", query),
+  submitTask: (v, fullAccessToken) => ipcRenderer.invoke("submitTask", v, fullAccessToken),
+  taskReferences: (query) => ipcRenderer.invoke("taskReferences", query),
+  taskConcurrency: () => ipcRenderer.invoke("taskConcurrency"),
+  setTaskConcurrency: (value) => ipcRenderer.invoke("setTaskConcurrency", value),
   cancel: (id) => ipcRenderer.invoke("cancel", id),
   answer: (r, id, v) => ipcRenderer.invoke("answer", r, id, v),
   settings: () => ipcRenderer.invoke("settings"),
   configure: (v) => ipcRenderer.invoke("configure", v),
+  usageSummary: () => ipcRenderer.invoke("usage:summary"),
+  usagePage: (query) => ipcRenderer.invoke("usage:page", query),
+  usageExport: (query) => ipcRenderer.invoke("usage:export", query),
+  setModelPrice: (value) => ipcRenderer.invoke("usage:price:set", value),
+  removeModelPrice: (provider, model) => ipcRenderer.invoke("usage:price:remove", provider, model),
+  clearUsage: () => ipcRenderer.invoke("usage:clear"),
   memory: () => ipcRenderer.invoke("memory"),
   setMemoryEnabled: (enabled) =>
     ipcRenderer.invoke("setMemoryEnabled", enabled),
   addMemory: (text) => ipcRenderer.invoke("addMemory", text),
+  editMemory: (id, text) => ipcRenderer.invoke("editMemory", id, text),
   removeMemory: (id) => ipcRenderer.invoke("removeMemory", id),
+  learnedMemory: (projectId) => ipcRenderer.invoke("learnedMemory", projectId),
+  learnedMemorySources: (projectId) => ipcRenderer.invoke("learnedMemorySources", projectId),
+  editLearnedMemory: (projectId, id, text) => ipcRenderer.invoke("editLearnedMemory", projectId, id, text),
+  removeLearnedMemory: (projectId, id) => ipcRenderer.invoke("removeLearnedMemory", projectId, id),
+  clearLearnedMemory: () => ipcRenderer.invoke("clearLearnedMemory"),
   exportReport: (id) => ipcRenderer.invoke("exportReport", id),
+  openReplyLink: (url) => ipcRenderer.invoke("openReplyLink", url),
   capabilities: () => ipcRenderer.invoke("capabilities"),
   plaza: {
     list: (...args) => ipcRenderer.invoke("plaza:list", ...args),
@@ -34,6 +174,7 @@ const api: Api = {
     files: (...args) => ipcRenderer.invoke("plaza:files", ...args),
     preview: (...args) => ipcRenderer.invoke("plaza:preview", ...args),
     media: (...args) => ipcRenderer.invoke("plaza:media", ...args),
+    source: (...args) => ipcRenderer.invoke("plaza:source", ...args),
     download: (...args) => ipcRenderer.invoke("plaza:download", ...args),
     follow: (...args) => ipcRenderer.invoke("plaza:follow", ...args),
     favorite: (...args) => ipcRenderer.invoke("plaza:favorite", ...args),
@@ -45,9 +186,13 @@ const api: Api = {
     reference: (...args) => ipcRenderer.invoke("plaza:reference", ...args),
     copyLink: (...args) => ipcRenderer.invoke("plaza:copyLink", ...args),
   },
-  schedules: () => ipcRenderer.invoke("schedules"),
+  schedules: (query) => ipcRenderer.invoke("schedules", query),
+  schedulePlanRuns: (id, limit) => ipcRenderer.invoke("schedulePlanRuns", id, limit),
+  scheduleRun: (id) => ipcRenderer.invoke("scheduleRun", id),
+  recognizeSchedule: (description, projectId) => ipcRenderer.invoke("recognizeSchedule", description, projectId),
   saveSchedule: (input, id, revision, paused) => ipcRenderer.invoke("saveSchedule", input, id, revision, paused),
   pauseSchedule: (id, paused) => ipcRenderer.invoke("pauseSchedule", id, paused),
+  endSchedule: (id) => ipcRenderer.invoke("endSchedule", id),
   removeSchedule: (id, discard) => ipcRenderer.invoke("removeSchedule", id, discard),
   runSchedule: (id) => ipcRenderer.invoke("runSchedule", id),
   retrySchedule: (id) => ipcRenderer.invoke("retrySchedule", id),
@@ -55,17 +200,10 @@ const api: Api = {
   readScheduleRun: (id) => ipcRenderer.invoke("readScheduleRun", id),
   scheduleDefaults: (value) => ipcRenderer.invoke("scheduleDefaults", value),
   saveScheduleTemplate: (id) => ipcRenderer.invoke("saveScheduleTemplate", id),
-  exportScheduleLog: () => ipcRenderer.invoke("exportScheduleLog"),
+  exportScheduleLog: (query) => ipcRenderer.invoke("exportScheduleLog", query),
   connectorAccount: () => ipcRenderer.invoke("connectorAccount"),
   connectorLogin: (endpoint, user, password) => ipcRenderer.invoke("connectorLogin", endpoint, user, password),
   connectorLogout: () => ipcRenderer.invoke("connectorLogout"),
-  connectorCatalog: () => ipcRenderer.invoke("connectorCatalog"),
-  connectorAuthorize: () => ipcRenderer.invoke("connectorAuthorize"),
-  connectorAttempt: (id) => ipcRenderer.invoke("connectorAttempt", id),
-  connectorDisconnect: () => ipcRenderer.invoke("connectorDisconnect"),
-  connectorTest: (id) => ipcRenderer.invoke("connectorTest", id),
-  connectorRepositories: (id) => ipcRenderer.invoke("connectorRepositories", id),
-  connectorDocument: (id, repository) => ipcRenderer.invoke("connectorDocument", id, repository),
   connectorPlugins: () => ipcRenderer.invoke("connectorPlugins"),
   connectorMarket: (params) => ipcRenderer.invoke("connectorMarket", params),
   connectorMarketDetail: (slug) => ipcRenderer.invoke("connectorMarketDetail", slug),
@@ -131,7 +269,10 @@ const api: Api = {
   },
   uiState: () => ipcRenderer.invoke("uiState"),
   rememberUi: (value: UiSelection) => ipcRenderer.invoke("rememberUi", value),
+  startup: () => ipcRenderer.invoke("startup:get"),
+  setStartup: (enabled: boolean) => ipcRenderer.invoke("startup:set", enabled),
   setActiveSession: (session) => ipcRenderer.invoke("setActiveSession", session),
+  markRead: (session, run) => ipcRenderer.invoke("markRead", session, run),
   onOpenSchedules: (fn) => {
     const listener = () => fn();
     ipcRenderer.on("open-schedules", listener);

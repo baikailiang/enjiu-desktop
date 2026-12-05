@@ -7,7 +7,7 @@ import {
 
 const script =
   "$ErrorActionPreference='Stop';" +
-  "$s=Get-AuthenticodeSignature -LiteralPath $env:ENJIU_SIGNATURE_FILE;" +
+  "$s=Get-AuthenticodeSignature -LiteralPath $env:STEPLUME_SIGNATURE_FILE;" +
   "[pscustomobject]@{Status=[string]$s.Status;" +
   "Subject=[string]$s.SignerCertificate.Subject}|ConvertTo-Json -Compress";
 
@@ -20,7 +20,7 @@ function inspect(file: string) {
         windowsHide: true,
         timeout: 20000,
         maxBuffer: 1024 * 1024,
-        env: { ...process.env, ENJIU_SIGNATURE_FILE: file },
+        env: { ...process.env, STEPLUME_SIGNATURE_FILE: file },
       },
       (error, stdout) => (error ? reject(error) : resolve(String(stdout))),
     );

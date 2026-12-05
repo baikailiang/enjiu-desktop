@@ -60,7 +60,7 @@ async function pack(root: string, bundle: string, version: string, agent = "ф╜ац
 }
 
 test("market registry installs, resolves, updates and uninstalls", async () => {
-  const root = join(tmpdir(), "enjiu-market-" + process.pid + "-" + Date.now());
+  const root = join(tmpdir(), "steplume-market-" + process.pid + "-" + Date.now());
   mkdirSync(root, { recursive: true });
   try {
     const registry = createExpertMarketRegistry(join(root, "plugins"));
@@ -87,7 +87,7 @@ test("market registry installs, resolves, updates and uninstalls", async () => {
 });
 
 test("market registry rejects tampered packages", async () => {
-  const root = join(tmpdir(), "enjiu-market-bad-" + process.pid + "-" + Date.now());
+  const root = join(tmpdir(), "steplume-market-bad-" + process.pid + "-" + Date.now());
   mkdirSync(root, { recursive: true });
   try {
     const registry = createExpertMarketRegistry(join(root, "plugins"));
@@ -109,7 +109,7 @@ test("market registry rejects tampered packages", async () => {
 });
 
 test("market registry refuses modified files on summon", async () => {
-  const root = join(tmpdir(), "enjiu-market-mod-" + process.pid + "-" + Date.now());
+  const root = join(tmpdir(), "steplume-market-mod-" + process.pid + "-" + Date.now());
   mkdirSync(root, { recursive: true });
   try {
     const registry = createExpertMarketRegistry(join(root, "plugins"));
@@ -123,7 +123,7 @@ test("market registry refuses modified files on summon", async () => {
 });
 
 test("market experts join the capability catalog and hire set", async () => {
-  const root = join(tmpdir(), "enjiu-market-cat-" + process.pid + "-" + Date.now());
+  const root = join(tmpdir(), "steplume-market-cat-" + process.pid + "-" + Date.now());
   mkdirSync(root, { recursive: true });
   try {
     const registry = createExpertMarketRegistry(join(root, "plugins"));

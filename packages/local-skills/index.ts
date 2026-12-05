@@ -42,7 +42,10 @@ export function createLocalSkills(root: string) {
     return join(root, id + ".uninstalled");
   }
   function setInstalled(id: string, value: boolean) {
-    service.resolveExpert(id);
+    // 校验技能存在即可；不要走专家服务的 resolveExpert——
+    // 那会按"专家未启用"抛错，且语义与技能停用/启用无关。
+    if (!service.listEnabled().some(({ manifest }) => manifest.id === id))
+      throw Error("技能不存在");
     if (value) {
       rmSync(marker(id), { force: true });
       return;
@@ -150,7 +153,7 @@ export function createLocalSkills(root: string) {
         throw Error("技能包资源名称、内容或大小无效");
       names.add(file.name.toLowerCase());
     }
-    const temporary = mkdtempSync(join(tmpdir(), "enjiu-skill-import-"));
+    const temporary = mkdtempSync(join(tmpdir(), "steplume-skill-import-"));
     try {
       const sources = resources.map((file) => {
         const temporaryFile = join(temporary, file.name);

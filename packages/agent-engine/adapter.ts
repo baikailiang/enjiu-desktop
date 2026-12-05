@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Settings } from "../contracts";
 import type { AgentSpec } from "./agents";
+import { teamPlugins } from "./team";
 import {
   activeProvider,
   piAiProviders,
@@ -13,9 +14,6 @@ import {
 export async function harness(options: {
   home: string;
   root: string;
-  plugin: string;
-  pipe: string;
-  key: string;
   settings: Settings;
   kb: boolean;
   tools?: string[];
@@ -27,8 +25,9 @@ export async function harness(options: {
   skillCatalog?: string;
   spec: AgentSpec;
   session: string;
+  team?: boolean;
   ask: (message: string, kind: "approval" | "question") => Promise<string>;
-}) {
+} & ({ plugin: string; pipe: string; key: string } | { plugin?: undefined; pipe?: undefined; key?: undefined })) {
   const { home, root, plugin, pipe, key, settings, session } = options;
   const spec = options.spec,
     tools = options.tools ?? spec.tools;
@@ -46,8 +45,12 @@ export async function harness(options: {
       id: "sandbox-policy",
       config: { mode: "read-only", workspaceRoot: root },
     },
-    { insert: [{ id: "enjiu-tools", name: pathToFileURL(plugin).href }] },
   ];
+  const plugins = [
+    ...(options.team ? teamPlugins() : []),
+    ...(plugin ? [{ id: "steplume-tools", name: pathToFileURL(plugin).href }] : []),
+  ];
+  if (plugins.length) patches.push({ insert: plugins });
   const piAi = piAiProviders(settings);
   if (piAi)
     patches.push({
@@ -81,14 +84,14 @@ export async function harness(options: {
   Object.assign(env, {
     ELECTRON_RUN_AS_NODE: "1",
     [providerMeta(provider).apiKeyEnv]: connection.apiKey,
-    ENJIU_PIPE: pipe,
-    ENJIU_PIPE_KEY: key,
-    ENJIU_TOOLS: JSON.stringify(tools),
+    ...(plugin ? { STEPLUME_PIPE: pipe, STEPLUME_PIPE_KEY: key } : {}),
+    STEPLUME_TOOLS: JSON.stringify(tools),
     ...(options.toolDefs?.length
-      ? { ENJIU_TOOL_DEFS: JSON.stringify(options.toolDefs.slice(0, 80)) }
+      ? { STEPLUME_TOOL_DEFS: JSON.stringify(options.toolDefs.slice(0, 80)) }
       : {}),
-    ENJIU_SKILL_CATALOG: options.skillCatalog ?? "",
+    STEPLUME_SKILL_CATALOG: options.skillCatalog ?? "",
     DSH_SYSTEM_PROMPT: spec.prompt,
+    ...(options.team ? { STEPLUME_TEAM_ROOT: session } : {}),
   });
   const h = new DeepSeekHarness({
     cwd: root,

@@ -132,11 +132,11 @@ test("纯问答允许没有任何工具", () => {
     enterpriseAvailable: false,
     custom: true,
   });
-  assert.deepEqual(tools, []);
+  assert.deepEqual(tools, ["web_fetch"]);
 });
 
 test("聘用状态只针对自建/市场专家持久化", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-capabilities-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-capabilities-"));
   const file = join(root, "capabilities.json");
   const { service, id } = await customExpert(root);
   const first = createCapabilityState(file, settings);
@@ -175,7 +175,7 @@ test("会话记录模式、问一问空间和本轮能力", () => {
 });
 
 test("聘用状态写入失败时回滚内存并保留上一次成功状态", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-capability-failure-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-capability-failure-"));
   const file = join(root, "capabilities.json");
   const { service, id } = await customExpert(root);
   await mkdir(file);

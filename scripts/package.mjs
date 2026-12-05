@@ -1,23 +1,26 @@
 import { build, Platform, Arch } from "electron-builder";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createReadStream, existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmodSync, createReadStream, existsSync } from "node:fs";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { prepareMemoryCore } from "./prepare-memorycore.mjs";
 
 const text = (value, max = 2000) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
+const brand = JSON.parse(await readFile("brand.config.json", "utf8"));
 const config = JSON.parse(await readFile("update.config.json", "utf8"));
 const version = String(pkg.version);
-const outDir = text(process.env.ENJIU_OUTPUT_DIR, 200) || "release";
-const url = text(process.env.ENJIU_UPDATE_URL) || text(config.url);
+const outDir = text(process.env.STEPLUME_OUTPUT_DIR, 200) || "release";
+const url = text(process.env.STEPLUME_UPDATE_URL) || text(config.url);
 const channel =
-  text(process.env.ENJIU_UPDATE_CHANNEL, 32) ||
+  text(process.env.STEPLUME_UPDATE_CHANNEL, 32) ||
   text(config.channel, 32) ||
   "latest";
-const publisherRows = process.env.ENJIU_UPDATE_PUBLISHER
-  ? [process.env.ENJIU_UPDATE_PUBLISHER]
+const publisherRows = process.env.STEPLUME_UPDATE_PUBLISHER
+  ? [process.env.STEPLUME_UPDATE_PUBLISHER]
   : Array.isArray(config.publisher)
     ? config.publisher
     : [config.publisher];
@@ -52,31 +55,57 @@ const publish = url
     ]
   : undefined;
 
+const rcedit = resolve("scripts/tools/rcedit-x64.exe");
+const brandIcon = resolve("apps/desktop/assets/brand.ico");
+const electronSource = resolve("node_modules/electron/dist");
+if (!existsSync(rcedit) || !existsSync(brandIcon) || !existsSync(join(electronSource, "electron.exe")))
+  throw Error("打包缺少 rcedit、品牌图标或 Electron 运行时");
+const memoryCore = await prepareMemoryCore();
+const temporaryRoot = await realpath(tmpdir());
+const electronDist = await mkdtemp(join(temporaryRoot, "steplume-electron-dist-"));
+
 let files;
 try {
+  // Windows locks Electron's executable while the development app is open.
+  await cp(electronSource, electronDist, { recursive: true });
+  const electronExe = join(electronDist, "electron.exe");
+  chmodSync(electronExe, 0o666);
+  execFileSync(rcedit, [
+    electronExe,
+    "--set-icon", brandIcon,
+    "--set-version-string", "ProductName", brand.productName,
+    "--set-version-string", "FileDescription", brand.productName,
+    "--set-version-string", "InternalName", brand.executableName,
+    "--set-version-string", "OriginalFilename", brand.executableName + ".exe",
+  ], { stdio: "inherit", windowsHide: true, timeout: 120000 });
   files = await build({
     targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64),
     config: {
-      appId: "cn.enjiu.workbench",
-      productName: "恩久工作台",
+      appId: brand.appId,
+      productName: brand.productName,
       asar: false,
-      protocols: [{ name: "Enjiu Expert", schemes: ["enjiu"] }],
+      protocols: [{ name: brand.protocolName, schemes: [brand.protocol] }],
       npmRebuild: false,
-      electronDist: resolve("node_modules/electron/dist"),
+      electronDist,
       directories: { output: outDir },
       files: ["build/**/*", "package.json"],
+      extraResources: [
+        { from: memoryCore, to: "memorycore", filter: ["**/*", "!package-lock.json", "!node_modules{,/**}"] },
+        // Electron Builder skips each source directory's root node_modules.
+        { from: join(memoryCore, "node_modules"), to: "memorycore/node_modules" },
+      ],
       afterPack: async ({ appOutDir }) => {
         const probe = await readFile(new URL("./check-packaged-runtime.mjs", import.meta.url));
-        execFileSync(join(appOutDir, "Enjiu Workbench.exe"), ["--input-type=module", "-"], {
+        execFileSync(join(appOutDir, brand.executableName + ".exe"), ["--input-type=module", "-"], {
           cwd: join(appOutDir, "resources", "app"),
           env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "", NODE_OPTIONS: "" },
           input: probe, stdio: ["pipe", "inherit", "inherit"], windowsHide: true, timeout: 90000
         });
       },
       win: {
-        executableName: "Enjiu Workbench",
+        executableName: brand.executableName,
         icon: "apps/desktop/assets/brand.ico",
-        signAndEditExecutable: true,
+        signAndEditExecutable: false,
       },
       nsis: {
         oneClick: false,
@@ -84,8 +113,9 @@ try {
         uninstallerIcon: "apps/desktop/assets/brand.ico",
         perMachine: false,
         allowToChangeInstallationDirectory: true,
-        shortcutName: "恩久工作台",
-        artifactName: "EnjiuMind-Setup-x64.${ext}",
+        shortcutName: brand.productName,
+        uninstallDisplayName: brand.productName,
+        artifactName: brand.installerName.replace(".exe", ".${ext}"),
       },
       compression: "normal",
       ...(publish ? { publish } : {}),
@@ -97,10 +127,14 @@ try {
     throw Error(
       "构建输出目录被占用：" +
         outDir +
-        "。请关闭占用该目录的程序后重试，或用 ENJIU_OUTPUT_DIR 指定新目录。",
+        "。请关闭占用该目录的程序后重试，或用 STEPLUME_OUTPUT_DIR 指定新目录。",
       { cause: error },
     );
   throw error;
+} finally {
+  const actual = await realpath(electronDist);
+  if (!relative(temporaryRoot, dirname(actual)) && basename(actual).startsWith("steplume-electron-dist-"))
+    await rm(actual, { recursive: true, force: true });
 }
 
 const installers = files.filter((file) => file.endsWith(".exe"));
@@ -108,6 +142,12 @@ for (const name of [
   "@deepseek-ai/dsh-llm",
   "@deepseek-ai/dsh-sdk-protocol",
   "@deepseek-ai/dsh-session",
+  "@deepseek-ai/dsh-agent-team",
+  "@deepseek-ai/dsh-tool-agent-team",
+  "@deepseek-ai/dsh-subagent",
+  "@deepseek-ai/dsh-subagent-spawn-in-process",
+  "@deepseek-ai/dsh-tool-subagent",
+  "@deepseek-ai/dsh-tool-subagent-control",
 ]) {
   if (
     !existsSync(join(outDir, "win-unpacked/resources/app/node_modules", name))
@@ -156,7 +196,7 @@ if (publish) {
   );
   if (requireSignature && !publisher.length)
     console.warn(
-      "\n警告：未配置签名发布者，客户端不会强制校验安装包签名。正式发布请设置 update.config.json 的 publisher 或 ENJIU_UPDATE_PUBLISHER。",
+      "\n警告：未配置签名发布者，客户端不会强制校验安装包签名。正式发布请设置 update.config.json 的 publisher 或 STEPLUME_UPDATE_PUBLISHER。",
     );
 } else {
   console.log(

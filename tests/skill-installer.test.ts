@@ -7,7 +7,7 @@ import JSZip from "jszip";
 import { installSkillZip } from "../apps/desktop/skill-installer";
 
 test("技能 zip 安装到市场目录并解析 SKILL.md", async () => {
-  const root = await mkdtemp(join(tmpdir(), "enjiu-skill-zip-"));
+  const root = await mkdtemp(join(tmpdir(), "steplume-skill-zip-"));
   try {
     const zip = new JSZip();
     zip.file("SKILL.md", "---\nname: 报价核对\ndescription: 核对交期\nallowed-tools: read_excel\n---\n按单元格核对。");

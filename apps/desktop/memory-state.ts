@@ -39,7 +39,7 @@ function clean(value: unknown): MemoryState {
 }
 
 export function createMemoryState(file: string) {
-  let state: MemoryState = { enabled: false, items: [] };
+  let state: MemoryState = { enabled: true, items: [] };
   if (existsSync(file)) {
     try {
       state = clean(JSON.parse(readFileSync(file, "utf8")));
@@ -47,9 +47,10 @@ export function createMemoryState(file: string) {
       state = { enabled: false, items: [] };
     }
   }
-  const persist = () => {
-    writeFileSync(file + ".tmp", JSON.stringify(state));
+  const persist = (value: MemoryState) => {
+    writeFileSync(file + ".tmp", JSON.stringify(value));
     renameSync(file + ".tmp", file);
+    state = value;
   };
   return {
     get: (): MemoryState => ({
@@ -57,8 +58,7 @@ export function createMemoryState(file: string) {
       items: state.items.map((item) => ({ ...item })),
     }),
     setEnabled(value: boolean) {
-      state = { ...state, enabled: value === true };
-      persist();
+      persist({ ...state, enabled: value === true });
       return this.get();
     },
     add(text: string) {
@@ -66,7 +66,7 @@ export function createMemoryState(file: string) {
       if (!value) throw Error("请先写一条要记住的偏好");
       if (value.length > MAX_TEXT) throw Error("单条记忆最多 200 字");
       if (state.items.length >= MAX_ITEMS) throw Error("长期记忆最多保存 50 条");
-      state = {
+      persist({
         ...state,
         items: [
           {
@@ -77,16 +77,25 @@ export function createMemoryState(file: string) {
           },
           ...state.items,
         ],
-      };
-      persist();
+      });
+      return this.get();
+    },
+    edit(id: string, text: string) {
+      const value = String(text ?? "").trim();
+      if (!value) throw Error("请先写一条要记住的偏好");
+      if (value.length > MAX_TEXT) throw Error("单条记忆最多 200 字");
+      if (!state.items.some(item => item.id === id)) throw Error("这条记忆已不存在");
+      persist({
+        ...state,
+        items: state.items.map(item => item.id === id ? { ...item, text: value } : item),
+      });
       return this.get();
     },
     remove(id: string) {
-      state = {
+      persist({
         ...state,
         items: state.items.filter((item) => item.id !== String(id)),
-      };
-      persist();
+      });
       return this.get();
     },
   };

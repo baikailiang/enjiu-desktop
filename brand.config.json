@@ -1,0 +1,11 @@
+{
+  "appId": "cn.longrace.steplume.desktop",
+  "appName": "Steplume",
+  "productName": "Steplume Desktop",
+  "executableName": "Steplume",
+  "installerName": "Steplume-Setup-x64.exe",
+  "protocol": "steplume",
+  "protocolName": "Steplume Expert",
+  "workDirectory": "Steplume Desktop",
+  "artifactDirectory": "Steplume 成果"
+}

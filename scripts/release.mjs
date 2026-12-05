@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const run = (command, args) => {
-  const result = spawnSync(command, args, { stdio: "inherit" });
+  const result = spawnSync(command, args, {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 };
@@ -19,13 +22,13 @@ const text = (value, max = 2000) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 const version = String(pkg.version);
 const channel =
-  text(process.env.ENJIU_UPDATE_CHANNEL, 32) ||
+  text(process.env.STEPLUME_UPDATE_CHANNEL, 32) ||
   text(config.channel, 32) ||
   "latest";
-const hook = text(process.env.ENJIU_RELEASE_WEBHOOK, 2000);
+const hook = text(process.env.STEPLUME_RELEASE_WEBHOOK, 2000);
 if (!hook) {
   console.log(
-    "\n未配置发布广播地址（ENJIU_RELEASE_WEBHOOK）。文件已生成，请在发布后通知在线客户端检查更新。",
+    "\n未配置发布广播地址（STEPLUME_RELEASE_WEBHOOK）。文件已生成，请在发布后通知在线客户端检查更新。",
   );
   process.exit(0);
 }
@@ -36,7 +39,7 @@ if (
   target.password
 )
   throw Error("发布广播地址必须是 HTTPS");
-const token = text(process.env.ENJIU_RELEASE_TOKEN, 4096);
+const token = text(process.env.STEPLUME_RELEASE_TOKEN, 4096);
 const response = await fetch(target, {
   method: "POST",
   redirect: "error",

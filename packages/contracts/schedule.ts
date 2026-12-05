@@ -1,8 +1,8 @@
-import type { ConnectorDocument } from "./index";
+import type { ConnectorRunSelection } from "./index";
 
 export type ScheduleFrequency = "once" | "daily" | "workday" | "weekly" | "biweekly" | "monthly" | "semester" | "interval";
 export type SchedulePlanState = "active" | "paused" | "ended";
-export type ScheduleRunState = "queued" | "running" | "completed" | "review" | "discarded" | "failed" | "authorization" | "cancelled";
+export type ScheduleRunState = "queued" | "running" | "completed" | "review" | "discarded" | "failed" | "authorization" | "cancelled" | "interrupted";
 export type ScheduleTrigger = "scheduled" | "catchup" | "manual" | "retry";
 
 export interface ScheduleOptions {
@@ -20,10 +20,9 @@ export interface ScheduleDraft {
   prompt: string;
   expertId: string;
   workspace?: string;
+  files?: Array<{ name: string; path: string }>;
   skills: string[];
-  connectorBinding?: string;
-  browseConnector: boolean;
-  documents: ConnectorDocument[];
+  connectorSelections?: ConnectorRunSelection[];
   frequency: ScheduleFrequency;
   clock: string;
   startsOn: string;
@@ -37,6 +36,11 @@ export interface ScheduleDraft {
   limit?: number;
   remind: boolean;
   options?: ScheduleOptions;
+}
+
+export interface ScheduleRecognition {
+  draft: ScheduleDraft;
+  notes: string[];
 }
 
 export interface SchedulePlan {
@@ -77,6 +81,40 @@ export interface ScheduleTemplate {
   description: string;
   draft: Partial<ScheduleDraft>;
   personal?: boolean;
+}
+
+export type ScheduleRunFilter = "all" | "completed" | "review" | "failed" | "unread";
+
+export interface ScheduleRunCursor {
+  plannedAt: number;
+  id: string;
+}
+
+export interface ScheduleRunQuery {
+  projectId?: string;
+  filter?: ScheduleRunFilter;
+  rangeDays?: number;
+  cursor?: ScheduleRunCursor;
+  limit?: number;
+}
+
+export interface ScheduleRunStats {
+  weekTotal: number;
+  weekCompleted: number;
+  weekFinished: number;
+  pending: number;
+  unread: number;
+  reviewByPlan: Record<string, number>;
+}
+
+export interface ScheduleView {
+  plans: SchedulePlan[];
+  latest: ScheduleRun[];
+  runs: ScheduleRun[];
+  stats: ScheduleRunStats;
+  nextCursor?: ScheduleRunCursor;
+  total: number;
+  defaults: ScheduleOptions;
 }
 
 export interface ScheduleSnapshot {

@@ -1,14 +1,14 @@
-# 恩久工作台
+# Steplume Desktop
 
 Electron 主进程直接加载 TypeScript 引擎，官方 DSH SDK 通过 stdio 管理本机子进程。开发环境使用 Windows x64、Node 24 和 npm。
 
 ## Windows x64 预览版
 
-直接运行 `release/portable/Enjiu Workbench.exe`，或使用 `release/EnjiuMind-Setup-x64.exe` 安装。便携版需要保留整个目录。安装包旁的 .sha256 文件可核对下载内容。本次构建使用 Electron 43.0.0 及 DSH 0.2.2-rc.2。两个版本需要配套升级验证，DSH 原生模块会校验 Electron 的具体运行时版本。
+直接运行 `release/portable/Steplume.exe`，或使用 `release/Steplume-Setup-x64.exe` 安装。便携版需要保留整个目录。安装包旁的 .sha256 文件可核对下载内容。本次构建使用 Electron 43.0.0 及 DSH 0.2.2-rc.2。两个版本需要配套升级验证，DSH 原生模块会校验 Electron 的具体运行时版本。
 
 首次使用时，先在左下角用户信息 → “设置 → 连接”中填写模型 API Key，再打开一个资料文件夹并提交任务。知识库连接可选。本版本面向内部试用，当前按 `update.config.json` 的配置跳过发行签名。
 
-自动更新只支持 electron-builder 生成的安装版。本项目的更新目录为 `https://www.longrace.cn/mind/download`，安装包固定下载名为 `EnjiuMind-Setup-x64.exe`。便携版不会自动更新，请重新下载安装包覆盖安装。
+自动更新只支持 electron-builder 生成的安装版。本项目的更新目录为 `https://www.longrace.cn/mind/download`，安装包固定下载名为 `Steplume-Setup-x64.exe`。便携版不会自动更新，请重新下载安装包覆盖安装。
 
 ## 自动更新与发布
 
@@ -28,11 +28,11 @@ Electron 主进程直接加载 TypeScript 引擎，官方 DSH SDK 通过 stdio �
 
 1. 在 `package.json` 提升版本，并可选添加 `release-notes/<版本>.md` 作为更新说明。
 2. 当前内部试用保持 `requireSignature: false`。启用正式签名时，填写 `publisher`，用代码签名证书设置 `CSC_LINK` 和 `CSC_KEY_PASSWORD`，并将 `requireSignature` 改为 `true`。
-3. 运行 `npm run release:win`。脚本会构建、生成 `EnjiuMind-Setup-x64.exe`、`latest.yml` 和 `.blockmap`，并通过 `verify-release` 检查版本、哈希、清单与更新地址。可用 `ENJIU_OUTPUT_DIR` 指定构建输出目录，默认 `release`。
+3. 运行 `npm run release:win`。脚本会构建、生成 `Steplume-Setup-x64.exe`、`latest.yml` 和 `.blockmap`，并通过 `verify-release` 检查版本、哈希、清单与更新地址。可用 `STEPLUME_OUTPUT_DIR` 指定构建输出目录，默认 `release`。
 4. 先上传安装包与 `.blockmap` 到 `https://www.longrace.cn/mind/download/`，确认可下载；再上传同目录的 `latest.yml`，使用短缓存或每次重新验证。
-5. 可选广播发布事件。SSE 数据格式为 `event: release`、`data: {"version":"0.3.0","channel":"latest"}`。也可设置 `ENJIU_RELEASE_WEBHOOK`（可带 `ENJIU_RELEASE_TOKEN`）让发布脚本通知后端广播。
+5. 可选广播发布事件。SSE 数据格式为 `event: release`、`data: {"version":"0.3.0","channel":"latest"}`。也可设置 `STEPLUME_RELEASE_WEBHOOK`（可带 `STEPLUME_RELEASE_TOKEN`）让发布脚本通知后端广播。
 
-由于安装包固定使用 `EnjiuMind-Setup-x64.exe`，每次发布都会覆盖同名文件。发布时必须同时更新 `latest.yml`，并让安装包按版本更新内容；建议对安装包和 `.blockmap` 设置 `no-cache` 或版本查询参数，避免 CDN 继续返回旧文件。每个新版都必须提升 `package.json` 版本；相同版本不会触发更新。
+由于安装包固定使用 `Steplume-Setup-x64.exe`，每次发布都会覆盖同名文件。发布时必须同时更新 `latest.yml`，并让安装包按版本更新内容；建议对安装包和 `.blockmap` 设置 `no-cache` 或版本查询参数，避免 CDN 继续返回旧文件。每个新版都必须提升 `package.json` 版本；相同版本不会触发更新。
 
 对象存储需支持 HTTP Range 请求以启用差分下载；差分失败时客户端自动回退到完整安装包。`latest.yml` 需要作为文本内容可读取，不能被服务器重写成站点 HTML 页面。
 
@@ -115,7 +115,7 @@ npm run mock
 
 ## 本地技能
 
-“能力扩展 → 技能 → 创建技能”只预填任务输入框。发送后在普通会话中补充、修改、试运行，输入“确认安装”后才加入“我的技能”。导入可选择 `SKILL.md`、带平级 `resources/` 目录的技能文件夹，或恩久导出的 `.skill.json` 包。导入生成草稿，检查后再安装。样例见 `samples/skills/quote-delivery.skill.json`。
+“能力扩展 → 技能 → 创建技能”只预填任务输入框。发送后在普通会话中补充、修改、试运行，输入“确认安装”后才加入“我的技能”。导入可选择 `SKILL.md`、带平级 `resources/` 目录的技能文件夹，或 Steplume 导出的 `.skill.json` 包。导入生成草稿，检查后再安装。样例见 `samples/skills/quote-delivery.skill.json`。
 
 任务里点选的工作方法会在本轮开始时加载。在专家创建会话中可说“引用报价交期核对 v1，设为必用”或“设为按需”。每个专家版本保存精确的技能版本。技能停用只写状态标记并保留正文、资源和版本；卸载会实际删除受管技能包。旧会话保留技能名称和版本记录，但停用或卸载后不能再加载。按需技能先显示简述，通过桌面 DSH 工具桥读取正文和授权资源。任务记录区分可用和已加载技能。
 
@@ -148,9 +148,11 @@ npm run release:win
 
 `npm run dev` 会启动 esbuild 监听：桌面界面和样式改动自动刷新窗口，主进程、预加载和工具改动自动重启 Electron。类型检查请单独运行 `npm run typecheck`。
 
+长期记忆默认开启，已有的关闭选择会保留。在「设置 → 记忆」可以查看个人与项目记忆、编辑偏好、停用条目和清空当前账号的自动记忆。自动记忆使用本机 MemoryCore 保存和召回，抽取使用设置里的兼容模型。开发热重载时可先运行 `npm run memorycore:prepare` 准备运行组件；`npm start` 和 Windows 打包会自动准备。
+
 在左下角用户信息 → “设置 → 连接”中填写 DeepSeek API Key，打开含 UTF-8 Markdown 或文本材料的文件夹，再输入任务。例如“读取两份报价，对比交期，生成 Markdown 报告”。任务详情可批准保存，之后点击“另存 Markdown 报告”。模型推理使用云 API，读取的资料会进入模型上下文。
 
-恩久账号在「设置 → 连接」登录，Windows 加密保存恩久会话。第三方 OAuth 授权及凭据由恩久后端处理。
+Steplume 账号在「设置 → 连接」登录，Windows 加密保存 Steplume 会话。第三方 OAuth 授权及凭据由 Steplume 后端处理。
 
 ## 引擎与迁移
 
@@ -162,16 +164,16 @@ npm run release:win
 | 企业任务知识检索 | packages/enterprise-connectors/knowledge.ts。用户身份与选库过滤 |
 | 网页登录与只读查询 | agent-engine/web.ts、packages/web-assistant 与 apps/desktop/web-prompts.ts。Playwright MCP 子进程、凭据窗口、任务级浏览器回收 |
 | Web 平台任务接口 | apps/desktop/main.ts 与 preload.ts。桌面 IPC |
-| 其余 Office 能力、团队、定时、长期记忆、技能市场、分布式调度 | 后续迁移 |
+| 其余 Office 能力、团队、定时、技能市场、分布式调度 | 后续迁移 |
 
 新增本地工具时在 catalog.ts 定义参数，在宿主引擎中实现权限和执行逻辑，再添加测试。发布前验收真实模型和企业权限、干净机安装、升级、卸载与签名。
 
 
 ## OAuth 连接器
 
-首个连接器为 GitHub App。它提供获准访问的仓库列表及用户选中的 README 版本，按只读权限调用。恩久账号在「设置 → 连接 → 恩久账号」登录，第三方授权在「能力扩展 → 连接器」完成。任务可从加号选择 GitHub 仓库工具，也可通过「添加文件 → GitHub」引用 README。旧企业令牌和网页代登录连接器已经下线。
+首个连接器为 GitHub App。它提供获准访问的仓库列表及用户选中的 README 版本，按只读权限调用。Steplume 账号在「设置 → 连接 → Steplume 账号」登录，第三方授权在「能力扩展 → 连接器」完成。任务可从加号选择 GitHub 仓库工具，也可通过「添加文件 → GitHub」引用 README。旧企业令牌和网页代登录连接器已经下线。
 
-部署时在恩久后端配置 `DESKTOP_GITHUB_CLIENT_ID`、`DESKTOP_GITHUB_CLIENT_SECRET` 与 `DESKTOP_GITHUB_CALLBACK_URL`，执行数据库迁移 `0093_desktop_connector_revocation`。回调地址使用公开可达的 HTTPS 地址，例如 `https://api.example.com/api/v1/desktop-connectors/github/callback`。管理面与运行面分开部署时，目录和调用请求路由到管理面，OAuth 回调路由到运行面。网关回调访问日志省略查询字符串。GitHub App 使用 Contents Read-only 和 Metadata Read-only，启用可过期用户令牌，并安装到试点仓库。
+部署时在 Steplume 后端配置 `DESKTOP_GITHUB_CLIENT_ID`、`DESKTOP_GITHUB_CLIENT_SECRET` 与 `DESKTOP_GITHUB_CALLBACK_URL`，执行数据库迁移 `0093_desktop_connector_revocation`。回调地址使用公开可达的 HTTPS 地址，例如 `https://api.example.com/api/v1/desktop-connectors/github/callback`。管理面与运行面分开部署时，目录和调用请求路由到管理面，OAuth 回调路由到运行面。网关回调访问日志省略查询字符串。GitHub App 使用 Contents Read-only 和 Metadata Read-only，启用可过期用户令牌，并安装到试点仓库。
 
 解绑会先取消待处理 OAuth 并持久化 `revoking` 状态，再调用 GitHub 撤销；远端确认成功后才清除绑定、账号和加密凭据。超时或失败时保留原绑定和凭据并进入 `revoke_failed`，界面显示“重试解绑”。迟到的 OAuth 回调不能恢复已解绑连接，旧解绑操作也不能清除后来建立的新绑定。
 
@@ -186,6 +188,6 @@ npm run release:win
 
 ## 知识广场
 
-从左侧进入「知识广场」，使用「设置 → 连接 → 恩久账号」登录。可按课程知识和工作经验浏览，也可搜索课程、标题、标签与分享人。支持关注分享人、收藏、从我的知识库发布或取消分享。文件沿用知识库导入流程，处理完成后可浏览解析正文。桌面内支持常见图片和 MP4 / WebM 的原始媒体预览，其他文件可查看解析文本或下载原件。预览和下载上限为 32 MB，单次从桌面添加的文件上限为 20 MB。
+从左侧进入「知识广场」，使用「设置 → 连接 → Steplume 账号」登录。可按课程知识和工作经验浏览，也可搜索课程、标题、标签与分享人。支持关注分享人、收藏、从我的知识库发布或取消分享。文件沿用知识库导入流程，处理完成后可浏览解析正文。桌面内支持常见图片和 MP4 / WebM 的原始媒体预览，其他文件可查看解析文本或下载原件。预览和下载上限为 32 MB，单次从桌面添加的文件上限为 20 MB。
 
-「引用到工作」把所选文件或知识简介带入新任务。后端按当前账号、组织、文件权限和版本校验引用，每次读取前再次检查。取消分享保留原知识库和文件。桌面使用同一套恩久账号与数据，后端部署时应用 Alembic 迁移 0092_desktop_plaza。
+「引用到工作」把所选文件或知识简介带入新任务。后端按当前账号、组织、文件权限和版本校验引用，每次读取前再次检查。取消分享保留原知识库和文件。桌面使用同一套 Steplume 账号与数据，后端部署时应用 Alembic 迁移 0092_desktop_plaza。

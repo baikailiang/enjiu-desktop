@@ -12,29 +12,30 @@ const fail = (message) => {
 };
 const config = JSON.parse(await readFile("update.config.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
-const outDir = text(process.env.ENJIU_OUTPUT_DIR, 200) || "release";
+const brand = JSON.parse(await readFile("brand.config.json", "utf8"));
+const outDir = text(process.env.STEPLUME_OUTPUT_DIR, 200) || "release";
 const channel =
-  text(process.env.ENJIU_UPDATE_CHANNEL, 32) ||
+  text(process.env.STEPLUME_UPDATE_CHANNEL, 32) ||
   text(config.channel, 32) ||
   "latest";
-const url = text(process.env.ENJIU_UPDATE_URL) || text(config.url);
+const url = text(process.env.STEPLUME_UPDATE_URL) || text(config.url);
 const requireSignature = config.requireSignature !== false;
-const publisherRows = process.env.ENJIU_UPDATE_PUBLISHER
-  ? [process.env.ENJIU_UPDATE_PUBLISHER]
+const publisherRows = process.env.STEPLUME_UPDATE_PUBLISHER
+  ? [process.env.STEPLUME_UPDATE_PUBLISHER]
   : Array.isArray(config.publisher)
     ? config.publisher
     : [config.publisher];
 const publisher = publisherRows
   .map((value) => text(value, 300))
   .filter(Boolean);
-const installer = resolve(outDir, "EnjiuMind-Setup-x64.exe");
+const installer = resolve(outDir, brand.installerName);
 if (!existsSync(installer))
   fail("找不到安装包 " + installer + "，请先运行 npm run dist:win");
 if (!url)
   fail("未配置更新源。请在 update.config.json 填写正式 HTTPS 更新根地址。");
 if (requireSignature && !publisher.length)
   fail(
-    "未配置签名发布者。请在 update.config.json 填写固定 publisher，或设置 ENJIU_UPDATE_PUBLISHER。",
+    "未配置签名发布者。请在 update.config.json 填写固定 publisher，或设置 STEPLUME_UPDATE_PUBLISHER。",
   );
 
 const signature = await new Promise((resolveRun) => {
@@ -44,7 +45,7 @@ const signature = await new Promise((resolveRun) => {
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "$s=Get-AuthenticodeSignature -LiteralPath $env:ENJIU_SIGN_FILE;" +
+      "$s=Get-AuthenticodeSignature -LiteralPath $env:STEPLUME_SIGN_FILE;" +
         "[pscustomobject]@{Status=[string]$s.Status;" +
         "Subject=[string]$s.SignerCertificate.Subject}|ConvertTo-Json -Compress",
     ],
@@ -52,7 +53,7 @@ const signature = await new Promise((resolveRun) => {
       windowsHide: true,
       timeout: 20000,
       maxBuffer: 1024 * 1024,
-      env: { ...process.env, ENJIU_SIGN_FILE: installer },
+      env: { ...process.env, STEPLUME_SIGN_FILE: installer },
     },
     (error, stdout) =>
       resolveRun(error ? { status: "ERROR" } : JSON.parse(stdout.trim() || "{}")),
@@ -108,8 +109,8 @@ if (!fileMatch)
 const manifestUrl = fileMatch[1].trim();
 const manifestSha = fileMatch[2].trim();
 const manifestSize = Number(fileMatch[3]);
-if (decodeURIComponent(manifestUrl) !== "EnjiuMind-Setup-x64.exe")
-  fail("更新清单指向的文件名不是 EnjiuMind-Setup-x64.exe：" + manifestUrl);
+if (decodeURIComponent(manifestUrl) !== brand.installerName)
+  fail("更新清单指向的文件名不是 " + brand.installerName + "：" + manifestUrl);
 const sha512 = createHash("sha512");
 for await (const chunk of createReadStream(installer)) sha512.update(chunk);
 const actual512 = sha512.digest("base64");

@@ -207,18 +207,24 @@ for (const withProject of [false,true]) test(
       );
       assert.ok(data.events.some((e) => e.type === "artifact.created"));
       assert.deepEqual([...seen].sort(), [
+        "create_csv_report",
+        "create_excel_report",
+        ...(withProject ? ["create_pptx_report"] : []),
         "create_report",
         "create_word_report",
         "list_materials",
         "read_excel",
         "read_text",
+        "search_materials",
+        "transform_table",
+        "web_fetch",
       ]);
       assert.equal(returnedMaterial, true, "工作区文件内容应返回给模型");
       if (withProject) {
         const artifact = data.events.find(e=>e.type==="artifact.created")!;
         assert.equal(engine.store.db.prepare("SELECT state FROM artifact_files WHERE id=?").get(artifact.ref)?.state,"saved");
         const file = await engine.projects!.publish(artifact.ref);
-        assert.ok(file.startsWith(await realpath(join(root,"项目","恩久成果"))));
+        assert.ok(file.startsWith(await realpath(join(root,"项目","Steplume 成果"))));
         assert.match(await readFile(file,"utf8"),/交期 18 天/);
       }
       const followup = engine.start({
@@ -331,11 +337,17 @@ for (const withProject of [false,true]) test(
       }, researchContext);
       await engine.active!.done;
       assert.deepEqual([...seen].sort(), [
+        "create_csv_report",
+        "create_excel_report",
+        ...(withProject ? ["create_pptx_report"] : []),
         "create_report",
         "create_word_report",
         "list_materials",
         "read_excel",
         "read_text",
+        "search_materials",
+        "transform_table",
+        "web_fetch",
       ]);
       assert.equal(
         engine.store.snapshot().runs.find((r) => r.id === restricted)?.status,
@@ -364,11 +376,17 @@ for (const withProject of [false,true]) test(
         assert.equal(engine.store.sessionExpertState(request)?.previousExpertId, mainSpec.id);
         assert.equal(engine.projects!.taskDir(session), dir);
         assert.deepEqual([...seen].sort(), [
+          "create_csv_report",
+          "create_excel_report",
+          "create_pptx_report",
           "create_report",
           "create_word_report",
           "list_materials",
           "read_excel",
           "read_text",
+          "search_materials",
+          "transform_table",
+          "web_fetch",
         ]);
       }
       const nextSpec = withProject ? researchSpec : mainSpec;

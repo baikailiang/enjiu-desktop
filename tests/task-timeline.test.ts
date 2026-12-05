@@ -11,38 +11,61 @@ import type { Entry, Run } from "../packages/contracts";
 const run: Run = {id:"r",session:"s",mode:"do",prompt:"核对交期",status:"completed",result:"已完成核对"};
 const entry = (seq: number,type:string,text:string,meta:Partial<Entry> = {}): Entry =>
   ({seq,run:run.id,type,text,ref:"",...meta});
-test("交错的同名调用按 ID 归并，文件按路径去重，终稿和产物各保留一份", () => {
+test("进度正文与审批按发生顺序回放，工具事件不显示，终稿和产物各保留一份", () => {
   const turn = projectTurn(run,[
     entry(1,"run.started","",{at:1000}),
-    entry(2,"tool.started","read_excel",{callId:"a",detail:"甲.xlsx"}),
-    entry(3,"tool.started","read_excel",{callId:"b",detail:"甲.xlsx"}),
-    entry(4,"tool.started","read_excel",{callId:"c",detail:"乙.xlsx"}),
-    ...["b","c","a"].map((callId,i)=>entry(5+i,"tool.finished","read_excel",{callId})),
-    entry(8,"message.delta","正在核对"),entry(9,"message.delta",run.result),
-    entry(10,"artifact.created","Word 报告",{ref:"file"}),entry(11,"run.completed",run.result,{at:3500}),
+    entry(2,"message.progress","我会先核对交期。"),
+    entry(3,"tool.started","read_excel",{callId:"a",detail:"甲.xlsx"}),
+    entry(4,"tool.failed","read_excel · 材料缺失",{callId:"a"}),
+    entry(5,"message.delta","发现甲缺少交期，先标记为待补。"),
+    entry(6,"message.delta","发现甲缺少交期，先标记为待补。"),
+    entry(7,"interaction.approval","保存报告？",{ref:"q"}),
+    entry(8,"interaction.closed","已批准",{ref:"q"}),
+    entry(9,"tool.finished","create_word_report",{callId:"b"}),
+    entry(10,"artifact.created","Word 报告",{ref:"file"}),
+    entry(11,"message.delta",run.result),entry(12,"message.delta",run.result + "\n"),
+    entry(13,"run.completed",run.result,{at:3500}),
   ]);
-  assert.equal(turn.summary,"已完成 · 读取 2 份材料，生成 1 份报告");
-  assert.equal(turn.duration,2500);
-  assert.deepEqual(turn.steps.map(s=>s.detail),["甲.xlsx","甲.xlsx","乙.xlsx","正在核对"]);
-  assert.equal(turn.final,run.result); assert.equal(turn.artifacts.length,1);
+  assert.deepEqual(turn.timeline.map(({ kind, event }) => [kind, event.seq]), [["progress",2],["progress",5],["card",7]]);
+  assert.equal(turn.final,run.result);
+  assert.equal(turn.liveStatus, "");
+  assert.equal(turn.artifacts.length,1);
+  assert.equal(turn.closed.get("q")?.text,"已批准");
 });
-test("审批超时、中断和失败可回放；旧工具记录缺少关联和时间时保持原序", () => {
-  const events=[entry(1,"tool.started","read_excel"),entry(4,"tool.finished","read_excel"),
-    entry(6,"interaction.approval","保存报告？",{ref:"q"})];
+test("运行时保留每段正文，等待人工审批时只显示对应的卡片", () => {
+  const first = entry(1,"message.progress","正在核对");
+  const second = entry(4,"message.progress","发现一条缺失记录");
+  const approval = entry(6,"interaction.approval","保存报告？",{ref:"q"});
+  const events = [first, second, approval];
   const waiting={...run,status:"waiting",result:""};
-  assert.equal(projectTurn(waiting,events).pending.length,1);
+  const active = projectTurn(waiting,events);
+  assert.equal(active.liveStatus, "");
+  assert.deepEqual(active.timeline.map(item => item.event), events);
   const closed=projectTurn(waiting,[...events,entry(9,"interaction.closed","等待超时",{ref:"q"})]);
-  assert.equal(closed.pending.length,0); assert.equal(closed.closed.get("q")?.text,"等待超时");
-  const interrupted=projectTurn({...waiting,status:"interrupted"},events);
-  assert.equal(interrupted.duration,undefined); assert.equal(interrupted.pending.length,0);
-  assert.deepEqual(interrupted.steps.map(s=>s.seq),[1,4]);
-  const failed=projectTurn(run,[entry(1,"tool.started","read_text",{callId:"a"}),
-    entry(2,"tool.failed","read_text · 材料缺失",{callId:"a"})]);
-  assert.match(failed.summary,/1 个步骤失败/);assert.equal(failed.steps[0].error,"材料缺失");
-  assert.equal(projectTurn(run,[entry(1,"message.delta",run.result)]).steps.length,0);
+  assert.equal(closed.liveStatus,"等待你的操作…");
+  assert.equal(closed.closed.get("q")?.text,"等待超时");
+  const failed=projectTurn({...waiting,status:"failed",result:"材料缺失"},events);
+  assert.equal(failed.final, "");
+  assert.equal(failed.liveStatus, "");
+  assert.deepEqual(failed.timeline.map(item => item.event), events);
+  assert.equal(projectTurn({...waiting,status:"running"},[first]).liveStatus,"任务正在执行…");
+});
+test("普通回复只展示终稿，旧记录可回退到最后一条答复，内部汇总不进入正文", () => {
+  const answer = entry(1,"message.delta",run.result);
+  const summary = entry(2,"task.summary","已读资料：材料.txt；生成文件：无；未完成：无");
+  assert.deepEqual(projectTurn(run,[answer, summary]).timeline, []);
+  assert.equal(projectTurn({...run,result:""},[answer, summary]).final,run.result);
+  const progress = entry(1,"message.progress","接下来核对交期。");
+  const withoutAnswer = projectTurn({...run,result:progress.text},[progress]);
+  assert.equal(withoutAnswer.final, "");
+  assert.deepEqual(withoutAnswer.timeline.map(item => item.event),[progress]);
+  const legacyProgress = entry(1,"message.delta","接下来核对交期。");
+  const legacy = projectTurn({...run,result:""},[legacyProgress,entry(2,"tool.started","read_excel")]);
+  assert.equal(legacy.final, "");
+  assert.deepEqual(legacy.timeline.map(item => item.event),[legacyProgress]);
 });
 test("旧事件表升级后读取旧行；按轮次和游标增量查询容许全局序号跳号", () => {
-  const file=join(mkdtempSync(join(tmpdir(),"enjiu-events-")),"desktop.sqlite");
+  const file=join(mkdtempSync(join(tmpdir(),"steplume-events-")),"desktop.sqlite");
   const old=new DatabaseSync(file);
   old.exec("CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT,type TEXT,text TEXT,ref TEXT)");
   old.prepare("INSERT INTO events(run,type,text,ref) VALUES(?,?,?,?)").run("old","message.delta","历史正文","");

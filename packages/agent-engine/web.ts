@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { startWebProxy } from "./web-proxy";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
@@ -42,10 +43,15 @@ export interface WebSessionOptions {
   cli: string;
   taskDir: string;
   signal: AbortSignal;
+  entryOrigins?: ReadonlySet<string>;
+  accessMode?: "always" | "auto";
+  forceProxy?: boolean;
+  siteAllowed?: (host: string) => boolean;
   headless?: boolean;
   waitTimeoutMs?: number;
   status: (text: string) => void;
   confirmOrigin: (origin: string, display: string) => Promise<boolean>;
+  confirmClick?: (page: string, label: string) => Promise<boolean>;
   credentials: (
     request: WebCredentialRequest,
   ) => Promise<{ username: string; password: string } | undefined>;
@@ -115,6 +121,7 @@ function webEnvironment() {
 export class WebSession {
   private client?: Client;
   private starting?: Promise<Client>;
+  private proxy?: Awaited<ReturnType<typeof startWebProxy>>;
   private closed = false;
   private allowed = new Set<string>();
   private loggedIn = false;
@@ -162,6 +169,7 @@ export class WebSession {
   }
 
   private async authorize(origin: string, display: string) {
+    if (this.options.siteAllowed?.(new URL(origin).hostname) === false) return false;
     if (this.allowed.has(origin)) return true;
     const ok = await this.options
       .confirmOrigin(origin, display)
@@ -171,10 +179,14 @@ export class WebSession {
   }
 
   private async ensureAllowed(page: PageProbe) {
+    const target = validateWebUrl(page.url);
+    if (target.origin !== page.origin) throw Error("无法确认当前网页地址。");
+    if (this.proxy && !this.allowed.has(target.origin))
+      throw Error("当前站点尚未获准。请通过 web_open 申请打开：" + target.display);
     if (
       !(await this.authorize(
-        page.origin,
-        displayUrl(page.url),
+        target.origin,
+        target.display,
       ))
     )
       throw Error("用户未确认该网站地址。");
@@ -217,6 +229,21 @@ export class WebSession {
         "--redact-url-params",
         "token,access_token,refresh_token,code,ticket,session,sessionid,authorization",
       ];
+      if (this.options.accessMode || this.options.forceProxy) {
+        this.proxy = await startWebProxy(this.allowed, this.options.signal, this.options.siteAllowed);
+        const config = join(this.options.taskDir, "browser.json");
+        await writeFile(config, JSON.stringify({ browser: {
+          launchOptions: { args: [
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            "--disable-features=AsyncDns,DnsOverHttps",
+          ] },
+          contextOptions: { serviceWorkers: "block", acceptDownloads: false },
+        } }));
+        args.push("--config", config, "--proxy-server", this.proxy.url, "--proxy-bypass", "<-loopback>");
+      }
       if (this.options.headless) args.push("--headless");
       const transport = new StdioClientTransport({
         command: process.execPath,
@@ -227,7 +254,7 @@ export class WebSession {
       });
       transport.stderr?.on("data", () => {});
       const client = new Client({
-        name: "enjiu-web-assistant",
+        name: "steplume-web-assistant",
         version: "1.0.0",
       });
       try {
@@ -252,6 +279,10 @@ export class WebSession {
     })();
     try {
       return await this.starting;
+    } catch (error) {
+      this.proxy?.close();
+      this.proxy = undefined;
+      throw error;
     } finally {
       this.starting = undefined;
     }
@@ -294,8 +325,25 @@ export class WebSession {
     await this.call(name, args, ms, true);
   }
 
+  private rejectBlockedNavigation() {
+    const blocked = this.proxy?.blockedOrigins();
+    if (blocked?.length)
+      throw Error("网页访问被拦截。待授权站点：" + blocked.slice(0, 5).join("、") + "。可用 web_open 请求打开所需站点。");
+  }
+
   private async navigate(url: string) {
-    await this.quietCall("browser_navigate", { url }, 65000);
+    await this.ensureClient();
+    this.proxy?.clearBlocked();
+    try {
+      await this.quietCall("browser_navigate", { url }, 65000);
+    } catch (error) {
+      if (this.proxy?.blockedOrigins().length) {
+        // Let the browser leave its failed navigation before the user reopens an approved destination.
+        await this.quietCall("browser_navigate", { url: "about:blank" }, 5000).catch(() => {});
+        this.rejectBlockedNavigation();
+      }
+      throw error;
+    }
     let page = await this.pageInfo();
     if (page.bodyLength < 20 && !page.hasPassword) {
       await new Promise((resolve) => setTimeout(resolve, 900));
@@ -310,11 +358,11 @@ export class WebSession {
       { function: PAGE_PROBE_SCRIPT },
       30000,
     );
-    try {
-      return parseProbe(text);
-    } catch {
-      throw Error("页面信息解析失败，请稍后重试。");
-    }
+    let page: PageProbe;
+    try { page = parseProbe(text); }
+    catch { throw Error("页面信息解析失败，请稍后重试。"); }
+    if (this.proxy && !/^https?:/i.test(page.url)) this.rejectBlockedNavigation();
+    return page;
   }
 
   private async snapshot() {
@@ -348,12 +396,23 @@ export class WebSession {
   private async open(raw: string) {
     this.ensureOpen();
     const target = validateWebUrl(raw);
+    if (this.options.siteAllowed?.(new URL(target.origin).hostname) === false) throw Error("安全中心已禁止访问此站点");
+    if (this.options.entryOrigins && !this.options.entryOrigins.has(target.origin))
+      throw Error("请先在任务中提供要打开的站点网址。");
+    if (this.options.accessMode === "always" && this.allowed.has(target.origin) &&
+      !(await this.options.confirmOrigin(target.origin, target.display)))
+      throw Error("用户未确认本次网页访问。");
     if (!(await this.authorize(target.origin, target.display)))
       throw Error("用户未确认网站地址。");
     this.options.status("打开网页");
     this.submittedOrigin = undefined;
     this.failedLoginKey = undefined;
     const page = await this.navigate(target.url);
+    if (this.proxy && !this.allowed.has(page.origin)) {
+      const redirected = displayUrl(page.url);
+      await this.quietCall("browser_navigate", { url: "about:blank" }, 5000).catch(() => {});
+      throw Error("跨站跳转已拦截。请通过 web_open 申请打开：" + redirected);
+    }
     if (page.origin && page.origin !== target.origin) {
       if (
         !(await this.authorize(
@@ -380,7 +439,7 @@ export class WebSession {
     this.ensureOpen();
     const page = await this.pageInfo();
     await this.ensureAllowed(page);
-    if (this.loggedIn || hasSuccessMarker(page)) {
+    if (!page.hasPassword && !isVerificationPage(page) && (this.loggedIn || hasSuccessMarker(page))) {
       this.loggedIn = true;
       return `当前页面已登录（${displayUrl(page.url)}），无需再次填写凭据。`;
     }
@@ -404,15 +463,15 @@ export class WebSession {
       return "无法识别登录输入框，请用户在浏览器中手动登录，完成后调用 web_wait_for_user。";
     if (fields.multiplePasswords)
       return "页面包含多个密码框，第一版不支持自动填写。请用户在浏览器中手动登录，完成后调用 web_wait_for_user。";
-    const credentialOrigin = resolveFormOrigin(
-      page.url,
-      page.formAction,
-    );
-    if (
-      credentialOrigin !== page.origin &&
-      !(await this.authorize(credentialOrigin, credentialOrigin))
-    )
-      throw Error("用户未确认凭据接收网站地址。");
+    let credentialOrigin: string;
+    try {
+      credentialOrigin = resolveFormOrigin(page.url, page.formAction);
+    } catch {
+      return "无法确认登录表单的凭据接收地址，请在浏览器中手动登录，然后调用 web_wait_for_user。";
+    }
+    if (credentialOrigin !== page.origin)
+      return "登录表单将凭据发送到其他站点，请在浏览器中手动登录，然后调用 web_wait_for_user。";
+    const approvedOrigin = validateWebUrl(page.url).origin;
     this.options.status("等待输入凭据");
     const attempt = limited(
       this.options.signal,
@@ -435,6 +494,7 @@ export class WebSession {
       throw error;
     }
     if (!credentials) {
+      this.failedLoginKey = this.failureKey(page);
       if (attempt.aborted && !this.options.signal.aborted)
         throw Error("等待输入凭据超时，请重新登录。");
       throw Error("用户取消登录。");
@@ -445,6 +505,13 @@ export class WebSession {
     let password: string | undefined = credentials.password;
     credentials = undefined;
     try {
+      const current = await this.pageInfo();
+      const currentFields = chooseLoginFields(current);
+      if (current.url !== page.url || current.origin !== approvedOrigin ||
+          current.formAction !== page.formAction || !current.hasPassword ||
+          currentFields.multiplePasswords || currentFields.username?.selector !== fields.username.selector ||
+          currentFields.password?.selector !== fields.password.selector)
+        throw Error("登录页面已变化，请重新确认登录。");
       await this.quietCall(
         "browser_fill_form",
         {
@@ -475,10 +542,11 @@ export class WebSession {
       username = undefined;
       password = undefined;
     }
-    this.options.status("登录已提交，正在确认结果");
-    let submitted = false;
-    if (fields.submit) {
-      try {
+    const submission = await this.pageInfo();
+    if (submission.url !== page.url || submission.formAction !== page.formAction || !submission.hasPassword)
+      return "登录页面已变化，请让用户在浏览器中确认登录状态，再调用 web_wait_for_user。";
+    try {
+      if (fields.submit) {
         await this.quietCall(
           "browser_click",
           {
@@ -487,16 +555,14 @@ export class WebSession {
           },
           20000,
         );
-        submitted = true;
-      } catch {}
-    }
-    if (!submitted) {
-      try {
+      } else {
         await this.quietCall("browser_press_key", { key: "Enter" }, 15000);
-      } catch {
-        throw Error("登录表单未能提交，请用户在浏览器中手动登录。");
       }
+    } catch {
+      this.failedLoginKey = this.failureKey(page);
+      return "无法确认登录表单是否已提交。请用户在浏览器中确认状态，然后调用 web_wait_for_user。";
     }
+    this.options.status("登录已提交，正在确认结果");
     const submittedUrl = page.url;
     this.submittedOrigin = page.origin;
     const deadline = Date.now() + 18000;
@@ -566,13 +632,31 @@ export class WebSession {
       return choice.ambiguous.length
         ? `找到多个匹配：${choice.ambiguous.join("；")}。请提供更完整的控件名称。`
         : `未找到「${text}」，请先调用 web_read 查看页面后再试。`;
-    await this.quietCall(
-      "browser_click",
-      { element: choice.target.label, target: choice.target.ref },
-      20000,
-    );
+    if (!isReadOnlyClickLabel(choice.target.label))
+      throw Error("网页分析只允许浏览和查询，无法执行该操作。");
+    if (this.options.confirmClick && (this.options.accessMode === "always" ||
+      !["link", "tab", "menuitem", "treeitem"].includes(choice.target.role))) {
+      if (!(await this.options.confirmClick(displayUrl(page.url), choice.target.label)))
+        throw Error("用户未批准点击该控件。");
+      const confirmed = chooseClickTarget((await this.find(text)).matches, text).target;
+      if ((await this.pageInfo()).url !== page.url || confirmed?.ref !== choice.target.ref ||
+          confirmed.label !== choice.target.label || confirmed.role !== choice.target.role)
+        throw Error("页面已变化，请重新读取后再操作。");
+    }
+    this.proxy?.clearBlocked();
+    try {
+      await this.quietCall("browser_click", { element: choice.target.label, target: choice.target.ref }, 20000);
+    } catch (error) {
+      this.rejectBlockedNavigation();
+      throw error;
+    }
     await new Promise((resolve) => setTimeout(resolve, 500));
     const after = await this.pageInfo();
+    if (this.proxy && !this.allowed.has(after.origin)) {
+      const redirected = displayUrl(after.url);
+      await this.quietCall("browser_navigate", { url: "about:blank" }, 5000).catch(() => {});
+      throw Error("点击后的跨站跳转已拦截。请通过 web_open 申请打开：" + redirected);
+    }
     if (after.origin && after.origin !== page.origin) {
       if (
         !(await this.authorize(
@@ -663,6 +747,7 @@ export class WebSession {
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const after = await this.pageInfo();
+    await this.ensureAllowed(after);
     if (after.hasPassword)
       return "仍停留在登录页面，登录尚未完成。请用户检查浏览器后再次继续。";
     if (isVerificationPage(after))
@@ -689,6 +774,8 @@ export class WebSession {
       } catch {}
       await client.close().catch(() => {});
     }
+    this.proxy?.close();
+    this.proxy = undefined;
     await rm(this.options.taskDir, { recursive: true, force: true }).catch(
       () => {},
     );

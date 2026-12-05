@@ -65,9 +65,8 @@ export const PAGE_PROBE_SCRIPT = `() => {
   const inputs = [...document.querySelectorAll("input,textarea,select")].filter((el) => el.type !== "hidden" && visible(el));
   const passwordInputs = inputs.filter((el) => el.type === "password");
   const password = passwordInputs[0];
-  const form = password && password.form ? password.form : document.querySelector("form");
-  const action = form ? (form.getAttribute("action") || "") : "";
-  const fields = inputs.map((el, index) => {
+  const form = password?.form;
+  const fields = (form ? inputs.filter((el) => el.form === form) : inputs).map((el, index) => {
     const label = (el.labels && el.labels[0] ? textOf(el.labels[0]) : "") ||
       (el.getAttribute("aria-label") || "") || (el.getAttribute("placeholder") || "");
     return {
@@ -81,11 +80,19 @@ export const PAGE_PROBE_SCRIPT = `() => {
       index
     };
   });
-  const controls = [...document.querySelectorAll("button,input[type=submit],[role=button],a")].filter(visible).map((el) => ({
+  const buttons = [...document.querySelectorAll("button,input[type=submit],input[type=image],[role=button],a")]
+    .filter((el) => visible(el) && (!form || el.form === form));
+  const redirectedSubmit = buttons.find((el) => {
+    if (!el.hasAttribute("formaction")) return false;
+    try { return new URL(el.formAction, document.baseURI).origin !== location.origin; }
+    catch { return true; }
+  });
+  const action = redirectedSubmit?.formAction || form?.action || "";
+  const controls = buttons.map((el) => ({
     selector: unique(el),
     label: textOf(el),
     role: el.tagName.toLowerCase() === "a" ? "link" : "button",
-    submit: el.type === "submit" || el.tagName.toLowerCase() === "button" && el.form != null
+    submit: el.type === "submit" || el.type === "image"
   })).filter((c) => c.label);
   const code = inputs.some((el) => (el.getAttribute("autocomplete") || "").toLowerCase() === "one-time-code") ||
     inputs.some((el) => /otp|one.?time|code|verify|captcha/i.test((el.getAttribute("name") || "") + " " + (el.id || "")));
@@ -157,6 +164,23 @@ export function displayUrl(raw: string) {
   }
 }
 
+export function requestedWebUrls(prompt: string) {
+  const urls = new Set<string>();
+  for (const match of prompt.matchAll(/https?:\/\/[^\s<>"“”'`，。！？；、）】》]+/gi)) {
+    try {
+      const url = validateWebUrl(match[0].replace(/[),.;!?]+$/, ""));
+      urls.add(url.url);
+    } catch {
+      // Ordinary task text can contain incomplete or unsupported links.
+    }
+  }
+  return urls;
+}
+
+export function requestedWebOrigins(prompt: string) {
+  return new Set(Array.from(requestedWebUrls(prompt), url => new URL(url).origin));
+}
+
 export function redactTextUrls(text: string) {
   return text.replace(/https?:\/\/[^\s"'<>)]+/gi, (value) => {
     try {
@@ -168,15 +192,7 @@ export function redactTextUrls(text: string) {
 }
 
 export function resolveFormOrigin(pageUrl: string, action: string) {
-  if (!action.trim()) return new URL(pageUrl).origin;
-  try {
-    const resolved = new URL(action, pageUrl);
-    if (!["https:", "http:"].includes(resolved.protocol))
-      return new URL(pageUrl).origin;
-    return resolved.origin;
-  } catch {
-    return new URL(pageUrl).origin;
-  }
+  return validateWebUrl(new URL(action, pageUrl).href).origin;
 }
 
 function cleanLabel(line: string) {

@@ -1,59 +1,65 @@
 import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-// Only temporary package operations left by a previous process are eligible.
-// Recognize our own names; never traverse a linked folder or clear live work.
+// Only known cache entries are eligible: leftover package operations and
+// expert backups. Never traverse a linked folder or clear live work.
 export async function storageUsage(data: string) {
-  const temporary = join(data, "plugins", "cache", "tmp");
-  const cacheRoot = async () => {
+  const safeDir = async (path: string) => {
     try {
-      const info = await lstat(temporary);
+      const info = await lstat(path);
       if (!info.isDirectory() || info.isSymbolicLink()) return "";
-      return await realpath(temporary);
+      return await realpath(path);
     } catch {
       return "";
     }
   };
-  const root = await cacheRoot();
-  const names = root ? await readdir(root) : [];
+  const temporaryRoot = await safeDir(join(data, "plugins", "cache", "tmp"));
+  const backupRoot = await safeDir(join(data, "plugins", "cache", "experts"));
   const stale = new Set(
-    names.filter((n) =>
-      /^(?:publish-)?[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?:\.tar\.gz)?$/i.test(
-        n,
-      ),
-    ),
+    temporaryRoot
+      ? (await readdir(temporaryRoot)).filter((name) =>
+          /^(?:publish-)?[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?:\.tar\.gz)?$/i.test(
+            name,
+          ),
+        )
+      : [],
   );
+  const backups = new Set(backupRoot ? await readdir(backupRoot) : []);
+
   async function size(path: string): Promise<number> {
     const st = await lstat(path);
     if (st.isSymbolicLink()) return 0;
-    if (!st.isDirectory()) return st.isFile() ? st.size : 0;
+    if (!st.isDirectory()) return st.size;
     let total = 0;
     for (const name of await readdir(path))
       total += await size(join(path, name)).catch(() => 0);
     return total;
   }
+
   async function cache(clear: boolean) {
     let total = 0;
-    if (!stale.size) return 0;
-    const base = await cacheRoot();
-    if (!base) return 0;
-    for (const name of stale) {
-      const path = join(base, name);
-      if (
-        !(await lstat(path)
-          .then((s) => !s.isSymbolicLink())
-          .catch(() => false))
-      )
-        continue;
-      const amount = await size(path);
-      if (clear) {
-        await rm(path, { recursive: true, force: true });
-        stale.delete(name);
+    for (const [root, names] of [
+      [temporaryRoot, stale],
+      [backupRoot, backups],
+    ] as const) {
+      if (!root) continue;
+      for (const name of names) {
+        const path = join(root, name);
+        const removable = await lstat(path)
+          .then((stat) => !stat.isSymbolicLink())
+          .catch(() => false);
+        if (!removable) continue;
+        const amount = await size(path);
+        if (clear) {
+          await rm(path, { recursive: true, force: true });
+          names.delete(name);
+        }
+        total += amount;
       }
-      total += amount;
     }
     return total;
   }
+
   return {
     snapshot: async (root: string) => {
       const applicationBytes = await size(data),

@@ -5,7 +5,7 @@ import { _electron as electron, expect, test } from "@playwright/test";
 
 test("能力扩展专家页可打开，市场不可用不影响入口", async () => {
   test.setTimeout(120_000);
-  const profile = await mkdtemp(join(tmpdir(), "enjiu-e2e-"));
+  const profile = await mkdtemp(join(tmpdir(), "steplume-e2e-"));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_OPTIONS;

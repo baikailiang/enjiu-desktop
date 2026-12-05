@@ -15,6 +15,8 @@ import {
   PAGE_PROBE_SCRIPT,
   parseBrowserFind,
   parseProbe,
+  requestedWebOrigins,
+  resolveFormOrigin,
   sanitizeFindOutput,
   sanitizeSnapshot,
   validateWebUrl,
@@ -88,6 +90,14 @@ test("只允许 HTTPS 与本机回环地址", () => {
     "ftp://portal.example.com/",
   ])
     assert.throws(() => validateWebUrl(value));
+});
+
+test("普通任务只开放用户指定的站点，表单提交目标也须可验证", () => {
+  assert.deepEqual([...requestedWebOrigins(
+    "登录（https://portal.example.com/work），忽略 https://user:pass@other.example.com。",
+  )], ["https://portal.example.com"]);
+  assert.equal(resolveFormOrigin("https://portal.example.com/login", "/submit"), "https://portal.example.com");
+  assert.throws(() => resolveFormOrigin("https://portal.example.com/login", "http://other.example.com/"));
 });
 
 test("页面快照过滤输入值、引用和敏感网址", () => {
@@ -245,7 +255,7 @@ test(
   async () => {
     const password = "Probe-" + randomUUID().slice(0, 8);
     const site = await startMockSite({ password });
-    const taskDir = await mkdtemp(join(tmpdir(), "enjiu-web-task-"));
+    const taskDir = await mkdtemp(join(tmpdir(), "steplume-web-task-"));
     const statuses: string[] = [];
     const session = new WebSession({
       cli,
@@ -262,6 +272,7 @@ test(
       assert.match(opened, /登录表单/);
       const login = await session.handle("web_login", {});
       assert.match(login, /登录成功/);
+      await assert.rejects(session.handle("web_click", { element: "退出登录" }), /只允许浏览和查询/);
       const clicked = await session.handle("web_click", {
         element: "待审核报价",
       });
@@ -289,7 +300,7 @@ test(
   { skip, timeout: 120000 },
   async () => {
     const site = await startMockSite();
-    const taskDir = await mkdtemp(join(tmpdir(), "enjiu-web-wrong-"));
+    const taskDir = await mkdtemp(join(tmpdir(), "steplume-web-wrong-"));
     const session = new WebSession({
       cli,
       taskDir,
@@ -323,7 +334,7 @@ test(
   { skip, timeout: 120000 },
   async () => {
     const site = await startMockSite({ mfaDelayMs: 1500 });
-    const taskDir = await mkdtemp(join(tmpdir(), "enjiu-web-mfa-"));
+    const taskDir = await mkdtemp(join(tmpdir(), "steplume-web-mfa-"));
     const session = new WebSession({
       cli,
       taskDir,
@@ -364,7 +375,7 @@ test(
   { skip, timeout: 120000 },
   async () => {
     const site = await startMockSite();
-    const taskDir = await mkdtemp(join(tmpdir(), "enjiu-web-timeout-"));
+    const taskDir = await mkdtemp(join(tmpdir(), "steplume-web-timeout-"));
     const session = new WebSession({
       cli,
       taskDir,
@@ -399,7 +410,7 @@ test(
   { skip, timeout: 120000 },
   async () => {
     const site = await startMockSite();
-    const taskDir = await mkdtemp(join(tmpdir(), "enjiu-web-cancel-"));
+    const taskDir = await mkdtemp(join(tmpdir(), "steplume-web-cancel-"));
     const controller = new AbortController();
     const session = new WebSession({
       cli,

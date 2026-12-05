@@ -64,7 +64,7 @@ function slug(value: string) {
 function expireAt(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") {
-    const parsed = Date.parse(value);
+    const parsed = Date.parse(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?$/.test(value) ? value + "Z" : value);
     if (Number.isFinite(parsed)) return parsed;
   }
   return 0;

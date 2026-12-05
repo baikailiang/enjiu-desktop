@@ -6,6 +6,7 @@ import {
   type ValueSchemaSpec,
 } from "@deepseek-ai/dsh-tools";
 import { catalog } from "./catalog";
+import { leadTools, memberTools, memberReadTools } from "../agent-engine/team";
 
 export const inject = ["tools"];
 
@@ -80,7 +81,7 @@ function parameterSchema(schema: Record<string, unknown>): ParameterSchemaSpec {
 }
 
 function dynamicTools(): DynamicTool[] {
-  const raw = process.env.ENJIU_TOOL_DEFS;
+  const raw = process.env.STEPLUME_TOOL_DEFS;
   if (!raw) return [];
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value)) throw Error("连接器工具清单无效");
@@ -107,7 +108,7 @@ function dynamicTools(): DynamicTool[] {
 }
 
 export function apply(ctx: Context) {
-  const allowed: unknown = JSON.parse(process.env.ENJIU_TOOLS ?? "[]");
+  const allowed: unknown = JSON.parse(process.env.STEPLUME_TOOLS ?? "[]");
   if (!Array.isArray(allowed) || !allowed.every((name) => typeof name === "string"))
     throw Error("助手工具授权无效");
   const names = new Set(allowed);
@@ -129,8 +130,8 @@ export function apply(ctx: Context) {
       defineTool({
         name: tool.name,
         description:
-          tool.name === "load_skill" && process.env.ENJIU_SKILL_CATALOG
-            ? tool.description + "\n" + process.env.ENJIU_SKILL_CATALOG
+          tool.name === "load_skill" && process.env.STEPLUME_SKILL_CATALOG
+            ? tool.description + "\n" + process.env.STEPLUME_SKILL_CATALOG
             : tool.description,
         parameters,
         output: {
@@ -160,13 +161,22 @@ export function apply(ctx: Context) {
     );
   }
   ctx.on("agent/created", ({ agent }): undefined => {
-    agent.ctx.tools.restrict({ allow: allNames });
+    const root = process.env.STEPLUME_TEAM_ROOT;
+    if (!root) {
+      agent.ctx.tools.restrict({ allow: allNames });
+      return;
+    }
+    const isLead = agent.id === root;
+    const known = new Set(agent.ctx.tools.definitions().map(tool => tool.name));
+    const allowed = isLead ? [...allNames, ...leadTools]
+      : [...allNames.filter(name => memberReadTools.includes(name)), ...memberTools];
+    agent.ctx.tools.restrict({ allow: allowed.filter(name => known.has(name)) });
   });
 }
 
-function callBridge(name: string, args: unknown, exec: { callId: string; signal: AbortSignal }) {
+function callBridge(name: string, args: unknown, exec: { callId: string; signal: AbortSignal; agent?: { id: string } }) {
   return new Promise<string>((resolve, reject) => {
-    const socket = connect(process.env.ENJIU_PIPE!);
+    const socket = connect(process.env.STEPLUME_PIPE!);
     let data = "";
     const abort = () => socket.destroy(Error("工具已取消"));
     exec.signal.addEventListener("abort", abort, { once: true });
@@ -174,8 +184,9 @@ function callBridge(name: string, args: unknown, exec: { callId: string; signal:
     socket.on("connect", () =>
       socket.write(
         JSON.stringify({
-          key: process.env.ENJIU_PIPE_KEY,
+          key: process.env.STEPLUME_PIPE_KEY,
           id: exec.callId,
+          session: exec.agent?.id,
           name,
           args,
         }) + "\n",

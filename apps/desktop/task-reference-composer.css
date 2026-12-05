@@ -1,0 +1,17 @@
+.task-references { display: grid; gap: 8px; margin-top: 8px; color: #293337; }
+.task-reference-chip { display: inline-flex; justify-self: start; align-items: center; gap: 8px; max-width: 100%; padding: 3px 8px; border: 1px solid #d4deda; border-radius: 9px; background: #f4f8f5; }
+.task-reference-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-reference-chip button, .task-reference-panel header button { min-width: 26px; border: 0; padding: 1px 5px; background: transparent; color: inherit; cursor: pointer; font-size: 17px; }
+.task-reference-panel { padding: 10px; border: 1px solid #d4deda; border-radius: 12px; background: #fff; }
+.task-reference-panel header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.task-reference-panel p { margin: 8px 0; }
+.task-reference-panel ul { display: grid; gap: 4px; max-height: 210px; margin: 6px 0; padding: 0; overflow: auto; list-style: none; }
+.task-reference-panel li { display: flex; align-items: stretch; gap: 4px; }
+.task-reference-panel li button { display: grid; gap: 3px; width: 100%; min-width: 0; padding: 7px 8px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: #f4f8f5; color: inherit; cursor: pointer; }
+.task-reference-panel li .task-reference-open { width: auto; flex: none; align-content: center; }
+.task-reference-panel li button:hover:not(:disabled) { border-color: #8aab9a; }
+.task-reference-panel li button:disabled { opacity: .68; cursor: default; }
+.task-reference-panel small, .task-reference-panel li span { color: #515f64; overflow-wrap: anywhere; }
+.task-reference-panel footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.task-reference-panel footer button { padding: 4px 8px; color: #314b40; background: white; border: 1px solid #d4deda; border-radius: 7px; cursor: pointer; }
+.task-reference-used { display: block; margin: 6px 0; color: #4d6258; font-size: var(--fs-note); overflow-wrap: anywhere; }

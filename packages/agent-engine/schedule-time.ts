@@ -4,10 +4,26 @@ const day = 24 * 60 * 60 * 1000;
 const offset = 8 * 60 * 60 * 1000;
 const dateFormat = /^\d{4}-\d{2}-\d{2}$/;
 const clockFormat = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const frequencies = new Set(["once", "daily", "workday", "weekly", "biweekly", "monthly", "semester", "interval"]);
+export const scheduleFrequencies = ["once", "daily", "workday", "weekly", "biweekly", "monthly", "semester", "interval"] as const;
+
+export function emptySchedule(now = Date.now()): ScheduleDraft {
+  return { name: "", prompt: "", expertId: "", skills: [],
+    frequency: "weekly", clock: "08:30", startsOn: beijingDate(now), weekdays: [1], monthDay: 1,
+    intervalDays: 3, semesterWeek: 1, semesterStarts: [], validity: "long", remind: false };
+}
 
 export function beijingDate(timestamp: number) {
   return new Date(timestamp + offset).toISOString().slice(0, 10);
+}
+
+export function beijingDateTime(timestamp: number) {
+  return new Date(timestamp + offset).toISOString().slice(0, 16).replace("T", " ");
+}
+
+export function scheduledTimeText(now: number, plannedAt?: number) {
+  return "当前北京时间：" + beijingDateTime(now) + "（Asia/Shanghai）。" +
+    (plannedAt ? "本次执行计划时间：" + beijingDateTime(plannedAt) + "（Asia/Shanghai）。" : "") +
+    "用户指令中的“今天”“本周”“现在”等相对时间，均以当前北京时间为准。";
 }
 
 function dateValue(value: string) {
@@ -27,7 +43,7 @@ function monday(date: number) {
 
 export function validScheduleDates(draft: ScheduleDraft) {
   const start = dateValue(draft.startsOn);
-  if (!frequencies.has(draft.frequency) || !Number.isFinite(start) || !clockFormat.test(draft.clock))
+  if (!scheduleFrequencies.includes(draft.frequency) || !Number.isFinite(start) || !clockFormat.test(draft.clock))
     throw Error("请填写有效的开始日期、重复规则和时间");
   if (!["long", "date", "count"].includes(draft.validity)) throw Error("有效期选项无效");
   if (draft.validity === "date" && (!draft.endsOn || !(dateValue(draft.endsOn) >= start)))

@@ -7,6 +7,7 @@ import { renderConnectorHeaders, type ConnectorPlugin } from "../../packages/con
 
 export interface ConnectorTool {
   name: string;
+  readOnly?: boolean;
   description: string;
   inputSchema: Record<string, unknown>;
 }
@@ -41,6 +42,8 @@ export async function connectConnectorMcp(options: {
   accessToken?: string;
   apiKey?: string;
   extraHeaders?: Record<string, string>;
+  signal?: AbortSignal;
+  siteAllowed?: (hostname: string) => boolean;
 }): Promise<ConnectorMcpConnection> {
   const { plugin } = options;
   const authHeaders = plugin.auth.type === "none"
@@ -51,17 +54,28 @@ export async function connectConnectorMcp(options: {
   const headers = {
     ...authHeaders,
     ...(options.extraHeaders ?? {}),
-    "User-Agent": "enjiu-desktop/0.2.1",
+    "User-Agent": "steplume-desktop/0.2.1",
   };
-  const client = new Client({ name: "enjiu-desktop", version: "0.2.1" });
+  const client = new Client({ name: "steplume-desktop", version: "0.2.1" });
   const transport = new StreamableHTTPClientTransport(new URL(plugin.mcpUrl), {
     requestInit: { headers },
+    fetch: options.siteAllowed ? (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (!options.siteAllowed!(url.hostname)) throw Error("安全中心已禁止访问连接器站点");
+      return fetch(input, { ...init, redirect: "error" });
+    } : undefined,
   });
+  const abort = () => { void client.close().catch(() => {}); };
+  const signal = options.signal;
+  signal?.addEventListener("abort", abort, { once: true });
   try {
+    signal?.throwIfAborted();
     await client.connect(transport);
     const listed = await client.listTools();
+    signal?.throwIfAborted();
     const tools: ConnectorTool[] = listed.tools.slice(0, 100).map((tool: Tool) => ({
       name: tool.name,
+      readOnly: tool.annotations?.readOnlyHint === true,
       description: (tool.description ?? "").slice(0, 4000),
       inputSchema:
         tool.inputSchema && typeof tool.inputSchema === "object"
@@ -86,5 +100,7 @@ export async function connectConnectorMcp(options: {
     throw error instanceof Error
       ? Error("连接器 MCP 连接失败：" + error.message)
       : Error("连接器 MCP 连接失败");
+  } finally {
+    signal?.removeEventListener("abort", abort);
   }
 }

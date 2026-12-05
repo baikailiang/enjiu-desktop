@@ -386,7 +386,7 @@
 <div class="frame">
   <div class="titlebar">
     <span class="dot"></span>
-    <strong>恩久工作台</strong>
+    <strong>Steplume Desktop</strong>
     <span class="sep">/</span>
     <span class="where">设置</span>
     <div class="win-actions" aria-hidden="true"><span>—</span><span>▢</span><span>✕</span></div>
@@ -419,7 +419,7 @@
           <div class="path-box">
             <svg class="glyph" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h7A1.5 1.5 0 0 1 19 9.5v7A1.5 1.5 0 0 1 17.5 18h-13A1.5 1.5 0 0 1 3 16.5z"/></svg>
             <div class="path-main">
-              <div class="path-value" id="rootPath">C:\Users\w\Documents\恩久工作台</div>
+              <div class="path-value" id="rootPath">C:\Users\w\Documents\Steplume Desktop</div>
               <div class="path-sub" id="rootSub">C 盘 · 剩余 61.2 GB / 237 GB · 128 个任务</div>
             </div>
             <span class="badge ok" id="rootBadge"><i class="dot2"></i>可用</span>
@@ -480,9 +480,9 @@
           </button>
           <div class="details-body" id="detailsBody" hidden>
             <dl>
-              <dt>会话与运行数据</dt><dd id="dshPath">%APPDATA%\enjiu-desktop\dsh\&lt;工作区ID&gt;\&lt;会话ID&gt;</dd>
-              <dt>报告与任务索引</dt><dd id="dbPath">%APPDATA%\enjiu-desktop\desktop.sqlite</dd>
-              <dt>专家、技能与记忆</dt><dd id="dataPath">%APPDATA%\enjiu-desktop\（experts / skills / memory）</dd>
+              <dt>会话与运行数据</dt><dd id="dshPath">%APPDATA%\steplume-desktop\dsh\&lt;工作区ID&gt;\&lt;会话ID&gt;</dd>
+              <dt>报告与任务索引</dt><dd id="dbPath">%APPDATA%\steplume-desktop\desktop.sqlite</dd>
+              <dt>专家、技能与记忆</dt><dd id="dataPath">%APPDATA%\steplume-desktop\（experts / skills / memory）</dd>
             </dl>
             <p>这些目录承载登录状态、会话恢复和专家版本，开放修改会让一次换盘牵动过多依赖，因此只做只读展示。清理时也会整体排除。</p>
           </div>
@@ -558,7 +558,7 @@
     <div class="summary-grid">
       <div><dt>任务</dt><dd>128 个</dd></div>
       <div><dt>大小</dt><dd>3.4 GB</dd></div>
-      <div><dt>目标位置</dt><dd id="migrateTarget" style="font-size:12px;word-break:break-all">D:\恩久工作台</dd></div>
+      <div><dt>目标位置</dt><dd id="migrateTarget" style="font-size:12px;word-break:break-all">D:\Steplume Desktop</dd></div>
     </div>
 
     <div class="field-error" id="migrateWarn" style="background:#fbfbfc;border-color:#e7e7e9;color:#6b6d73">
@@ -602,7 +602,7 @@
               <div class="a-meta">238 KB · 刚刚 · 已保存</div>
             </div>
           </div>
-          <div class="artifact-path">D:\恩久工作台\任务\供应商报价审核-a13f\成果\报价审核报告.docx</div>
+          <div class="artifact-path">D:\Steplume Desktop\任务\供应商报价审核-a13f\成果\报价审核报告.docx</div>
           <div class="artifact-actions">
             <button type="button" class="primary" data-demo="open">打开文件</button>
             <button type="button" data-demo="folder">打开所在文件夹</button>
@@ -622,7 +622,7 @@
             </div>
             <span class="badge warn"><i class="dot2"></i>待确认</span>
           </div>
-          <div class="artifact-path">确认后发布到：D:\恩久工作台\任务\每周报价核对\2026-11-27\成果\</div>
+          <div class="artifact-path">确认后发布到：D:\Steplume Desktop\任务\每周报价核对\2026-11-27\成果\</div>
           <div class="artifact-actions">确认前不落盘正式目录，打开与另存为均不可用。</div>
         </div>
       </div>
@@ -645,7 +645,7 @@
   "use strict";
 
   var state = {
-    root: "C:\\Users\\w\\Documents\\恩久工作台",
+    root: "C:\\Users\\w\\Documents\\Steplume Desktop",
     rootDisk: "C",
     rootFree: "61.2 GB / 237 GB",
     rootBadge: "available",
@@ -780,11 +780,11 @@
 
   /* ── 默认工作区 ───────────────────────────────────── */
   var candidates = [
-    { path: "D:\\恩久工作台", note: "D 盘 · 剩余 412 GB", ok: true },
+    { path: "D:\\Steplume Desktop", note: "D 盘 · 剩余 412 GB", ok: true },
     { path: "E:\\工作成果", note: "E 盘 · 剩余 128 GB", ok: true },
-    { path: "C:\\Program Files\\恩久工作台", note: "", ok: false,
-      error: "不能选择安装目录。请换一个普通文件夹，例如 D:\\恩久工作台。" },
-    { path: "C:\\Users\\w\\AppData\\Roaming\\enjiu-desktop", note: "", ok: false,
+    { path: "C:\\Program Files\\Steplume Desktop", note: "", ok: false,
+      error: "不能选择安装目录。请换一个普通文件夹，例如 D:\\Steplume Desktop。" },
+    { path: "C:\\Users\\w\\AppData\\Roaming\\steplume-desktop", note: "", ok: false,
       error: "不能选择应用私有目录，这里存放会话、索引和凭据。请换一个普通文件夹。" }
   ];
   var picked = 0;

@@ -12,9 +12,11 @@ test(
   "问一问在没有工作区文件权限时走无工具执行",
   { timeout: 90000 },
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "enjiu-ask-"));
+    const root = await mkdtemp(join(tmpdir(), "steplume-ask-"));
     let served = 0;
     const toolLists: string[][] = [];
+    const prompts: string[] = [];
+    const captured: Array<{ runId: string; session: string; user: string; assistant: string }> = [];
     const server = createServer(async (request, response) => {
       let raw = "";
       for await (const chunk of request) raw += chunk;
@@ -23,6 +25,7 @@ test(
         return;
       }
       const payload = JSON.parse(raw);
+      prompts.push(JSON.stringify(payload.system));
       toolLists.push(
         (payload.tools ?? []).map((tool: { name: string }) => tool.name),
       );
@@ -76,6 +79,14 @@ test(
         enterprise: "",
         token: "",
       }),
+      memory: () => ({ enabled: true, items: [] }),
+      longMemory: {
+        context: () => ({ owner: "fixture", epoch: 0, startedAt: Date.now() }),
+        recall: async () => [{ title: "个人记忆", lines: ["用户偏好先给结论"] }],
+        remember: (_context, runId, session, user, assistant) => {
+          captured.push({ runId, session, user, assistant });
+        },
+      },
     });
     try {
       const workspace = await engine.workspace(join(root, "ask"), "ask"),
@@ -133,7 +144,14 @@ test(
       const run = snapshot.runs.find((item) => item.id === runId);
       assert.equal(run?.status, "completed", run?.result);
       assert.equal(run?.mode, "ask");
-      assert.deepEqual(toolLists.flat(), []);
+      assert.ok(prompts.some(prompt => prompt?.includes("用户偏好先给结论")));
+      assert.deepEqual(captured, [{
+        runId,
+        session,
+        user: "不需要文件，请直接回答这个问题",
+        assistant: "这是不读取本地文件的纯问答回答",
+      }]);
+      assert.deepEqual(toolLists.flat(), ["web_fetch"]);
       assert.ok(
         !snapshot.events.some(
           (event) => event.run === runId && event.type === "tool.started",

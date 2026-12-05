@@ -36,7 +36,7 @@ if (mode === "takeover") {
   byId("username").focus();
 }
 function showError(message: string) {
-  const error = byId("error");
+  const error = byId(mode === "takeover" ? "takeoverError" : "error");
   error.textContent = message;
   error.hidden = false;
 }
@@ -45,6 +45,7 @@ async function send(payload: WebPromptResult) {
     .result(payload)
     .catch(() => ({ error: "提交失败，请重试" }));
   if (response?.error) showError(response.error);
+  else if (payload.action === "login") byId<HTMLInputElement>("password").value = "";
 }
 byId<HTMLButtonElement>("cancel").addEventListener("click", () =>
   void send({ action: "cancel" }),

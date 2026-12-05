@@ -5,7 +5,7 @@ body {
   margin: 0;
   color: #1f2124;
   font:
-    14px "Segoe UI",
+    14px/22px "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
   background: #ffffff;
@@ -15,17 +15,21 @@ main {
 }
 .brand {
   margin: 0 0 16px;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 20px;
   color: #6b6d73;
 }
 h1 {
   margin: 0 0 10px;
-  font-size: 22px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
   letter-spacing: -0.5px;
 }
 .site {
   margin: 0 0 6px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 22px;
 }
 .site strong {
   color: #1f2124;
@@ -33,13 +37,15 @@ h1 {
 }
 .muted {
   margin: 0 0 14px;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 20px;
   color: #6b6d73;
 }
 label {
   display: block;
   margin: 12px 0;
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 22px;
   color: #6b6d73;
 }
 input {
@@ -59,21 +65,23 @@ input:focus {
 }
 .warning {
   margin: 10px 0;
-  border: 1px solid #e7e7e9;
-  font-size: 12px;
+  border-left: 3px solid #ca9f70;
+  font-size: 13px;
+  line-height: 20px;
   color: #56585d;
   background: #f6f7f8;
   border-radius: 8px;
-  padding: 9px 11px;
+  padding: 9px 12px;
 }
 .error {
   margin: 10px 0;
-  border: 1px solid #e7e7e9;
-  font-size: 12px;
-  color: #1f2124;
-  background: #f1f1f2;
+  border-left: 3px solid #912e22;
+  font-size: 13px;
+  line-height: 20px;
+  color: #912e22;
+  background: #fdf0ed;
   border-radius: 8px;
-  padding: 9px 11px;
+  padding: 9px 12px;
 }
 .actions {
   display: flex;

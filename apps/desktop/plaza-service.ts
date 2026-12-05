@@ -37,7 +37,7 @@ export function createPlazaService(options: {
   saveFile: (filename: string, load: () => Promise<Uint8Array>) => Promise<boolean>;
   selectFile: () => Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> } | undefined>;
   copy: (text: string) => void;
-}): PlazaApi & { prepare(refs: string[]): Promise<KnowledgeSourceAccess> } {
+}): PlazaApi & { prepare(refs: string[], signal?: AbortSignal): Promise<KnowledgeSourceAccess> } {
   const apiPath = "/desktop-plaza";
   const request: Request = (path, init) => options.request(apiPath + path, init);
   return {
@@ -52,6 +52,7 @@ export function createPlazaService(options: {
     files: (id, page) => request("/" + numeric(id) + "/files?page=" + pageNumber(page)),
     preview: (id, file) => request(filePath(id, file) + "/preview"),
     media: (id, file) => options.binary(apiPath + filePath(id, file) + "/source?preview_media=true"),
+    source: (id, file) => options.binary(apiPath + filePath(id, file) + "/source"),
     download: (id, file, filename) => options.saveFile(filename, async () =>
       (await options.binary(apiPath + filePath(id, file) + "/source")).bytes),
     follow: (author, following) => request("/authors/" + numeric(author) + "/follow", body(following ? "PUT" : "DELETE")),
@@ -62,10 +63,10 @@ export function createPlazaService(options: {
     async upload(id) {
       const target = "/knowledge/" + numeric(id) + "/documents";
       const owner = options.owner();
-      if (!owner) throw Error("请先登录恩久账号");
+      if (!owner) throw Error("请先登录 Steplume 账号");
       const file = await options.selectFile();
       if (!file) return false;
-      if (owner !== options.owner()) throw Error("恩久账号已变化，请重新选择文件");
+      if (owner !== options.owner()) throw Error("Steplume 账号已变化，请重新选择文件");
       const form = new FormData();
       form.append("files", new Blob([file.bytes]), file.filename);
       const result = await options.request<{ tasks: unknown[]; skipped: { reason: string }[] }>(target,
@@ -77,24 +78,24 @@ export function createPlazaService(options: {
     reference: (id, file) => request("/" + numeric(id) + "/references", body("POST", { task_id: file ? fileId(file) : null })),
     async copyLink(id) {
       const endpoint = options.endpoint();
-      if (!endpoint) throw Error("请先登录恩久账号");
+      if (!endpoint) throw Error("请先登录 Steplume 账号");
       options.copy(endpoint.replace(/\/api\/v1$/, "") + "/knowledge/" + numeric(id));
     },
-    async prepare(refs) {
+    async prepare(refs, signal) {
       const owner = options.owner();
-      if (!owner) throw Error("请先登录恩久账号，以读取引用的知识广场资料");
+      if (!owner) throw Error("请先登录 Steplume 账号，以读取引用的知识广场资料");
       if (!Array.isArray(refs) || refs.length < 1 || refs.length > 8 ||
           refs.some((ref) => typeof ref !== "string" || ref.length < 20 || ref.length > 1600))
         throw Error("知识广场引用无效");
       const unique = [...new Set(refs)];
-      const metadata = await request<Omit<PlazaReference, "ref">[]>("/references/validate", body("POST", { refs: unique }));
-      if (metadata.length !== unique.length || owner !== options.owner()) throw Error("恩久账号或引用已变化，请重新提交任务");
+      const metadata = await request<Omit<PlazaReference, "ref">[]>("/references/validate", { ...body("POST", { refs: unique }), signal });
+      if (metadata.length !== unique.length || owner !== options.owner()) throw Error("Steplume 账号或引用已变化，请重新提交任务");
       const documents: PlazaSource[] = metadata.map((item, index) => ({ ...item, id: "plaza-" + (index + 1) }));
       return {
         owner, documents,
         selectionKey: createHash("sha256").update(JSON.stringify(unique)).digest("hex"),
         async read(id, signal) {
-          if (owner !== options.owner()) throw Error("恩久账号已变化，请重新运行任务");
+          if (owner !== options.owner()) throw Error("Steplume 账号已变化，请重新运行任务");
           const index = documents.findIndex((item) => item.id === id);
           if (index < 0) throw Error("本轮未授权此知识广场资料");
           return request("/references/read", { ...body("POST", { ref: unique[index] }), signal });

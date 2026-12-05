@@ -5,10 +5,11 @@ export async function listenTools(
     id: string,
     name: string,
     args: Record<string, unknown>,
+    session?: string,
   ) => Promise<string>,
 ) {
   const key = randomBytes(32).toString("hex"),
-    pipe = "\\\\.\\pipe\\enjiu-" + randomUUID();
+    pipe = "\\\\.\\pipe\\steplume-" + randomUUID();
   const sockets = new Set<Socket>(),
     work = new Set<Promise<void>>();
   const server = createServer((socket) => {
@@ -44,7 +45,8 @@ export async function listenTools(
             typeof req.args !== "object"
           )
             throw Error("工具请求无效");
-          const value = await execute(req.id, req.name, req.args);
+          const value = await execute(req.id, req.name, req.args,
+            typeof req.session === "string" ? req.session : undefined);
           socket.end(JSON.stringify({ value }));
         } catch (e) {
           socket.end(
