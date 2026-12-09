@@ -8,7 +8,7 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
   const retiredTool = (name: string) =>
     managedConnectors && /^(web_|knowledge_search$|search_rules$|read_rule$)/.test(name);
   const tools = catalog
-    .filter((tool) => !retiredTool(tool.name) && tool.name !== "plaza_read_document" && !tool.name.startsWith("expert_draft_") &&
+    .filter((tool) => !retiredTool(tool.name) && tool.name !== "plaza_read_document" && !tool.name.startsWith("expert_draft_") && tool.name !== "run_skill_action" &&
       !["load_skill", "find_skills", "read_skill_resource"].includes(tool.name))
     .map((tool) => "- " + tool.name + "：" + tool.description)
     .join("\n");
@@ -41,6 +41,16 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
         ? "8. tools 和 connectors 只是建议，实际执行由全局工具和本轮环境决定。GitHub 工具仍需要本轮授权 github 连接器。"
         : "8. tools 和 connectors 只是建议，实际执行由全局工具和本轮环境决定；不要把建议写成工具限制。",
       "9. 工作指令要写成可直接执行的中文步骤，明确证据、禁止补造、人工确认等边界。",
+      "10. 现有工具能实现的规则优先复用。现有工具无法实现、但可对给定 JSON 数据确定计算的规则，可生成脚本动作，新动作默认使用 JavaScript。遇到缺失的公式、边界或排序规则先追问。脚本仅处理 JSON 数据，访问用户文件、联网和执行系统命令由已有的授权工具完成。",
+      skill
+        ? "将脚本动作写入 patch.actions。普通说明型技能可省略此字段。"
+        : "将新生成的脚本动作写入对应随包技能的 skills[].actions。只复用已有独立技能时用 skillRefs，无需重新生成脚本。",
+      "每个动作是 {id,language,description,input,output,script,cases}。id 用小写字母开头，可含数字、下划线或连字符。input 和 output 描述 JSON 结构。language 填 javascript，script 定义同步的 function run(input)，返回一个 JSON 可表示的值。JavaScript 动作仅有标准语言能力。",
+      process.platform === "win32"
+        ? "编辑旧动作时保留原语言；旧动作缺少 language 时为 PowerShell。只有用户明确需要沿用 PowerShell 时才选 powershell，入口为 param($InputData)，仅返回一个值；数组用 Write-Output -NoEnumerate。"
+        : "旧 PowerShell 动作只能在 Windows 验证；如需改动此动作，先向用户说明并确认是否迁移为 JavaScript。",
+      "cases 提供 1–3 项 {input,expected}，覆盖示例和关键边界。应用在保存新增或修改的动作前执行样例；失败时根据结果修正。工作指令写明经 load_skill 加载后调用 run_skill_action 的动作编号与数据来源。能力评估的 tools 只填写现有工具，脚本动作编号写在 detail。",
+      "只修改说明时省略 actions；若提交 skills 数组，要完整保留未修改技能以及它们的 actions。",
       "",
       "建议工具（仅参考）：",
       tools,

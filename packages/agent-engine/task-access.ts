@@ -105,6 +105,8 @@ export async function taskFile(args: Record<string, unknown>, access: Access, co
     throw Error("文件操作参数无效");
   const root = await realpath(access.root);
   const target = await fileTarget(path, root);
+  if (action === "write" && /\.docx?$/i.test(target.path))
+    throw Error("Word 文件请使用 create_word_report 生成，文件工具只能写入 UTF-8 文本");
   const existing = Boolean(target.info);
   const label = action === "list" ? "列出目录" : action === "read" ? "读取文件"
     : action === "delete" ? "删除文件" : existing ? "覆盖文件" : "创建文件";

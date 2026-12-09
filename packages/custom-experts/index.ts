@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import type {
   ExpertDraft,
   ExpertDraftPatch,
@@ -22,11 +22,12 @@ import type {
 } from "../contracts";
 import { catalog } from "../dsh-tools/catalog";
 import { connectors } from "../capabilities";
+import { parseSkillActions, readSkillActions, writeSkillActions } from "../skills/actions";
 
 const taskTools = new Set(
   catalog
     .filter((tool) => !tool.name.startsWith("expert_draft_") &&
-      !["load_skill", "find_skills", "read_skill_resource"].includes(tool.name))
+      !["load_skill", "find_skills", "read_skill_resource", "run_skill_action"].includes(tool.name))
     .map((tool) => tool.name),
 );
 const connectorIds = new Set(connectors.map((connector) => connector.id));
@@ -86,6 +87,7 @@ export interface ResolvedExpert {
   instructions: string;
   skills: Record<string, ExpertDraftSkill>;
   skillTools: Record<string, string[]>;
+  actions?: ExpertDraft["actions"];
   resources: ExpertResource[];
   resourcesDir: string;
   dir: string;
@@ -244,6 +246,7 @@ function sanitizeSkills(value: unknown): ExpertDraftSkill[] {
       version,
       instructions: text(row.instructions, "技能指令", 20000, true),
       tools,
+      ...(row.actions === undefined ? {} : { actions: parseSkillActions(row.actions) }),
     };
   });
 }
@@ -265,11 +268,13 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
     "limits",
     "skills",
     "skillRefs",
+    "actions",
   ]);
   for (const key of Object.keys(patch))
     if (!allowed.has(key)) throw Error("不支持的草稿字段：" + key);
   const next: ExpertDraft = { ...current };
   if (patch.skillRefs !== undefined) next.skillRefs = validateSkillReferences(patch.skillRefs);
+  if (patch.actions !== undefined) next.actions = parseSkillActions(patch.actions);
 
   if (patch.name !== undefined) next.name = text(patch.name, "专家名称", 60);
   if (patch.description !== undefined)
@@ -292,8 +297,12 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
   if (patch.connectors !== undefined)
     next.connectors = stringList(patch.connectors, "连接器", 10, connectorIds);
   if (patch.limits !== undefined) next.limits = limits(patch.limits, current.limits);
-  if (patch.skills !== undefined)
-    next.skills = sanitizeSkills(patch.skills);
+  if (patch.skills !== undefined) {
+    next.skills = sanitizeSkills(patch.skills).map((skill) => {
+      const existing = current.skills.find((item) => item.id === skill.id);
+      return skill.actions === undefined && existing?.actions ? { ...skill, actions: existing.actions } : skill;
+    });
+  }
   return next;
 }
 
@@ -339,6 +348,7 @@ function validateManifest(manifest: ExpertManifest) {
 }
 
 function validateForEnable(draft: ExpertDraft, skillPackage = false) {
+  if (!skillPackage && draft.actions?.length) throw Error("专家的脚本动作必须放在随包技能中");
   if (!draft.name) throw Error("请填写专家名称");
   if (!draft.description) throw Error("请填写专家简介");
   if (!draft.instructions) throw Error("请填写工作指令");
@@ -488,15 +498,17 @@ export function createExpertService(root: string, skillPackage = false) {
       : "";
     const skills = manifest.skills.map((skill) => {
       const file = join(dir, ...skill.file.split("/"));
+      const actions = readSkillActions(dirname(file));
       return {
         id: skill.id,
         name: skill.name,
         version: skill.version,
         tools: skill.tools,
         instructions: existsSync(file) ? readFileSync(file, "utf8") : "",
+        ...(actions ? { actions } : {}),
       };
     });
-    return draftFromManifest(
+    const draft = draftFromManifest(
       id,
       manifest,
       instructions,
@@ -504,6 +516,8 @@ export function createExpertService(root: string, skillPackage = false) {
       resourcesOf(manifest, dir),
       state,
     );
+    const actions = skillPackage ? readSkillActions(dir) : undefined;
+    return actions ? { ...draft, actions } : draft;
   }
 
   function resourceSources(id: string) {
@@ -542,10 +556,12 @@ export function createExpertService(root: string, skillPackage = false) {
     });
     writeJson(join(temp, "manifest.json"), manifest);
     writeFileSync(join(temp, entryFile), draft.instructions);
+    if (skillPackage) writeSkillActions(temp, draft.actions);
     for (const skill of draft.skills) {
       const dir = join(temp, "skills", skill.id);
       ensure(dir);
       writeFileSync(join(dir, "SKILL.md"), skill.instructions);
+      writeSkillActions(dir, skill.actions);
     }
     for (const resource of resources) {
       safeName(resource.name);
@@ -669,7 +685,9 @@ export function createExpertService(root: string, skillPackage = false) {
               current.revision +
               "），请重新读取后再提交",
       );
-    return sanitizePatch(patch, current);
+    const next = sanitizePatch(patch, current);
+    if (!skillPackage && next.actions?.length) throw Error("专家的脚本动作必须放在随包技能中");
+    return next;
   }
 
   function patchDraft(id: string, baseRevision: number, patch: ExpertDraftPatch, manual = false) {
@@ -729,12 +747,14 @@ export function createExpertService(root: string, skillPackage = false) {
     for (const skill of manifest.skills) {
       const file = join(dir, ...skill.file.split("/"));
       if (!existsSync(file)) throw Error("专家技能文件缺失：" + skill.name);
+      const actions = readSkillActions(dirname(file));
       skillMap[skill.id] = {
         id: skill.id,
         name: skill.name,
         version: skill.version,
         tools: skill.tools,
         instructions: readFileSync(file, "utf8"),
+        ...(actions ? { actions } : {}),
       };
     }
     const resources = resourcesOf(manifest, dir);
@@ -744,6 +764,7 @@ export function createExpertService(root: string, skillPackage = false) {
       manifest,
       instructions,
       skills: skillMap,
+      actions: skillPackage ? readSkillActions(dir) : undefined,
       skillTools: Object.fromEntries(
         Object.entries(skillMap).map(([key, skill]) => [key, skill.tools]),
       ),
@@ -822,6 +843,7 @@ export function createExpertService(root: string, skillPackage = false) {
       connectors: resolved.manifest.connectors,
       limits: resolved.manifest.limits,
       skillRefs: resolved.manifest.skillRefs,
+      actions: resolved.actions,
       skills: resolved.manifest.skills.map((skill) => ({
         ...resolved.skills[skill.id],
       })),
@@ -880,10 +902,12 @@ export function createExpertService(root: string, skillPackage = false) {
     const manifest = manifestOf(draft, version);
     writeJson(join(temp, "manifest.json"), manifest);
     writeFileSync(join(temp, entryFile), draft.instructions);
+    if (skillPackage) writeSkillActions(temp, draft.actions);
     for (const skill of draft.skills) {
       const dir = join(temp, "skills", skill.id);
       ensure(dir);
       writeFileSync(join(dir, "SKILL.md"), skill.instructions);
+      writeSkillActions(dir, skill.actions);
     }
     for (const resource of draft.resources) {
       const source = join(draftDir(id), "resources", resource.name);

@@ -178,3 +178,50 @@ test("清理只移除本应用上次退出遗留的暂存文件，跳过当前�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("本地文件夹分组按真实路径复用，同名不同目录各自保留，归档后仍可找回", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-folder-groups-"));
+  const [profile, docs, first, second] = ["profile", "docs", "enjiu-desktop", "other"].map(name => join(root, name));
+  await Promise.all([profile, docs, first, second].map(path => mkdir(path, { recursive: true })));
+  await mkdir(join(second, "enjiu-desktop"));
+  const store = new Store(join(profile, "desktop.sqlite"));
+  try {
+    const storage = new ProjectStorage(store.db, docs, profile);
+    assert.equal(storage.findByRoot(first), undefined);
+    const project = storage.create("enjiu-desktop", first);
+    assert.equal(storage.findByRoot(first)?.id, project.id);
+    assert.equal(storage.findByRoot(await realpath(first))?.id, project.id);
+    // 同一目录重复选择时复用原分组，不新建
+    assert.equal(storage.list().length, 1);
+    assert.throws(() => storage.create("enjiu-desktop", first), /已关联工作区/);
+    // 不同目录同名时各自保留
+    const twin = storage.create("enjiu-desktop", join(second, "enjiu-desktop"));
+    assert.notEqual(twin.id, project.id);
+    assert.deepEqual(storage.list().filter(item => item.name === "enjiu-desktop").map(item => item.root).sort(),
+      [await realpath(first), await realpath(join(second, "enjiu-desktop"))].sort());
+    // 选中文件夹分组后，成果落在该目录的 Steplume 成果 下
+    const workspace = store.workspace(profile, "ask");
+    const task = store.begin({ requestId: randomUUID(), workspace, projectId: project.id, prompt: "写一份周报", bases: [] },
+      undefined, undefined, undefined, session => storage.bind(session, project.id));
+    const artifact = randomUUID();
+    store.db.prepare("INSERT INTO artifacts(id,run,content,format) VALUES(?,?,?,'md')").run(artifact, task.id, "周报正文");
+    storage.record(artifact, "周报", "md");
+    const saved = await storage.publish(artifact);
+    assert.ok(saved.startsWith(join(await realpath(first), "Steplume 成果")));
+    assert.equal(await readFile(saved, "utf8"), "周报正文");
+    // 归档后仍能按路径找回，移除后不再复用
+    // 置顶后按 pinnedAt 记录，取消后清空
+    assert.equal(storage.get(project.id).pinnedAt, undefined);
+    storage.pin(project.id, true);
+    assert.ok(storage.get(project.id).pinnedAt);
+    storage.pin(project.id, false);
+    assert.equal(storage.get(project.id).pinnedAt, undefined);
+    storage.change(project.id, "archive");
+    assert.equal(storage.findByRoot(first)?.status, "archived");
+    storage.change(project.id, "remove");
+    assert.equal(storage.findByRoot(first), undefined);
+  } finally {
+    store.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

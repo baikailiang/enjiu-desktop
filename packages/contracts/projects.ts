@@ -21,6 +21,7 @@ export interface Project {
   folders: { id: string; path: string }[];
   status: "active" | "archived" | "removed";
   updated: number;
+  pinnedAt?: number;
   icon?: ProjectIcon;
   color?: ProjectColor;
 }
@@ -41,9 +42,16 @@ export interface StorageUsage {
 export interface ProjectApi {
   create(name: string): Promise<Project | undefined>;
   pickRoot(): Promise<ProjectRootPick | undefined>;
+  /** 选择本地文件夹作为分组：已关联同一目录时复用，否则以文件夹名创建。 */
+  pickFolderGroup(): Promise<Project | undefined>;
   save(details: ProjectDetails, rootToken?: string, projectId?: string, folderTokens?: string[]): Promise<Project>;
+  /** 把普通分组关联到本地文件夹：新建关联目录的分组，组内会话一并迁入。 */
+  fromGroup(groupId: string, details: ProjectDetails, rootToken?: string, folderTokens?: string[]): Promise<Project>;
   renameTask(session: string, title: string): Promise<void>;
   deleteTask(session: string): Promise<void>;
+  pinTask(session: string, pinned: boolean): Promise<void>;
+  archiveTask(session: string, archived: boolean): Promise<void>;
+  pin(id: string, pinned: boolean): Promise<void>;
   change(
     id: string,
     action:

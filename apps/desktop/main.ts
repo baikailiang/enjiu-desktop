@@ -10,8 +10,10 @@ import {
   powerMonitor,
   safeStorage,
   shell,
+  systemPreferences,
 } from "electron";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,17 +26,27 @@ import {
   existsSync,
   readdirSync,
   lstatSync,
+  realpathSync,
+  mkdirSync,
   watch,
 } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createAgentEngine, type Engine, type ScheduledExecution, type TaskNetworkApproval } from "../../packages/agent-engine";
+import { openMaterial } from "../../packages/agent-engine/files";
+import { searchFiles } from "../../packages/agent-engine/materials";
+import { localImageRequest } from "../../packages/agent-engine/file-conversion";
+import { scheduleConversationSummary, workMatch, type WorkHit, type WorkToolServices } from "../../packages/agent-engine/work-tools";
 import { redactSecurityText } from "../../packages/agent-engine/security-policy";
 import { loadManagedSecurityRules } from "./windows-security-policy";
+import { builtinSecurityTools, connectorSecurityTools } from "./security-tool-catalog";
 import { fullAccessRestricted, type SecurityAuditQuery } from "../../packages/contracts/security";
 import { storageUsage } from "./project-storage";
 import { createConnectorService, ConnectorHttpError } from "./connector-service";
 import { attachmentExtensions, mediaExtensions, mediaFormat, mediaSizeLimit, type MediaPreviewRequest } from "../../packages/contracts/media";
 import { prepareTaskMedia, type MediaInput } from "./task-media-service";
+import { createDictationService } from "./dictation-service";
+import { createAttachmentStore } from "./attachments";
+import { clipboardFilePaths } from "./clipboard-files";
 import { createCollabClient } from "./collab-client";
 import { createCollabFileActions } from "./collab-files-main";
 import { sharedTeamResult } from "../../packages/contracts/team";
@@ -44,9 +56,9 @@ import { createConnectorRuntime, type PreparedConnectorRun } from "./connector-r
 import { createConnectorVault } from "./connector-vault";
 import { createPlazaService } from "./plaza-service";
 import { createScheduleService, ScheduleAuthorizationError, scheduleRecordsCsv } from "../../packages/agent-engine/schedule";
-import type { ScheduleDraft, ScheduleRunQuery } from "../../packages/contracts/schedule";
+import type { ScheduleDraft, ScheduleRecognition, ScheduleRunQuery } from "../../packages/contracts/schedule";
 import { completeScheduleRecognition, recognizeSchedule } from "./schedule-recognition";
-import type { ProjectDetails } from "../../packages/contracts/projects";
+import { projectColors, projectIcons, type ProjectColor, type ProjectDetails, type ProjectIcon } from "../../packages/contracts/projects";
 import type {
   ExpertDraftPatch,
   ExpertDraft,
@@ -102,7 +114,8 @@ import {
 } from "../../packages/expert-market";
 import { createExpertMarketService } from "./expert-market-service";
 import { createSkillMarketService } from "./skill-market-service";
-import { installSkillZip } from "./skill-installer";
+import { exportSkillZip, installSkillZip } from "./skill-installer";
+import { skillActionsFile, writeSkillActions } from "../../packages/skills/actions";
 import * as tar from "tar";
 import { builderId, builderSpec } from "../../packages/custom-experts/builder";
 import brand from "../../brand.config.json";
@@ -313,16 +326,53 @@ else {
           relaunchDisplayName: brand.productName,
         });
       }
+      // 网页人工操作窗口在引擎之后创建；通知点击时通过这个引用把它恢复到前台。
+      let revealWebPrompt = () => false;
       notifier = createTaskNotifier({
         dir,
         window: () => win,
         isQuitting: () => quitting || exiting,
+        pending: (id) => {
+          const item = engine?.pendingItems.get(id);
+          if (!item || !mayReadSession(item.session)) return undefined;
+          return {
+            session: item.session, run: item.run, interactionId: item.id,
+            kind: item.kind, state: item.state,
+          };
+        },
+        pendingCount: () => {
+          if (!engine) return 0;
+          const sessions = engine.store.snapshot(false).sessions
+            .filter(item => mayReadSession(item.id)).map(item => item.id);
+          return sessions.length
+            ? engine.pendingItems.list(sessions).filter(item => item.state === "waiting").length : 0;
+        },
+        revealWebPrompt: () => revealWebPrompt(),
       });
       win.on("focus", () => notifier?.onFocus());
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
-      win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
-        cb(false),
+      // 语音输入是唯一放行的权限：只有用户在输入框点了麦克风后的短时间内，
+      // 受信任的主窗口才能申请音频；其它权限请求仍一律拒绝。
+      let dictationArmedAt = 0;
+      const dictationArmMs = 15_000;
+      const audioArmed = () => Date.now() - dictationArmedAt < dictationArmMs;
+      const trustedContents = (contents: Electron.WebContents | null) =>
+        !win.isDestroyed() && contents === win.webContents;
+      win.webContents.session.setPermissionCheckHandler(
+        (contents, permission, _origin, details) => {
+          if (!trustedContents(contents) || permission !== "media" || !audioArmed()) return false;
+          return (details as { mediaType?: string }).mediaType !== "video";
+        },
+      );
+      win.webContents.session.setPermissionRequestHandler(
+        (contents, permission, callback, details) => {
+          const types = (details as { mediaTypes?: string[] }).mediaTypes;
+          callback(
+            trustedContents(contents) && permission === "media" && audioArmed() &&
+              (!types || types.every((type) => type === "audio")),
+          );
+        },
       );
       experts = createExpertService(join(data, "experts"));
       const localSkills = createLocalSkills(join(data, "skills"));
@@ -374,6 +424,7 @@ else {
         market: connectorMarketService,
         vault: connectorVault,
         siteAllowed: host => !engine?.security.hostBlocked(host),
+        cacheOwner: () => connectorService.owner() ?? "",
       });
       const gateSnapshots = new Map<string, MarketGate>();
       const gateFile = join(data, "plugins", "expert-market-gates.json");
@@ -460,8 +511,10 @@ else {
         return skillPolicyLoading;
       }
       const webPrompts = createWebPrompts({ dir, parent: win });
+      revealWebPrompt = () => webPrompts.reveal();
       win.once("closed", webPrompts.dispose);
       engine = createAgentEngine({
+        workTools: desktopWorkTools(),
         managedSecurity: loadManagedSecurityRules(),
         trashFile: path => shell.trashItem(path),
         data,
@@ -486,10 +539,10 @@ else {
           maxDescription: skillPolicy.catalog.max_description,
           maxTotal: skillPolicy.catalog.max_total,
         }),
-        connectorTool: async (run, binding, args, signal) => {
+        connectorTool: async (run, binding, args, signal, beforeCall) => {
           const prepared = connectorRuns.get(run);
           if (!prepared) throw Error("连接器运行时已结束");
-          return prepared.call(binding.name, args, signal);
+          return prepared.call(binding.name, args, signal, beforeCall);
         },
         connectorReconnect: async (run, slug, signal) => {
           if (!connectorRuns.get(run)?.tools.some(tool => tool.connectorSlug === slug))
@@ -525,6 +578,9 @@ else {
           requestScheduleTick();
           if (!schedules?.isScheduled(task.id) && !engine.store.sessionExecution(task.session)?.teamThread) notifier?.notify(task);
         },
+        // 新登记的待处理事项：窗口失焦、最小化或隐藏时由通知器发系统通知。
+        onPending: (item) => notifier?.notifyPending(item),
+        pendingChanged: () => notifier?.updateBadge(),
       });
       const capabilities = createCapabilityState(
         join(data, "capabilities.json"),
@@ -585,6 +641,16 @@ else {
         });
       }
       handle("agents", () => []);
+      // 窗口控制按钮（最小化/最大化/关闭）由系统绘制，颜色需随应用深浅色同步更新
+      handle("window:theme", (theme: string) => {
+        const dark = theme === "dark";
+        win.setTitleBarOverlay({
+          color: dark ? "#1e1f23" : "#ffffff",
+          symbolColor: dark ? "#e6e7e9" : "#1f2124",
+          height: 48,
+        });
+        win.setBackgroundColor(dark ? "#16171a" : "#ffffff");
+      });
       function mayReadSession(id: string) {
         const owner = engine.store.connectorOwner(id);
         return !owner || owner === connectorService.owner();
@@ -594,6 +660,13 @@ else {
         return engine.fileProtection.list(connectorService.owner() ?? "", query);
       });
       handle("security:rules", () => engine.security.rules());
+      handle("security:toolOptions", () => [
+        ...builtinSecurityTools,
+        ...connectorSecurityTools(connectorInstaller.list().map(item => ({
+          slug: item.slug, name: item.plugin.displayName, declared: item.plugin.allowedTools,
+          discovered: connectorRuntime.discoveredTools(item.slug, item.version),
+        })), engine.security.auditedConnectorTools(connectorService.owner() ?? "")),
+      ]);
       handle("security:save", (value: import("../../packages/contracts/security").SecurityRuleInput) => {
         const previous = engine.security.rules();
         const rules = engine.security.save(value);
@@ -679,16 +752,26 @@ else {
         const sessions = state.sessions.filter((item) => mayReadSession(item.id))
           .map((item) => ({ ...item, scheduled: scheduled.has(item.id) }));
         const sessionIds = new Set(sessions.map((item) => item.id));
-        const runs = state.runs.filter((item) => sessionIds.has(item.session));
+        const runs = state.runs.filter((item) => sessionIds.has(item.session)).map(run => {
+          const liveText = !cursor || cursor.session === run.session || (run.trial && cursor.draftId === run.draftId)
+            ? engine.liveAnswer(run.id) : undefined;
+          return liveText ? { ...run, liveText } : run;
+        });
         const first = cursor ? runs.findIndex((run) => run.session === cursor.session) : -1;
         const visible = cursor ? runs.filter((run, index) => run.session === cursor.session ||
           (run.trial && index > first && cursor.draftId && run.draftId === cursor.draftId)) : runs;
-        const artifactStates = Object.fromEntries(engine.store.db.prepare(`SELECT a.id,a.run,f.state,f.message
-          FROM artifacts a LEFT JOIN artifact_files f ON f.id=a.id WHERE a.run IN (SELECT value FROM json_each(?))`)
+        const artifactStates = Object.fromEntries(engine.store.db.prepare(`SELECT a.id,a.run,a.format,f.state,f.message,f.name,e.detail
+           FROM artifacts a LEFT JOIN artifact_files f ON f.id=a.id
+           LEFT JOIN events e ON e.run=a.run AND e.ref=a.id AND e.type='artifact.created'
+           WHERE a.run IN (SELECT value FROM json_each(?))`)
           .all(JSON.stringify(visible.map(r=>r.id))).map(row=>[row.id,{
-            state: !schedules?.canExport(String(row.run)) ? "review" : row.state || "pending", message: String(row.message || ""),
+             state: !schedules?.canExport(String(row.run)) ? "review" : row.state || "pending", message: String(row.message || ""),
+             name: row.state === "saved" && row.name ? String(row.name) : undefined,
+              title: projects.artifactPresentation(String(row.id), { format: String(row.format), detail: String(row.detail || "") }).title,
           }]));
-        return { ...state, artifactStates, projects: projects.list().filter(p => p.status !== "removed"), sessions, runs, events: engine.store.eventsSince(visible.map((run) => run.id), cursor?.after ?? 0) };
+        // 待处理摘要只包含当前账号可见且仍可定位或继续的记录；查看由渲染进程完成。
+        const pending = engine.pendingItems.list([...sessionIds]);
+        return { ...state, artifactStates, pending, projects: projects.list().filter(p => p.status !== "removed"), sessions, runs, events: engine.store.eventsSince(visible.map((run) => run.id), cursor?.after ?? 0) };
       });
       const collab = createCollabClient(connectorService, (token, event) => {
         if (!win.isDestroyed()) win.webContents.send("collab:event", token, event);
@@ -792,10 +875,105 @@ else {
         await writeFile(selected.filePath, bytes);
         return true;
       });
+      const dictation = createDictationService({
+        connection: connectorService,
+        tempDir: tmpdir(),
+        // 沿用安全中心的外发规则：录音属于无法预检的二进制内容
+        security: () => engine.security.rules().sensitiveData ?? "off",
+        confirm: async () => {
+          const result = await dialog.showMessageBox(win, {
+            type: "warning",
+            message: "将录音发送到当前 Steplume 服务转写？",
+            detail:
+              "录音会上传到当前配置的 Steplume 服务做语音识别，转写结果写回当前草稿。" +
+              "上传前无法检查录音里是否含有凭据。",
+            buttons: ["取消", "发送并转写"],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          return result.response === 1;
+        },
+      });
+      const dictationEnvironment = () => ({
+        microphone: systemPreferences.getMediaAccessStatus("microphone"),
+      });
+      handle("dictation:status", dictationEnvironment);
+      handle("dictation:arm", () => {
+        dictationArmedAt = Date.now();
+        return dictationEnvironment();
+      });
+      handle("dictation:transcribe", (request: import("../../packages/contracts/dictation").DictationRequest) =>
+        dictation.transcribe(request),
+      );
+      handle("dictation:cancel", (id: string) => dictation.cancel(id));
+      // 通用附件：粘贴/选择后先快照到应用目录，发送时再绑定到本轮任务
+      const attachments = createAttachmentStore({
+        root: join(data, "attachments"),
+        owner: () => connectorService.owner(),
+      });
+      async function attachmentSource(id: unknown, runId?: unknown) {
+        const key = typeof id === "string" ? id : "";
+        if (!key) throw Error("附件引用无效");
+        if (runId !== undefined) {
+          const row = engine.store.db
+            .prepare(
+              `SELECT a.file,a.name,r.session FROM run_attachments a JOIN runs r ON r.id=a.run WHERE a.run=? AND a.id=?`,
+            )
+            .get(String(runId), key) as { file?: string; name?: string; session?: string } | undefined;
+          if (!row || !row.session || !mayReadSession(String(row.session)))
+            throw Error("当前账号无权读取该附件");
+          return { name: String(row.name ?? "附件"), path: attachments.pathOf(key, String(row.file ?? "")) };
+        }
+        const { record, path } = await attachments.readDraft(key);
+        return { name: record.name, path };
+      }
+      handle("attachments:add", (paths: string[]) => attachments.importPaths(paths));
+      handle("attachments:fromClipboard", async () =>
+        attachments.importPaths(await clipboardFilePaths()),
+      );
+      handle("attachments:pick", async () => {
+        const picked = await dialog.showOpenDialog(win, {
+          title: "添加本轮任务的附件（可多选）",
+          properties: ["openFile", "multiSelections"],
+        });
+        if (picked.canceled) return [];
+        return attachments.importPaths(picked.filePaths);
+      });
+      handle("attachments:uploadBegin", (input: { name: string; size: number; mime?: string }) =>
+        attachments.beginUpload(input),
+      );
+      handle("attachments:uploadChunk", (id: string, offset: number, bytes: Uint8Array) =>
+        attachments.writeChunk(id, offset, bytes),
+      );
+      handle("attachments:uploadFinish", (id: string) => attachments.finishUpload(id));
+      handle("attachments:uploadAbort", (id: string) => attachments.abortUpload(id));
+      handle("attachments:remove", (id: string) => attachments.removeDraft(id));
+      handle("attachments:saveAs", async (id: string, runId?: string) => {
+        const source = await attachmentSource(id, runId);
+        const picked = await dialog.showSaveDialog(win, {
+          title: "附件另存为",
+          defaultPath: source.name,
+        });
+        if (picked.canceled || !picked.filePath) return false;
+        await attachments.saveAs(source.path, picked.filePath);
+        return true;
+      });
+      // 上次退出时留下的未发送副本没有任何任务引用，直接回收
+      void attachments
+        .pruneOrphans(new Set(engine.store.attachmentIds()))
+        .catch(() => undefined);
+      win.once("closed", () => {
+        dictation.cancelAll();
+        dictationArmedAt = 0;
+      });
       handle("connectorAccount", () => connectorService.account());
       handle("connectorLogin", async (endpoint: string, user: string, password: string) => {
         if (engine.activeRuns.length) throw Error("请等待任务结束后切换账号");
         await connectorService.login(endpoint, user, password);
+        dictation.cancelAll();
+        dictationArmedAt = 0;
+        attachments.clearDraft();
         engine.clearSessionApprovals();
         collab.disconnect();
         collabFiles.reset();
@@ -803,7 +981,10 @@ else {
       });
       handle("connectorLogout", () => {
         if (engine.activeRuns.length) throw Error("请等待任务结束后退出账号");
+        dictation.cancelAll();
+        dictationArmedAt = 0;
         connectorService.logout();
+        attachments.clearDraft();
         engine.clearSessionApprovals();
         collab.disconnect();
         collabFiles.reset();
@@ -942,6 +1123,23 @@ else {
         projectRootPicks.set(token, root);
         return { token, name: basename(root), path: root };
       });
+      // 选择本地文件夹作为分组：同一目录已关联时直接复用，否则以文件夹名创建关联目录的分组。
+      handle("project:pickFolderGroup", async () => {
+        const path = await chooseFolder("选择本地文件夹，任务可读取其中资料，成果保存到该目录的 " + brand.artifactDirectory);
+        if (!path) return undefined;
+        const root = await realpath(path);
+        const existing = projects.findByRoot(root);
+        if (existing) {
+          if (existing.status === "archived") {
+            changeProject(existing.id, false, () => projects.change(existing.id, "restore"));
+            return projects.get(existing.id);
+          }
+          return existing;
+        }
+        const project = projects.create(basename(root).slice(0, 80) || root, root);
+        publish();
+        return project;
+      });
       function changeProject<T>(id: string, affectsMaterials: boolean, change: () => T) {
         if (engine.activeRuns.some(task => engine.store.db.prepare("SELECT 1 FROM sessions WHERE id=? AND projectId=?").get(task.session,id)))
           throw Error("请等待本工作区任务结束后再修改");
@@ -985,6 +1183,44 @@ else {
         if (!id) publish();
         return result;
       });
+      // 普通分组关联本地文件夹：创建关联目录的分组，并把组内会话迁到新分组下。
+      handle("project:fromGroup", async (groupId: string, details: ProjectDetails, token?: string, folderTokens?: string[]) => {
+        if (!details || typeof details.name !== "string") throw Error("分组信息无效");
+        if (!token || !projectRootPicks.has(token)) throw Error("请重新选择源文件夹");
+        if (folderTokens !== undefined && (!Array.isArray(folderTokens) || folderTokens.length > 20 || folderTokens.some(value => typeof value !== "string" || !projectRootPicks.has(value))))
+          throw Error("请重新选择资料文件夹");
+        const path = projectRootPicks.get(token)!;
+        const extraPaths = (folderTokens ?? []).map(value => projectRootPicks.get(value)!);
+        if (new Set([path, ...extraPaths].map(value => value.toLowerCase())).size !== extraPaths.length + 1)
+          throw Error("源文件夹重复，请重新选择");
+        if (!engine.store.group(groupId)) throw Error("分组不存在");
+        const { project, moved } = engine.store.tx(() => {
+          const created = projects.create(details.name, path, details);
+          for (const folder of extraPaths) projects.change(created.id, "addFolder", folder);
+          return { project: created, moved: engine.store.attachGroupToProject(groupId, created.id) };
+        });
+        projectRootPicks.delete(token);
+        for (const value of folderTokens ?? []) projectRootPicks.delete(value);
+        publish();
+        // 尽量把已有任务的成果目录迁到新分组的目录下，失败不影响关联结果。
+        const root = projects.projectPath(project.id);
+        for (const session of moved) {
+          if (!session.base || !session.date || !session.leaf) continue;
+          const from = join(session.base, session.date, session.leaf);
+          const to = join(root, brand.artifactDirectory, session.leaf);
+          try {
+            if (!existsSync(from) || existsSync(to)) continue;
+            mkdirSync(dirname(to), { recursive: true });
+            renameSync(from, to);
+          } catch {}
+        }
+        return project;
+      });
+      handle("project:pin",(id: string, pinned: boolean) => {
+        if (typeof pinned !== "boolean") throw Error("分组置顶参数无效");
+        projects.pin(id, pinned);
+        publish();
+      });
       handle("project:change",async (id: string,action: string,value?: string) => {
         if (action === "relocate" || action === "addFolder") {
           value = await chooseFolder(action === "relocate" ? "重新定位已有项目主目录" : "授权工作区读取此资料目录");
@@ -1019,6 +1255,19 @@ else {
       }
       for (const row of engine.store.db.prepare("SELECT id,workspace FROM task_runtime_cleanup").all())
         void cleanDeletedTaskRuntime(String(row.id), String(row.workspace)).catch(() => {});
+      handle("project:pinTask", (id: string, pinned: boolean) => {
+        if (!mayReadSession(id)) throw Error("当前账号无权管理此任务");
+        if (typeof pinned !== "boolean") throw Error("任务置顶参数无效");
+        engine.store.pinSession(id, pinned);
+        publish();
+      });
+      handle("project:archiveTask", (id: string, archived: boolean) => {
+        if (!mayReadSession(id)) throw Error("当前账号无权管理此任务");
+        if (typeof archived !== "boolean") throw Error("任务归档参数无效");
+        if (archived && engine.activeRuns.some(task => task.session === id)) throw Error("请先结束此任务");
+        engine.store.archiveSession(id, archived);
+        publish();
+      });
       handle("project:renameTask", (id: string, title: string) => {
         checkProjectTask(id);
         engine.store.tx(() => projects.renameTask(id, title));
@@ -1028,12 +1277,23 @@ else {
         checkProjectTask(id);
         await projects.flush();
         checkProjectTask(id);
+        const attachmentIds = engine.store.attachmentIdsOfSession(id);
         const workspace = engine.store.tx(() => projects.deleteTask(id));
+        // 附件副本只在没有任何任务再引用时才回收
+        await attachments
+          .purge(
+            attachmentIds,
+            (attachment) =>
+              Boolean(engine.store.db.prepare("SELECT 1 FROM run_attachments WHERE id=? LIMIT 1").get(attachment)),
+          )
+          .catch(() => undefined);
         await cleanDeletedTaskRuntime(id, workspace).catch(() => {});
         publish();
       });
-      handle("group:create",(name: string) => {
-        const group = engine.store.createGroup(name);
+      handle("group:create",(name: string, appearance?: { icon?: string; color?: string }) => {
+        if (appearance && (!projectIcons.includes(appearance.icon as ProjectIcon) || !projectColors.includes(appearance.color as ProjectColor)))
+          throw Error("请选择可用的分组图标和颜色");
+        const group = engine.store.createGroup(name, appearance);
         publish();
         return group;
       });
@@ -1041,6 +1301,19 @@ else {
         const group = engine.store.renameGroup(id, name);
         publish();
         return group;
+      });
+      handle("group:update",(id: string, details: { name: string; icon?: string; color?: string }) => {
+        if (!details || typeof details.name !== "string") throw Error("分组信息无效");
+        if (details.icon !== undefined && !projectIcons.includes(details.icon as ProjectIcon)) throw Error("请选择可用的分组图标和颜色");
+        if (details.color !== undefined && !projectColors.includes(details.color as ProjectColor)) throw Error("请选择可用的分组图标和颜色");
+        const group = engine.store.updateGroup(id, details.name, details);
+        publish();
+        return group;
+      });
+      handle("group:archive",(id: string,archived: boolean) => {
+        if (typeof archived !== "boolean") throw Error("分组归档参数无效");
+        engine.store.archiveGroup(id, archived);
+        publish();
       });
       handle("group:pin",(id: string,pinned: boolean) => {
         if (typeof pinned !== "boolean") throw Error("分组置顶参数无效");
@@ -1064,32 +1337,174 @@ else {
       });
       handle("project:artifacts",(id: string)=>projects.artifacts(id,(s,r)=>mayReadSession(s) && !!schedules?.canExport(r)));
       handle("project:file",async (id: string,action: string)=>{
-        const row = engine.store.db.prepare("SELECT a.run,a.format,r.session FROM artifacts a JOIN runs r ON r.id=a.run WHERE a.id=?").get(id);
-        if (!row || !mayReadSession(String(row.session)) || !schedules?.canExport(String(row.run))) throw Error("成果尚未确认或无权访问");
+        const row = artifactMetaRow(id);
+        if (!row || !mayReadSession(row.session) || !schedules?.canExport(row.run)) throw Error("成果尚未确认或无权访问");
         if (!["open","reveal","retry"].includes(action)) throw Error("无效的文件操作");
-        if (!engine.store.db.prepare("SELECT 1 FROM artifact_files WHERE id=?").get(id)) projects.record(id,"报告",String(row.format));
+        if (!row.name) projects.record(id, artifactTitle(row), row.format);
         let path: string;
         try { path = await projects.publish(id); } finally { publish(); }
         if (action === "open") await openPath(path);
         if (action === "reveal") shell.showItemInFolder(path);
       });
+      // 右侧预览：直接由数据库中的产物内容生成字节，不依赖磁盘文件是否还在
+      handle("artifact:bytes", async (id: string) => {
+        const row = artifactAccess(id);
+        const name = projects.artifactPresentation(id, row).name || `任务产物.${row.format}`;
+        const bytes = await projects.artifactBytes(id);
+        artifactAccess(id);
+        return { name, buffer: new Uint8Array(bytes) };
+      });
       function artifactMetaRow(id: string) {
         return engine.store.db.prepare(
-          `SELECT a.format,r.session,r.id run,e.detail,e.text FROM artifacts a
-           JOIN runs r ON r.id=a.run LEFT JOIN events e ON e.ref=a.id AND e.type='artifact.created'
+          `SELECT a.id,a.format,r.session,r.id run,e.detail,e.text,f.name FROM artifacts a
+           JOIN runs r ON r.id=a.run LEFT JOIN events e ON e.run=a.run AND e.ref=a.id AND e.type='artifact.created'
+           LEFT JOIN artifact_files f ON f.id=a.id
            WHERE a.id=?`,
         ).get(id) as unknown as
-          | { format: string; session: string; run: string; detail?: string; text?: string }
+          | { id: string; format: string; session: string; run: string; detail?: string; text?: string; name?: string }
           | undefined;
       }
-      function artifactTitle(row: { detail?: string; text?: string; format: string }) {
-        return String(row.detail || row.text || "报告");
+      function artifactTitle(row: NonNullable<ReturnType<typeof artifactMetaRow>>) {
+        return projects.artifactPresentation(row.id, row).title || row.text || "报告";
       }
       function artifactAccess(id: string) {
         const row = artifactMetaRow(id);
         if (!row || !schedules || !mayReadSession(row.session) || schedules.artifactRuns([row.run]).get(row.run) === null)
           throw Error("成果尚未确认或无权访问");
         return row;
+      }
+      function desktopWorkTools(): WorkToolServices {
+        const owner = () => connectorService.owner() ?? "";
+        const networkHost = () => {
+          const account = connectorService.account();
+          return account ? new URL(account.endpoint).hostname : undefined;
+        };
+        const checkOwner = (expected: string) => {
+          if (owner() !== expected) throw Error("账号已变化，请重新发起任务");
+        };
+        return {
+          owner,
+          networkHost,
+          async artifact(context, id, beforeRead) {
+            checkOwner(context.owner);
+            const row = artifactAccess(id);
+            if (!schedules?.canExport(row.run)) throw Error("请先确认此定时产出");
+            if (!["docx", "xlsx", "pptx"].includes(row.format)) throw Error("结构化编辑支持 Word、Excel 和 PowerPoint");
+            const projectId = engine.store.db.prepare("SELECT projectId FROM sessions WHERE id=?").get(row.session)?.projectId;
+            if (projectId) projects.ready(String(projectId));
+            const saved = engine.store.db.prepare("SELECT state FROM artifact_files WHERE id=?").get(id)?.state === "saved";
+            let path: string | undefined;
+            if (saved) path = projects.savedArtifactPath(id);
+            let bytes: Buffer;
+            if (path) {
+              const file = await openMaterial(dirname(path), basename(path), /\.(?:docx|xlsx|pptx)$/i, beforeRead);
+              try {
+                const before = await file.stat({ bigint: true });
+                if (before.size > BigInt(32 * 1024 * 1024)) throw Error("单个成果不能超过 32 MiB");
+                bytes = await file.readFile();
+                const after = await file.stat({ bigint: true });
+                if (before.size !== after.size || before.mtimeNs !== after.mtimeNs) throw Error("原成果正在变化，请重新读取");
+              } finally { await file.close(); }
+            } else bytes = await projects.artifactBytes(id);
+            artifactAccess(id);
+            checkOwner(context.owner);
+            return { name: basename(path ?? (row.name || artifactTitle(row) + "." + row.format)), format: row.format, bytes, location: path ?? "stored:" + id };
+          },
+          async search(context, filter, visible) {
+            checkOwner(context.owner);
+            const hits: WorkHit[] = [];
+            if (filter.sources.includes("library")) {
+              const libraryFiles = new Map<string, WorkHit>();
+              const contents = [];
+              const keyword = filter.query.toLowerCase();
+              for (const entry of library.pickPersonal()) {
+                const hit: WorkHit = { source: "library", ref: entry.ref, name: entry.name, context: entry.detail, at: entry.updated };
+                if (!workMatch(hit, filter)) continue;
+                const parsed = parseLibraryRef(entry.ref);
+                if (parsed?.source !== "personal") continue;
+                try {
+                  const file = library.personalPath(parsed.id);
+                  if (!visible(file.path)) continue;
+                  if (!keyword || entry.name.toLowerCase().includes(keyword)) libraryFiles.set(entry.ref, hit);
+                  else if (contents.length < 60) contents.push({ ...file, id: entry.ref, hit });
+                } catch {}
+              }
+              if (contents.length) {
+                const found = await searchFiles([], contents, filter.query, 1, true, visible, undefined, 60);
+                const snippets = new Map(found.hits.map(item => [item.ref.slice("file:".length), item.snippet]));
+                for (const { id, hit } of contents) {
+                  const snippet = snippets.get(id);
+                  if (snippet) libraryFiles.set(id, { ...hit, snippet });
+                }
+              }
+              hits.push(...libraryFiles.values());
+            }
+            if (filter.sources.includes("history")) {
+              const keyword = filter.query.toLowerCase();
+              const rows = projects.libraryArtifacts(mayReadSession);
+              const allowed = schedules?.artifactRuns(rows.map(row => row.run));
+              for (const { artifact, run, taskTitle, projectName, createdAt } of rows) {
+                if (!allowed || allowed.get(run) === null || !schedules?.canExport(run)) continue;
+                const description = [projectName, taskTitle].filter(Boolean).join(" / ");
+                if (keyword && ![artifact.title, description].some(text => text.toLowerCase().includes(keyword))) continue;
+                const hit: WorkHit = { source: "history", ref: "artifact:" + artifact.id,
+                  name: artifact.title, format: artifact.format, context: description, at: createdAt, snippet: taskTitle };
+                if (workMatch(hit, filter)) hits.push(hit);
+              }
+            }
+            if (filter.sources.includes("team") && context.owner && networkHost()) {
+              const view = await pickTeamFiles(filter.query, true);
+              for (const entry of view.entries) {
+                const hit: WorkHit = { source: "team", ref: entry.ref, name: entry.name, context: entry.teamName, at: entry.updated, snippet: entry.detail };
+                if (workMatch(hit, filter)) hits.push(hit);
+              }
+            }
+            checkOwner(context.owner);
+            return hits;
+          },
+          async reference(context, ref, authorize) {
+            checkOwner(context.owner);
+            if (ref.startsWith("artifact:")) {
+              const id = ref.slice("artifact:".length);
+              const row = artifactAccess(id);
+              if (!schedules?.canExport(row.run)) throw Error("请先确认此定时产出");
+              const path = projects.savedArtifactPath(id);
+              await authorize(path);
+              checkOwner(context.owner);
+              artifactAccess(id);
+              if (path !== projects.savedArtifactPath(id)) throw Error("成果位置已变化，请重新查找");
+              return { title: artifactTitle(row), grant: { id: ref, name: basename(path), path } };
+            }
+            const parsed = parseLibraryRef(ref);
+            if (parsed?.source === "team") {
+              const host = networkHost();
+              const meta = libraryEntryMeta(ref);
+              if (!host || !context.owner || !libraryExtensions.test(meta.name)) throw Error("团队资料需要当前账号授权");
+              await authorize(host, host);
+              checkOwner(context.owner);
+              const grant = await libraryGrant(ref, true);
+              checkOwner(context.owner);
+              return { title: grant.name, grant };
+            }
+            const file = await libraryPath(ref, true);
+            await authorize(file.path);
+            checkOwner(context.owner);
+            const current = await libraryPath(ref, true);
+            if (current.path !== file.path) throw Error("资料位置已变化，请重新查找");
+            return { title: file.name, grant: { id: ref, ...file } };
+          },
+          async draftSchedule(context, description) {
+            checkOwner(context.owner);
+            const result = await recognizeTaskSchedule(description, context.projectId);
+            checkOwner(context.owner);
+            if (!result.draft.options) result.draft.options = schedules!.snapshot().defaults;
+            if (context.workspace && engine.store.workspaceKind(context.workspace) === "files")
+              result.draft.workspace = context.workspace;
+            if (!result.draft.projectId && !result.draft.workspace)
+              result.notes.push("需要读取或处理本地文件时，请在计划编辑器中选择资料文件夹。");
+            return result;
+          },
+        };
       }
       function libraryArtifactId(ref: string) {
         const parsed = parseLibraryRef(ref);
@@ -1098,8 +1513,7 @@ else {
       }
       async function artifactFilePath(id: string) {
         const row = artifactAccess(id);
-        if (!engine.store.db.prepare("SELECT 1 FROM artifact_files WHERE id=?").get(id))
-          projects.record(id, "报告", row.format);
+        if (!row.name) projects.record(id, artifactTitle(row), row.format);
         return { path: await projects.publish(id), row };
       }
       function libraryEntryMeta(ref: string) {
@@ -1174,6 +1588,20 @@ else {
       }
       handle("taskMedia:source", async (request: MediaPreviewRequest) => {
         if (!request || typeof request !== "object") throw Error("媒体引用无效");
+        if ("attachmentId" in request) {
+          if (typeof request.attachmentId !== "string") throw Error("附件引用无效");
+          const source = await attachmentSource(
+            request.attachmentId,
+            typeof request.runId === "string" ? request.runId : undefined,
+          );
+          const format = mediaFormat(source.name);
+          if (!format) throw Error("该附件暂不支持预览，可另存为后查看");
+          const info = await lstat(source.path).catch(() => undefined);
+          if (!info?.isFile()) throw Error("附件副本已不可用");
+          if (info.size > mediaSizeLimit) throw Error("媒体文件不能超过 32 MB");
+          const bytes = await readFile(source.path);
+          return { name: source.name, ...format, bytes };
+        }
         if ("ref" in request) {
           if (typeof request.ref !== "string") throw Error("媒体引用无效");
           const grant = request.ref.startsWith("library:") ? await libraryGrant(request.ref) : materialGrants.get(request.ref);
@@ -1465,20 +1893,22 @@ else {
           raw.items = raw.items.filter((item) => String(item.parent_id || "") === target);
         return mapTeamView(raw, teamId);
       });
-      handle("library:pickTeam", async (query: string) => {
+      async function pickTeamFiles(query: string, bounded = false) {
         const keyword = String(query || "").trim();
         const teams = await libraryTeams.listTeams();
         const files: LibraryEntry[] = [];
+        let folders = 0;
         const collect = async (teamId: string, view: TeamViewRaw): Promise<void> => {
           for (const item of view.items) {
+            if (bounded && files.length >= 100) return;
             if (item.kind === "file") files.push(mapTeamItem(item, teamId, view.role));
-            else if (!keyword) {
+            else if (!keyword && (!bounded || ++folders <= 12)) {
               const child = await libraryTeams.items(teamId, item.id, "");
               await collect(teamId, child);
             }
           }
         };
-        for (const team of teams) {
+        for (const team of bounded ? teams.slice(0, 12) : teams) {
           try {
             teamNames.set(team.id, team.name);
             teamRoles.set(team.id, team.role);
@@ -1489,7 +1919,8 @@ else {
         }
         files.sort((a, b) => b.updated - a.updated);
         return { entries: files, breadcrumbs: [{ id: "", name: "团队空间" }] };
-      });
+      }
+      handle("library:pickTeam", (query: string) => pickTeamFiles(query));
       handle("library:teamCreateFolder", async (teamId: string, parentId: string, name: string) => {
         const item = await libraryTeams.createFolder(teamId, parentId, name);
         return mapTeamItem(item, teamId, teamRoles.get(teamId) || "editor");
@@ -1754,9 +2185,11 @@ else {
           writeFileSync(join(root, "agents", "main.md"), resolved.instructions);
           const files = ["plugin.json", "agents/main.md"];
           for (const skill of Object.values(resolved.skills)) {
-            await mkdir(join(root, "skills", skill.id), { recursive: true });
-            writeFileSync(join(root, "skills", skill.id, "SKILL.md"), skill.instructions);
+            const skillDir = join(root, "skills", skill.id);
+            await mkdir(skillDir, { recursive: true });
+            writeFileSync(join(skillDir, "SKILL.md"), skill.instructions);
             files.push("skills/" + skill.id + "/SKILL.md");
+            if (writeSkillActions(skillDir, skill.actions)) files.push("skills/" + skill.id + "/" + skillActionsFile);
           }
           for (const resource of manifest.resources) {
             const source = join(resolved.resourcesDir, resource.name);
@@ -1892,6 +2325,7 @@ else {
           root: skillMarketRoot,
           slug: detail.slug,
           version: meta.semver,
+          expectedSha256: meta.sha256,
         });
         await skillMarketService.report(detail.slug, {
           version: meta.semver,
@@ -1980,6 +2414,14 @@ else {
           });
           if (picked.canceled || !picked.filePath) return null;
           localSkills.exportPackage(id, picked.filePath);
+        } else if (action === "export-market" && id) {
+          const bundle = localSkills.packageContents(id);
+          const picked = await dialog.showSaveDialog(win, {
+            defaultPath: id + ".zip", filters: [{ name: "技能市场 ZIP", extensions: ["zip"] }],
+          });
+          if (picked.canceled || !picked.filePath) return null;
+          const bytes = await exportSkillZip(id, bundle);
+          await writeFile(picked.filePath, bytes, { flag: "wx" });
         } else if (id && (action === "install" || action === "disable" || action === "enable")) {
           localSkills.setInstalled(id, action !== "disable");
         } else if (id && action === "uninstall") {
@@ -2145,9 +2587,12 @@ else {
         if (fullAccessGrant?.token === token) fullAccessGrant = undefined;
       });
 
-      async function startTask(input: Start, scheduled?: ScheduledExecution, shared?: { thread: string; owner: string }, fullAccessToken?: string) {
+      async function startTask(input: Start, scheduled?: ScheduledExecution, shared?: { thread: string; owner: string }, fullAccessToken?: string, recoverBatch?: string) {
         if (!input || (input.approvalMode !== undefined && !isApprovalMode(input.approvalMode)))
           throw Error("操作审批档位无效");
+        // 只有普通聊天/任务和追问支持本轮附件；草稿试运行、团队与定时计划不接收
+        if (scheduled || shared || input.builderDraftId || input.trialDraftId || input.trialSkillDraftId)
+          input = { ...input, attachments: undefined };
         const request = { ...input, materialFiles: scheduled ? input.materialFiles : undefined, connectorTools: undefined, connectorStatus: undefined,
           collabProjectFileIds: shared ? input.collabProjectFileIds : undefined };
         if (input.session && !mayReadSession(input.session)) throw Error("当前 Steplume 账号无权打开此会话");
@@ -2189,6 +2634,23 @@ else {
             materialFiles: grants.map((item) => ({ id: item!.id, name: item!.name, path: item!.path })),
           };
         }
+        // 通用附件：副本已在本机，文档类进入现有读取工具，媒体类继续走授权解析
+        const attachmentRows = input.attachments?.length ? await attachments.claim(input.attachments) : [];
+        if (attachmentRows.length) {
+          if ((input.materialFiles?.length ?? 0) + attachmentRows.length > 20)
+            throw Error("一次最多授权 20 个文件");
+          input = {
+            ...input,
+            materialFiles: [
+              ...(input.materialFiles ?? []),
+              ...attachmentRows.map((item) => ({
+                id: item.id,
+                name: item.name,
+                path: attachments.pathOf(item.id, item.file),
+              })),
+            ],
+          };
+        }
         if (input.groupId !== undefined) {
           if (typeof input.groupId !== "string" || !input.groupId) throw Error("分组参数无效");
           if (input.session) input = { ...input, groupId: undefined };
@@ -2198,9 +2660,10 @@ else {
         const hasFiles = Boolean(input.materialFiles?.length);
         const mediaFiles: MediaInput[] = [];
         if (!scheduled) {
+          const processImageLocally = !shared && !input.trial && !input.builderDraftId && !input.trialDraftId && !input.trialSkillDraftId && localImageRequest(input.prompt);
           input = { ...input, materialFiles: input.materialFiles?.filter(grant => {
             const format = mediaFormat(grant.name);
-            if (!format) return true;
+            if (!format || format.kind === "image" && processImageLocally) return true;
             mediaFiles.push({ ...grant, kind: format.kind });
             return false;
           }) };
@@ -2226,7 +2689,7 @@ else {
           (input.session && engine.store.sessionExecution(input.session)?.execution === "team")))
           throw Error("此任务类型使用独立的操作审批规则");
         if (shared && mediaFiles.length) throw Error("请在桌面任务中使用媒体附件");
-        const owner = shared?.owner ?? scheduled?.owner ?? referenceOwner ?? ((input.connectorSelections?.length || input.plazaRefs?.length || mediaFiles.length) ? connectorService.owner() : undefined);
+        const owner = shared?.owner ?? scheduled?.owner ?? referenceOwner ?? ((input.connectorSelections?.length || input.plazaRefs?.length || mediaFiles.length || attachmentRows.length) ? connectorService.owner() : undefined);
         if (mediaFiles.length && (!owner || owner !== connectorService.owner()))
           throw Error("请登录 Steplume 账号后使用图片、音频或视频附件");
         if ((input.connectorSelections?.length || input.plazaRefs?.length) && !owner)
@@ -2250,6 +2713,7 @@ else {
           request, scheduled, connectorOwner: owner, teamThread: shared?.thread, fullAccessConfirmed,
           taskReference: resolvedReference?.source,
           mediaPreparation: mediaFiles.length > 0,
+          recoverBatch,
           prepare: async (run: string, signal: AbortSignal, confirmNetwork: TaskNetworkApproval) => {
             let prepared: PreparedConnectorRun | undefined;
             try {
@@ -2571,7 +3035,7 @@ else {
               ? marketRegistry.resourceFile(market.id, name, version)
               : experts.resourceFile(expertId, name, version).path,
         };
-        return engine.start(
+        const started = engine.start(
             {
               ...input,
               agentId: expertId,
@@ -2613,6 +3077,23 @@ else {
               }
             }),
         );
+        if (attachmentRows.length) {
+          engine.store.recordAttachments(
+            started,
+            attachmentRows.map((item) => ({
+              id: item.id,
+              name: item.name,
+              file: item.file,
+              size: item.size,
+              mime: item.mime,
+              kind: item.kind,
+              readable: item.readable,
+            })),
+          );
+          // 副本已绑定到本轮任务，草稿不再持有；后续另存取用任务记录
+          attachments.releaseDraft(attachmentRows.map((item) => item.id));
+        }
+        return started;
       }
       handle("start", (input: Start) => startTask(input));
       handle("submitTask", async (input: Start, fullAccessToken?: string) => {
@@ -2646,8 +3127,19 @@ else {
         if (draft.projectId) {
           try { projects.ready(draft.projectId); } catch (error) { throw new ScheduleAuthorizationError(String(error)); }
         }
-        if (draft.workspace && engine.store.workspaceKind(draft.workspace) !== "files")
-          throw Error("请选择有效的本地资料文件夹");
+        if (draft.workspace) {
+          try {
+            const root = engine.store.root(draft.workspace);
+            if (engine.store.workspaceKind(draft.workspace) !== "files" || !lstatSync(root).isDirectory() ||
+                relative(root, realpathSync(root))) throw Error("资料文件夹已变化");
+          } catch { throw new ScheduleAuthorizationError("计划的本地资料文件夹不可用，请重新选择"); }
+        }
+        for (const file of draft.files ?? []) {
+          try {
+            if (!lstatSync(file.path).isFile() || relative(file.path, realpathSync(file.path)))
+              throw Error("资料文件已变化");
+          } catch { throw new ScheduleAuthorizationError("计划引用的文件不可用，请重新选择：" + file.name); }
+        }
         for (const key of draft.skills) {
           const parsed = parseSkillKey(key);
           if (!parsed) continue;
@@ -2730,7 +3222,7 @@ else {
       handle("schedulePlanRuns", (id: string, limit?: number) => schedules.runsForPlan(id, limit));
       handle("scheduleRun", (id: string) => schedules.runById(id));
       let recognizingSchedule = false;
-      handle("recognizeSchedule", async (description: string, projectId?: string) => {
+      async function recognizeTaskSchedule(description: string, projectId?: string) {
         if (recognizingSchedule) throw Error("正在识别定时计划，请稍候。");
         if (projectId !== undefined) projects.ready(projectId);
         const owner = connectorService.owner();
@@ -2754,8 +3246,32 @@ else {
         } finally {
           recognizingSchedule = false;
         }
+      }
+      handle("recognizeSchedule", recognizeTaskSchedule);
+      function readConversationSchedule(id: string) {
+        if (typeof id !== "string" || !id || id.length > 80) throw Error("计划草稿编号无效");
+        const row = schedules!.conversationDraft(id);
+        if (!mayReadSession(String(row.session))) throw Error("当前账号无权访问计划草稿");
+        return row;
+      }
+      handle("conversationSchedule", (id: string) => {
+        const row = readConversationSchedule(id);
+        return { ...JSON.parse(String(row.body)) as ScheduleRecognition, planId: row.plan_id ? String(row.plan_id) : undefined };
       });
-      handle("saveSchedule", schedules.save);
+      handle("confirmConversationSchedule", (id: string, draft: ScheduleDraft) => {
+        const row = readConversationSchedule(id);
+        if (row.plan_id) return String(row.plan_id);
+        const planId = schedules!.saveConversation(draft, id);
+        const confirmed = (JSON.parse(String(readConversationSchedule(id).body)) as ScheduleRecognition).draft;
+        const summary = scheduleConversationSummary(confirmed, [],
+          confirmed.projectId ? projects.get(confirmed.projectId).name : undefined,
+          confirmed.workspace ? basename(engine.store.root(confirmed.workspace)) : undefined);
+        engine.store.emit(String(row.run), "schedule.draft-saved", JSON.stringify({ planId, ...summary }), id, "", confirmed.projectId);
+        requestScheduleTick();
+        return planId;
+      });
+      handle("saveSchedule", (input: ScheduleDraft, id?: string, revision?: number, paused?: boolean) =>
+        schedules!.save(input, id, revision, paused));
       handle("pauseSchedule", schedules.pause);
       handle("endSchedule", schedules.end);
       handle("removeSchedule", schedules.remove);
@@ -2786,6 +3302,90 @@ else {
         requireRunAccess(run);
         engine.answer(run, id, value);
       });
+      /** 待处理事项的继续入口：只接受当前账号可见、仍可继续的记录。 */
+      function pendingForResume(id: string, recover: "supplement" | "repreview") {
+        if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw Error("待处理事项无效");
+        const item = engine.pendingItems.get(id);
+        if (!item) throw Error("待处理事项不存在或记录已清理");
+        if (!mayReadSession(item.session)) throw Error("当前账号无权访问此任务");
+        if (item.recover !== recover) throw Error("该事项不支持此继续方式");
+        if (item.state !== "timed-out" && item.state !== "interrupted")
+          throw Error("该事项仍在等待回复，请直接在原卡片处理");
+        return item;
+      }
+      /** 同一会话已有进行中的任务时不再开新一轮，避免重复提交。 */
+      function assertSessionIdle(session: string) {
+        const busy = engine.store.db.prepare(
+          "SELECT id FROM runs WHERE session=? AND status IN ('queued','preparing','running','waiting','cancelling') LIMIT 1",
+        ).get(session);
+        if (busy) throw Error("此会话还有进行中的任务，请先在原卡片处理或等待本轮结束");
+      }
+      function pendingSessionContext(item: { session: string; run: string }) {
+        const session = engine.store.db.prepare("SELECT workspace,agentId,projectId FROM sessions WHERE id=?")
+          .get(item.session) as { workspace?: string; agentId?: string; projectId?: string | null } | undefined;
+        if (!session?.workspace) throw Error("原会话已不存在，请从历史中找到任务后重新发起");
+        const run = engine.store.db.prepare("SELECT mode,approvalMode,prompt FROM runs WHERE id=?")
+          .get(item.run) as { mode?: string; approvalMode?: string | null; prompt?: string } | undefined;
+        return { session, run };
+      }
+      handle("resumePending", async (id: string, supplement: string) => {
+        if (typeof supplement !== "string" || supplement.length > 8000) throw Error("补充内容过长");
+        const item = pendingForResume(id, "supplement");
+        assertSessionIdle(item.session);
+        if (!engine.pendingItems.claim(id)) throw Error("该事项已发起新一轮，请查看当前进度");
+        try {
+          const { session, run } = pendingSessionContext(item);
+          const summary = engine.store.db.prepare(
+            "SELECT text FROM events WHERE run=? AND type='task.summary' ORDER BY seq DESC LIMIT 1",
+          ).get(item.run) as { text?: string } | undefined;
+          const prompt = [
+            "补充信息后继续。",
+            "此前这一轮在等待补充信息时已经中断（" + (item.state === "timed-out" ? "等待超时" : "执行已中断") + "）。",
+            "原问题：" + item.prompt,
+            "你的补充：" + (supplement.trim() || "（没有额外补充，按原问题继续）"),
+            summary?.text ? "此前进度：" + String(summary.text) : "",
+            "请接着完成原任务，已经完成的步骤不要重复执行。",
+          ].filter(Boolean).join("\n").slice(0, 40000);
+          const runId = await startTask({
+            requestId: randomUUID(),
+            mode: run?.mode === "ask" ? "ask" : "do",
+            agentId: session.agentId || undefined,
+            projectId: session.projectId ?? undefined,
+            workspace: session.workspace,
+            session: item.session,
+            prompt,
+            bases: [],
+          });
+          return { runId };
+        } catch (error) {
+          engine.pendingItems.releaseClaim(id, item.state, "补充后继续未启动");
+          throw error;
+        }
+      });
+      handle("retryBatchApproval", async (id: string) => {
+        const item = pendingForResume(id, "repreview");
+        if (!item.batchId) throw Error("原批次记录不存在，请从原会话重新发起");
+        assertSessionIdle(item.session);
+        if (!engine.pendingItems.claim(id)) throw Error("该事项已发起新一轮，请查看当前进度");
+        try {
+          const { session } = pendingSessionContext(item);
+          const runId = await startTask({
+            requestId: randomUUID(),
+            mode: "do",
+            agentId: session.agentId || undefined,
+            projectId: session.projectId ?? undefined,
+            workspace: session.workspace,
+            session: item.session,
+            prompt: "重新预览并确认此前审批已超时的批量文件操作。",
+            bases: [],
+          }, undefined, undefined, undefined, item.batchId);
+          return { runId };
+        } catch (error) {
+          engine.pendingItems.releaseClaim(id, item.state, "重新预览未启动");
+          throw error;
+        }
+      });
+      handle("revealWebPrompt", () => revealWebPrompt());
       handle("openReplyLink", (raw: unknown) => {
         if (typeof raw !== "string" || raw.length > 4000) throw Error("链接无效");
         const url = new URL(raw);
@@ -2968,29 +3568,30 @@ else {
       handle("removeLearnedMemory", (projectId: string | undefined, id: string) => memoryCore.change(memoryProject(projectId), String(id)));
       handle("clearLearnedMemory", () => memoryCore.clear());
       handle("exportReport", async (id: string) => {
-        const row = engine.store.db
-          .prepare("SELECT a.format,r.session,r.id AS run_id FROM artifacts a JOIN runs r ON r.id=a.run WHERE a.id=?")
-          .get(id);
-        if (!row || !mayReadSession(String(row.session))) throw Error("报告不存在");
-        if (!schedules?.canExport(String(row.run_id))) throw Error("请先在定时工作中确认此产出");
-        const format = String(row.format || "md");
+        const row = artifactMetaRow(id);
+        if (!row || !mayReadSession(row.session)) throw Error("报告不存在");
+        if (!schedules?.canExport(row.run)) throw Error("请先在定时工作中确认此产出");
+        const format = row.format || "md";
         const meta: Record<string, { name: string; label: string; ext: string }> = {
-          docx: { name: "报价审核报告.docx", label: "Word", ext: "docx" },
+          docx: { name: "任务文档.docx", label: "Word", ext: "docx" },
           xlsx: { name: "任务成果.xlsx", label: "Excel", ext: "xlsx" },
           csv: { name: "任务成果.csv", label: "CSV", ext: "csv" },
           md: { name: "分析报告.md", label: "Markdown", ext: "md" },
           pdf: { name: "任务报告.pdf", label: "PDF", ext: "pdf" },
           pptx: { name: "任务演示文稿.pptx", label: "PowerPoint", ext: "pptx" },
+          jpeg: { name: "任务图片.jpeg", label: "JPEG", ext: "jpeg" },
+          png: { name: "任务图片.png", label: "PNG", ext: "png" },
+          webp: { name: "任务图片.webp", label: "WebP", ext: "webp" },
         };
         const target = meta[format] ?? meta.md;
         const saved = await dialog.showSaveDialog(win, {
-          defaultPath: target.name,
+          defaultPath: projects.artifactPresentation(id, row).name || target.name,
           filters: [{ name: target.label, extensions: [target.ext] }],
         });
         if (!saved.canceled && saved.filePath) {
-          if (!mayReadSession(String(row.session)) || !schedules?.canExport(String(row.run_id))) throw Error("当前无权导出此产物");
+          if (!mayReadSession(row.session) || !schedules?.canExport(row.run)) throw Error("当前无权导出此产物");
           const bytes = await projects.artifactBytes(id);
-          if (!mayReadSession(String(row.session)) || !schedules?.canExport(String(row.run_id))) throw Error("当前无权导出此产物");
+          if (!mayReadSession(row.session) || !schedules?.canExport(row.run)) throw Error("当前无权导出此产物");
           await writeFile(saved.filePath, bytes);
         }
       });
@@ -3056,6 +3657,7 @@ else {
       await win.loadFile(page);
       if (quitting || exiting || win.isDestroyed()) return;
       requestScheduleTick();
+      engine.warmRuntime();
       if (!app.isPackaged) {
         let reloadTimer: NodeJS.Timeout | undefined;
         const devWatcher = watch(dir, (_event, file) => {

@@ -1,5 +1,5 @@
 import type { ConnectorInfo, TaskMode } from "../contracts";
-import { catalog } from "../dsh-tools/catalog";
+import { catalog, workToolCatalog } from "../dsh-tools/catalog";
 
 export const connectors: ConnectorInfo[] = [
   {
@@ -54,6 +54,7 @@ const reportTools = new Set([
   "create_pptx_report",
 ]);
 const nonGlobalTools = new Set([
+  ...workToolCatalog.map(tool => tool.name),
   "task_command",
   "task_file",
   "expert_draft_get",
@@ -65,6 +66,7 @@ const nonGlobalTools = new Set([
   "load_skill",
   "find_skills",
   "read_skill_resource",
+  "run_skill_action",
   "read_expert_resource",
   "read_expert_prompt",
   "skill_manage",
@@ -124,9 +126,9 @@ export function resolveTaskTools(options: {
 }
 
 export function toolGroup(tool: string) {
-  if (fileTools.has(tool)) return "files";
+  if (fileTools.has(tool) || /^(?:preview_file_operations|apply_file_operations|undo_file_operations|open_work_reference|convert_files)$/.test(tool)) return "files";
   if (knowledgeTools.has(tool)) return "knowledge";
   if (webTools.has(tool)) return "web";
-  if (reportTools.has(tool)) return "report";
+  if (reportTools.has(tool) || tool === "inspect_artifact" || tool === "edit_artifact") return "report";
   return "other";
 }

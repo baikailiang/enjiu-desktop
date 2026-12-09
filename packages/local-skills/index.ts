@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createExpertService } from "../custom-experts";
 import type { ExpertDraftPatch } from "../contracts";
+import type { SkillEntry } from "../skills";
+import { readSkillActions } from "../skills/actions";
 
 export const isSkillId = (id: string) => /^skill-[a-f0-9]{8}$/.test(id);
 export const skillKey = (id: string, version: string) => id + "@" + version;
@@ -107,6 +109,7 @@ export function createLocalSkills(root: string) {
         name: field("name") || "导入的技能",
         description: field("description") || "本地导入的工作方法",
         instructions: parts?.[2] ?? raw,
+        actions: directory ? readSkillActions(directory) : undefined,
         ...(allowed?.length ? { tools: allowed } : {}),
       };
       if (directory) {
@@ -134,7 +137,7 @@ export function createLocalSkills(root: string) {
         throw Error("技能包格式不支持");
       const { name, description, category, input, output, acceptance, samples, tools, connectors } = bundle.configuration ?? {};
       configuration = { name, description, category, input, output, acceptance, samples, tools, connectors,
-        instructions: bundle["SKILL.md"] };
+        instructions: bundle["SKILL.md"], actions: bundle.actions };
       for (const key of Object.keys(configuration) as (keyof ExpertDraftPatch)[])
         if (configuration[key] === undefined) delete configuration[key];
       resources = bundle.resources;
@@ -165,25 +168,50 @@ export function createLocalSkills(root: string) {
       rmSync(temporary, { recursive: true, force: true });
     }
   }
-  function exportPackage(id: string, path: string) {
-    const { version, manifest, instructions, resources } = service.resolveExpert(id);
+  function packageContents(id: string) {
+    const { version, manifest, instructions, resources, actions } = service.resolveExpert(id);
     const { name, description, category, input, output, acceptance, samples, tools, connectors } = manifest;
     const total = resources.reduce((sum, resource) => sum + resource.size, 0);
     if (resources.length > 20 || total > 16 * 1024 * 1024) throw Error("技能包资源超出导出限制");
-    writeFileSync(path, JSON.stringify({
+    return {
       format: "enjiu-skill-1",
+      version,
       configuration: { name, description, category, input, output, acceptance, samples, tools, connectors },
       "SKILL.md": instructions,
+      ...(actions ? { actions } : {}),
       resources: resources.map((item) => ({
         name: item.name,
         content: readFileSync(service.resourceFile(id, item.name, version).path).toString("base64"),
       })),
-    }, null, 2), { flag: "wx" });
+    };
+  }
+  function exportPackage(id: string, path: string) {
+    writeFileSync(path, JSON.stringify(packageContents(id), null, 2), { flag: "wx" });
+  }
+  function entry(id: string, version: string): SkillEntry {
+    const resolved = service.resolveExpert(id, version);
+    const { manifest } = resolved;
+    return {
+      key: skillKey(id, version),
+      name: manifest.name,
+      description: manifest.description,
+      source: "user",
+      version,
+      dir: resolved.dir,
+      instructions: resolved.instructions,
+      resources: manifest.resources.map(({ name, path, kind }) => ({ name, path, kind })),
+      actions: resolved.actions,
+      allowedTools: manifest.tools,
+      userInvocable: true,
+      disableModelInvocation: false,
+    };
   }
   return {
     ...service,
     importPackage,
     exportPackage,
+    packageContents,
+    entry,
     setInstalled,
     isInstalled: (id: string) =>
       existsSync(join(root, "library", id, "current.json")) && !existsSync(marker(id)),

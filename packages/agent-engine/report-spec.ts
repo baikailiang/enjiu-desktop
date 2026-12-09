@@ -89,3 +89,67 @@ export function parsePptxReport(content: string): PptxReport {
     }, true),
   };
 }
+
+/** Accept Markdown prose and recover the structured report shape shared with PDF. */
+export function normalizeReportBody(content: string): string {
+  const body = content.trim();
+  if (!body) throw Error("报告正文不能为空，请填写 Markdown 正文");
+  const rulesAt = body.lastIndexOf("\n\n## 规则依据\n");
+  const candidate = rulesAt < 0 ? body : body.slice(0, rulesAt).trimEnd();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(candidate);
+  const json = fenced?.[1]?.trim() ?? candidate;
+  const looksLikeObject = /^\{\s*["}]/.test(json);
+  if (!looksLikeObject && !(json.startsWith("[") && json.endsWith("]"))) return content;
+
+  const formatError = () => Error("请将报告正文改写成 Markdown，有意展示的 JSON 示例请放入代码块");
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    if (!fenced && looksLikeObject) throw formatError();
+    return content;
+  }
+  if (fenced && (!value || typeof value !== "object" || !("sections" in value))) return content;
+
+  let report: PdfReport;
+  try {
+    report = parsePdfReport(json);
+  } catch {
+    throw formatError();
+  }
+  const lines = [`# ${report.title}`];
+  if (report.subtitle) lines.push(report.subtitle);
+  for (const section of report.sections) {
+    if (section.title) lines.push(`## ${section.title}`);
+    lines.push(...section.paragraphs);
+    if (section.bullets.length) lines.push(section.bullets.map(item => `- ${item}`).join("\n"));
+    if (section.table) {
+      const row = (cells: readonly (string | number)[]) =>
+        "| " + cells.map(cell => String(cell).replaceAll("|", "\\|").replace(/\r?\n/g, " ")).join(" | ") + " |";
+      lines.push([row(section.table.columns), row(section.table.columns.map(() => "---")), ...section.table.rows.map(row)].join("\n"));
+    }
+  }
+  if (report.sources.length) lines.push("## 来源", report.sources.map(item => `- ${item}`).join("\n"));
+  return lines.join("\n\n") + (rulesAt < 0 ? "" : body.slice(rulesAt));
+}
+
+export function storedReportBody(content: string): string {
+  try {
+    return normalizeReportBody(content);
+  } catch {
+    // Older reports can contain arbitrary plain text or intentional raw JSON.
+    return content;
+  }
+}
+
+export function specificReportTitle(value: unknown): string | undefined {
+  const title = typeof value === "string" ? value.trim().replace(/\.(?:docx|md)$/i, "").trim() : "";
+  return title && title.length <= 120 && !/[\r\n]/.test(title) &&
+    !/^(?:(?:word|markdown)\s*(?:报告|文档|report|document)|报告|文档|规则依据)$/i.test(title) ? title : undefined;
+}
+
+export function reportHeading(body: string): string | undefined {
+  return specificReportTitle(/^#{1,3}[ \t]+([^\r\n]+)$/m.exec(body)?.[1]);
+}
+
+export const reportTitleDetail = "report-title:";

@@ -1,4 +1,16 @@
+export const workToolCatalog = [
+  { name: "preview_file_operations", fields: ["operations"], description: 'Preview workspace-relative file operations for the user. operations is a JSON array of {kind:"mkdir"|"rename"|"copy"|"move",from?,to}. Put parent directory creation before dependent files. Use the returned batchId with apply_file_operations; only the user can approve the batch.' },
+  { name: "apply_file_operations", fields: ["batchId"], description: "Submit an existing batch preview for explicit user approval, then execute only its conflict-free operations. Summarize the real receipt and include the batchId for future undo." },
+  { name: "undo_file_operations", fields: ["batchId"], description: "After the user requests undo, show a fresh approval for the given batch in this conversation. Changed destination files are preserved." },
+  { name: "inspect_artifact", fields: ["artifactId"], optionalFields: ["selection"], description: 'Read an existing docx, xlsx or pptx artifact. Use its artifactId (with or without artifact:). Optional selection is JSON, e.g. {"sheet":"Sheet1","range":"A1:C8"} or {"start":1} or {"slide":2}. Returns the revision and exact editable positions.' },
+  { name: "edit_artifact", fields: ["artifactId", "revision", "operations"], optionalFields: ["title"], description: 'Save a new version after inspecting the artifact. operations is a JSON array: Word {operation:"replace_paragraph",paragraph,text,expected?}; Excel {operation:"set_cells",sheet,range,values} (2D array); PowerPoint {operation:"replace_slide_text",slide,block,text,expected?}, {operation:"delete_slide",slide:2}, {operation:"reorder_slides",order:[3,1,2]} (original slide numbers). Never re-create the whole document for a targeted edit.' },
+  { name: "search_work", fields: ["filters"], description: 'Search accessible workspace materials, personal library and historical artifacts. filters is JSON with query, sources (materials/library/history/team), extensions, after/before (YYYY-MM-DD inclusive), page (optional, 1-based). Date-only queries are supported. Use result references for reading, editing or converting.' },
+  { name: "open_work_reference", fields: ["ref"], description: "Request user approval to attach a library, historical or team search result for the current turn. Use the returned file reference with read_text, read_excel or convert_files. For Office editing, use artifact IDs directly with inspect_artifact." },
+  { name: "convert_files", fields: ["plan"], description: 'Locally convert authorized file references. plan is JSON with operation and title. pdf_merge/image_pdf use sources in order; pdf_extract uses source and pages (1-based); pdf_split uses source and optional groups (arrays of pages); image_resize/image_compress use source, optional width/height, quality, format (jpeg/png/webp); xlsx_csv uses source and sheet. Returns preview links for the saved files.' },
+  { name: "draft_schedule", fields: ["description"], description: "Show an editable schedule draft in the conversation for an explicit recurring or future-work request. Pass the user's timing, scope and desired result. The user opens the draft, adjusts, and confirms. Do not claim a schedule was created before confirmation." },
+];
 export const catalog = [
+  ...workToolCatalog,
   {
     name: "task_command",
     description: "Run a Windows PowerShell command. In restricted modes simple commands run as scoped operations; other commands request approval and run in an offline Windows sandbox. For sandboxed commands, inputs and outputs are optional JSON arrays of relative file paths: inputs are copied from the workspace, and declared outputs are saved back on success. Use the declared relative paths in the script. Use the web tools for approved Internet access. Full access runs PowerShell in the actual workspace.",
@@ -7,7 +19,7 @@ export const catalog = [
   },
   {
     name: "task_file",
-    description: "List a directory or read, write, or delete one file. Supply path for a single target and content for UTF-8 write. To request deletion of multiple workspace files in one approval, set action=delete and supply paths as a JSON array of file paths instead of path. The approval shows the planned files; originals are backed up before deletion. Prefer managed report and material tools for office documents.",
+    description: "List a directory or read, write, or delete one file. Supply path for a single target and content for UTF-8 write. For a Word or Markdown report requested as a deliverable, use create_word_report or create_report. Use this text writer for plain files such as JSON exports. To request deletion of multiple workspace files in one approval, set action=delete and supply paths as a JSON array of file paths instead of path. The approval shows the planned files; originals are backed up before deletion.",
     fields: ["action"],
     optionalFields: ["path", "content", "paths"],
   },
@@ -57,7 +69,7 @@ export const catalog = [
   {
     name: "create_report",
     description:
-      "Save a Markdown report for the user after approval. Include evidence identifiers in the document.",
+      "Save a Markdown report after approval. Pass the actual document body in content as Markdown text. Put JSON examples inside fenced code blocks. Include evidence identifiers when relevant.",
     fields: ["content"],
   },
   {
@@ -82,9 +94,9 @@ export const catalog = [
   {
     name: "create_word_report",
     description:
-      "Create a Word report with user approval. Include worksheet cell addresses and verified rule IDs. When the expert package provides a Word template, pass its resource name as template.",
+      "Create a Word document with user approval. Give the document a specific, descriptive title in title or as the first Markdown heading in content. The title is also used for the filename. Pass the actual document body in content as Markdown. Put JSON examples inside fenced code blocks. Include cell addresses and verified rule IDs when auditing worksheets. When the expert package provides a Word template, pass its resource name as template.",
     fields: ["content"],
-    optionalFields: ["template"],
+    optionalFields: ["title", "template"],
   },
   {
     name: "transform_table",
@@ -148,10 +160,15 @@ export const catalog = [
     fields: ["key", "name"],
   },
   {
+    name: "run_skill_action",
+    description: "Run an available named action from a loaded, versioned skill. Use the exact key and action ID returned by load_skill. The declared language selects an isolated runtime. Pass input as a JSON string matching the action description; the result is JSON.",
+    fields: ["key", "action", "input"],
+  },
+  {
     name: "skill_manage",
-    description: "Create or delete a user skill. action is create or delete; installed skills cannot be edited. User approval is required before writing.",
+    description: "Create or delete a user skill with approval. For deterministic logic that existing tools cannot handle, optional actions is a JSON array of {id,language,description,input,output,script,cases:[{input,expected}]}. Default language is javascript; define a synchronous function run(input) that returns JSON. The app runs the saved examples before installing. Installed skills cannot be edited.",
     fields: ["action"],
-    optionalFields: ["id", "name", "description", "instructions", "tools"],
+    optionalFields: ["id", "name", "description", "instructions", "tools", "actions"],
   },
   {
     name: "connector_reconnect",

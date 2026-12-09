@@ -12,6 +12,7 @@ import { SecurityPolicy } from "../packages/agent-engine/security-policy";
 import { modelFlagsSecurityRisk, securityReviewSample } from "../packages/agent-engine/content-risk";
 import { parseManagedSecurityRules } from "../apps/desktop/windows-security-policy";
 import type { Start } from "../packages/contracts";
+import { builtinSecurityTools, connectorSecurityTools } from "../apps/desktop/security-tool-catalog";
 
 const settings = { model: "fixture", apiKey: "fixture", enterprise: "", token: "" };
 const expert = { spec: { id: "", name: "安全策略验收", prompt: "", tools: [],
@@ -142,6 +143,80 @@ test("统一规则在联网和写盘前生效，审批按对象复用，内容�
     server.closeAllConnections();
     await new Promise<void>(done => server.close(() => done()));
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+  }
+});
+
+test("运行中和定时任务按原始连接器工具身份拦截，旧运行时标识规则仍生效", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-security-tool-"));
+  const first = { connectorSlug: "files-one", toolName: "list.items" };
+  const second = { connectorSlug: "files-two", toolName: "list.items" };
+  const firstAlias = "connector_files_one_list_items";
+  const secondAlias = "connector_files_two_list_items";
+  const firstBinding = { ...first, name: firstAlias, requiresApproval: false };
+  const secondBinding = { ...second, name: secondAlias, requiresApproval: false };
+  const sent: string[] = [];
+  let changeDuringCall = false;
+  const engine = createAgentEngine({ data: root, plugin: "", settings: () => settings,
+    async connectorTool(_run, binding, _args, beforeSignal, beforeCall) {
+      if (changeDuringCall) engine.security.save({ ...defaults, blockedConnectorTools: [second] });
+      await beforeCall();
+      beforeSignal.throwIfAborted();
+      sent.push(binding.connectorSlug);
+      return binding.connectorSlug;
+    },
+  });
+  try {
+    const workspace = await engine.workspace(root, "ask");
+    const input: Start = { workspace, prompt: "连接器规则验收", bases: [], requestId: randomUUID(),
+      connectorTools: [firstBinding, secondBinding] };
+    engine.start(input, expert, { scheduled: { owner: "teacher", intensity: "standard" }, prepare: (_id, signal) =>
+      new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })) });
+    const active = engine.active!;
+    const call = (id: string, tool: string) => engine["tool"](active, input, settings, id, tool, {});
+    engine.security.save({ ...defaults, blockedConnectorTools: [first, first] });
+    assert.deepEqual(engine.security.rules().blockedConnectorTools, [first]);
+    await assert.rejects(call("first", firstAlias), /禁止连接器工具规则/);
+    // The exact same MCP name from another connector remains usable.
+    assert.equal(await call("other", secondAlias), "files-two");
+    assert.deepEqual(sent, ["files-two"]);
+    const renamedBinding = { ...firstBinding, name: firstAlias + "_2" };
+    assert.equal(engine.security.toolBlocked(renamedBinding.name, renamedBinding), true);
+    assert.equal(engine.security.toolBlocked(secondAlias, secondBinding), false);
+    changeDuringCall = true;
+    await assert.rejects(call("recheck", secondAlias), /禁止连接器工具规则/);
+    assert.deepEqual(sent, ["files-two"]);
+    changeDuringCall = false;
+    engine.security.save({ ...defaults, blockedTools: [firstAlias] });
+    await assert.rejects(call("legacy", firstAlias), /命中禁止工具规则/);
+    engine.security.save(defaults);
+    assert.equal(await call("enabled", firstAlias), "files-one");
+
+    const audit = engine.security.list("teacher", "").find(entry => entry.matchedRule === "connector:files-one/list.items");
+    assert.equal(audit?.connectorSlug, "files-one");
+    assert.equal(audit?.connectorTool, "list.items");
+    assert.equal(audit?.decision, "block");
+    assert.equal(engine.security.auditedConnectorTools("different-account").length, 0);
+
+    const options = connectorSecurityTools([{ slug: "files-one", name: "文件一", declared: ["list.items"],
+      discovered: [{ name: "list.items", title: "查看台账", description: "列出已发现的文件" }, { name: "list-fresh" }] }], [
+      ...engine.security.auditedConnectorTools("teacher"),
+      { tool: "connector_files_two_read", target: "files-two / read" },
+    ]);
+    assert.equal(options.find(option => option.id === "connector:files-one/list.items")?.description, "列出已发现的文件");
+    assert.ok(options.some(option => option.id === "connector:files-two/list.items"));
+    assert.ok(options.some(option => option.id === "connector:files-two/read"));
+    assert.ok(options.some(option => option.id === "connector:files-one/list-fresh"));
+    assert.equal(options.find(option => option.id === "connector:files-one/list.items")?.name, "查看台账");
+    assert.ok(builtinSecurityTools.some(tool => tool.name === "读取 Excel" && tool.id === "read_excel"));
+    const rawName = { ...first, toolName: "目录/items" };
+    engine.security.save({ ...defaults, blockedConnectorTools: [rawName] });
+    assert.equal(engine.security.toolBlocked(firstAlias, rawName), true);
+    assert.ok(connectorSecurityTools([], [{ tool: firstAlias, target: "", connectorSlug: rawName.connectorSlug, connectorTool: rawName.toolName }])
+      .some(item => item.id === "connector:files-one/%E7%9B%AE%E5%BD%95%2Fitems"));
+    assert.throws(() => engine.security.save({ ...defaults, blockedConnectorTools: [{ ...first, toolName: "a\nb" }] }), /无效/);
+  } finally {
+    await engine.shutdown();
+    await rm(root, { recursive: true, force: true, maxRetries: 4 });
   }
 });
 

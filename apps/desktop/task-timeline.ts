@@ -16,7 +16,7 @@ export function projectTurn(run: Run, events: readonly Entry[]) {
     } else if (event.type === "artifact.created") {
       artifacts.push(event);
     } else if (event.type.startsWith("interaction.") || event.type === "expert.scope" ||
-      event.type === "citation.added" || ["expert.enabled", "expert.discarded", "expert.scope-result"].includes(event.type) ||
+      event.type === "citation.added" || ["schedule.draft", "work.search", "file.batch-preview", "file.batch-result"].includes(event.type) || ["expert.enabled", "expert.discarded", "expert.scope-result", "expert.actions-tested"].includes(event.type) ||
       (event.type === "expert.answer" && !event.callId)) {
       items.push({ kind: "card", event });
     }
@@ -55,9 +55,19 @@ export function projectTurn(run: Run, events: readonly Entry[]) {
   const live = isLive(run.status);
   const awaitingInput = live && timeline.some(({ kind, event }) =>
     kind === "card" && event.type.startsWith("interaction.") && !closed.has(event.ref));
+  const phase = events.findLast(event => event.type === "runtime.phase");
+  // 已回复但还在等并发名额：显示继续执行的等待状态，而不是重新排队。
+  const resumeEvent = events.findLast(event =>
+    event.type === "task.resume-waiting" || event.type === "task.resumed");
+  const waitingSlot = resumeEvent?.type === "task.resume-waiting";
+  const tool = phase && events.findLast(event => event.seq > phase.seq && ["tool.started", "tool.finished", "tool.failed"].includes(event.type));
+  const runningMessage = tool?.type === "tool.started"
+    ? (/^create_(?:[a-z]+_)?report$/.test(tool.text) ? "正在生成文件…" : "正在执行工具…")
+    : phase?.text || "任务正在执行…";
   const liveStatus = !live ? "" : run.status === "cancelling" ? "正在停止任务…"
-    : awaitingInput ? "" : run.status === "queued" ? "排队中，有空位后自动开始"
-      : run.status === "preparing" ? "正在准备任务…" : run.status === "waiting" ? "等待你的操作…" : "任务正在执行…";
+    : awaitingInput ? "" : run.status === "queued"
+      ? (waitingSlot ? "已收到回复，等待继续执行" : "排队中，有空位后自动开始")
+      : run.status === "preparing" ? "正在准备任务…" : run.status === "waiting" ? "等待你的操作…" : runningMessage;
 
   return { timeline, artifacts, closed, final, liveStatus };
 }

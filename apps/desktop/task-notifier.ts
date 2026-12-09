@@ -1,14 +1,35 @@
 import { app, nativeImage, Notification, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import type { FinishedTask } from "../../packages/agent-engine";
+import type { PendingItem } from "../../packages/contracts/pending";
+
+/** 通知跳转目标：会话 + 执行轮次 + 交互，网页人工操作额外打开对应窗口。 */
+export type PendingTarget = {
+  session: string;
+  run: string;
+  interactionId: string;
+  kind: string;
+  state: string;
+};
 
 export function createTaskNotifier(options: {
   dir: string;
   window: () => BrowserWindow | undefined;
   isQuitting: () => boolean;
+  /** 重新读取待处理事项，点击通知时用它复核权限与当前状态。 */
+  pending?: (id: string) => PendingTarget | undefined;
+  /** 仍需处理的数量，和已完成未读一起计入任务栏角标。 */
+  pendingCount?: () => number;
+  /** 网页人工操作：把已打开的网页操作窗口恢复到前台。 */
+  revealWebPrompt?: () => boolean;
 }) {
   const unread = new Map<string, string>();
   const notifications = new Set<Notification>();
+  /** 已提醒过的交互，同一事项只提醒一次。 */
+  const notified = new Set<string>();
+  /** 短时间内到达的多项待处理，合并成一条通知。 */
+  const batched = new Set<string>();
+  let batchTimer: NodeJS.Timeout | undefined;
   let activeSession = "";
 
   function badgeIcon(count: number) {
@@ -16,10 +37,14 @@ export function createTaskNotifier(options: {
     return nativeImage.createFromPath(join(options.dir, file));
   }
 
+  function badgeCount() {
+    return unread.size + (options.pendingCount?.() ?? 0);
+  }
+
   function updateBadge() {
     const win = options.window();
     if (!win || win.isDestroyed()) return;
-    const count = unread.size;
+    const count = badgeCount();
     if (process.platform !== "win32") {
       app.setBadgeCount(count);
       return;
@@ -29,7 +54,7 @@ export function createTaskNotifier(options: {
       return;
     }
     const image = badgeIcon(count);
-    win.setOverlayIcon(image.isEmpty() ? null : image, count + " 个未读任务");
+    win.setOverlayIcon(image.isEmpty() ? null : image, count + " 项待处理");
   }
 
   function readSession(session: string) {
@@ -89,6 +114,86 @@ export function createTaskNotifier(options: {
     notification.show();
   }
 
+  /** 把窗口恢复到前台并定位到具体交互；旧通知点击时重新核对权限和状态。 */
+  function openTarget(target: PendingTarget) {
+    const win = options.window();
+    if (!win || win.isDestroyed()) return;
+    if (target.kind.startsWith("web-")) {
+      // 网页人工操作没有可定位的卡片，只把对应的网页操作窗口恢复到前台。
+      options.revealWebPrompt?.();
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    readSession(target.session);
+    win.webContents.send("open-interaction", {
+      session: target.session,
+      run: target.run,
+      interactionId: target.interactionId,
+    });
+  }
+
+  function flushPending() {
+    const ids = [...batched];
+    batched.clear();
+    if (!ids.length || options.isQuitting() || !Notification.isSupported()) return;
+    const targets = ids
+      .map(id => options.pending?.(id))
+      .filter((target): target is PendingTarget => Boolean(target));
+    if (!targets.length) return;
+    const notification = new Notification({
+      title: "待处理事项",
+      body: targets.length > 1
+        ? "Steplume 有 " + targets.length + " 项操作需要确认"
+        : "Steplume 有一项操作需要确认",
+      icon: join(options.dir, "brand.png"),
+      timeoutType: "default",
+    });
+    notifications.add(notification);
+    notification.on("close", () => notifications.delete(notification));
+    notification.on("click", () => {
+      notifications.delete(notification);
+      // 逐项复核：已经答复、超时或无权访问的事项只展示原记录，不再单独弹窗。
+      for (const id of ids) {
+        const target = options.pending?.(id);
+        if (target) {
+          openTarget(target);
+          break;
+        }
+      }
+      const win = options.window();
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+      }
+    });
+    notification.show();
+  }
+
+  /**
+   * 新登记的待处理事项。桌面端在前台时由渲染进程显示一次应用内提示，
+   * 失焦、最小化或隐藏时才发系统通知；同一事项不重复提醒。
+   */
+  function notifyPending(item: PendingItem) {
+    if (options.isQuitting() || notified.has(item.id)) return;
+    const win = options.window();
+    if (!win || win.isDestroyed()) return;
+    const foreground = win.isVisible() && !win.isMinimized() && win.isFocused();
+    if (foreground) return;
+    notified.add(item.id);
+    batched.add(item.id);
+    updateBadge();
+    batchTimer ??= setTimeout(() => {
+      batchTimer = undefined;
+      flushPending();
+    }, 600);
+  }
+
   function setActiveSession(session: string) {
     activeSession = session;
     const win = options.window();
@@ -105,13 +210,17 @@ export function createTaskNotifier(options: {
   function onFocus() {
     const win = options.window();
     if (win && !win.isDestroyed() && activeSession) readSession(activeSession);
+    updateBadge();
   }
 
   function dispose() {
+    if (batchTimer) clearTimeout(batchTimer);
+    batchTimer = undefined;
+    batched.clear();
     notifications.clear();
     unread.clear();
     updateBadge();
   }
 
-  return { notify, setActiveSession, onFocus, dispose };
+  return { notify, notifyPending, setActiveSession, onFocus, updateBadge, dispose };
 }

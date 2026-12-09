@@ -18,12 +18,7 @@ function cellText(value: ExcelJS.CellValue | undefined): Cell {
   return String(value);
 }
 
-export async function readSheetTable(
-  root: string,
-  relative: string,
-  sheet?: string,
-  beforeRead?: MaterialRead,
-): Promise<Table & { sheet: string; sheetNames: string[]; headerRow: number }> {
+async function loadTableBook(root: string, relative: string, beforeRead?: MaterialRead) {
   const file = await openMaterial(root, relative, /\.xlsx$/i, beforeRead);
   let bytes: Buffer;
   try {
@@ -46,6 +41,16 @@ export async function readSheetTable(
   } catch {
     throw Error("工作簿无法解析，请确认是有效的 .xlsx 文件");
   }
+  return book;
+}
+
+export async function readSheetTable(
+  root: string,
+  relative: string,
+  sheet?: string,
+  beforeRead?: MaterialRead,
+): Promise<Table & { sheet: string; sheetNames: string[]; headerRow: number }> {
+  const book = await loadTableBook(root, relative, beforeRead);
   const target = sheet
     ? book.getWorksheet(sheet)
     : book.worksheets.find((item) => item.rowCount > 0);
@@ -345,12 +350,30 @@ export async function buildXlsx(sheets: Array<{ name: string; columns: string[];
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
+export async function exportSheetCsv(root: string, relative: string, sheet: string, beforeRead?: MaterialRead) {
+  const book = await loadTableBook(root, relative, beforeRead);
+  const target = book.getWorksheet(sheet);
+  if (!target) throw Error("找不到工作表：" + sheet);
+  if (target.rowCount * target.columnCount > 500_000) throw Error("工作表范围过大，请先缩小要导出的范围");
+  const lines: string[] = [];
+  let size = 0;
+  for (let row = 1; row <= target.rowCount; row++) {
+    const current = target.getRow(row);
+    const line = Array.from({ length: target.columnCount }, (_, column) => escapeCsv(cellText(current.getCell(column + 1).value))).join(",");
+    size += Buffer.byteLength(line) + 2;
+    if (size > 32 * 1024 * 1024) throw Error("CSV 文件超过 32 MiB");
+    lines.push(line);
+  }
+  return Buffer.from("\ufeff" + lines.join("\r\n"));
+}
+
+function escapeCsv(value: Cell) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+}
+
 export function buildCsv(table: Table) {
-  const escape = (value: Cell) => {
-    const text = String(value ?? "");
-    return /[",\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-  };
   return [table.columns, ...table.rows.map((row) => table.columns.map((column) => row[column]))]
-    .map((row) => row.map(escape).join(","))
+    .map((row) => row.map(escapeCsv).join(","))
     .join("\r\n");
 }

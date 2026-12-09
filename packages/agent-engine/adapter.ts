@@ -13,6 +13,8 @@ import {
 } from "../model-providers";
 export async function harness(options: {
   home: string;
+  compileCache?: string;
+  signal?: AbortSignal;
   root: string;
   settings: Settings;
   kb: boolean;
@@ -83,6 +85,7 @@ export async function harness(options: {
     if (process.env[name]) env[name] = process.env[name];
   Object.assign(env, {
     ELECTRON_RUN_AS_NODE: "1",
+    ...(options.compileCache ? { NODE_COMPILE_CACHE: options.compileCache } : {}),
     [providerMeta(provider).apiKeyEnv]: connection.apiKey,
     ...(plugin ? { STEPLUME_PIPE: pipe, STEPLUME_PIPE_KEY: key } : {}),
     STEPLUME_TOOLS: JSON.stringify(tools),
@@ -90,6 +93,7 @@ export async function harness(options: {
       ? { STEPLUME_TOOL_DEFS: JSON.stringify(options.toolDefs.slice(0, 80)) }
       : {}),
     STEPLUME_SKILL_CATALOG: options.skillCatalog ?? "",
+    STEPLUME_SESSION: session,
     DSH_SYSTEM_PROMPT: spec.prompt,
     ...(options.team ? { STEPLUME_TEAM_ROOT: session } : {}),
   });
@@ -121,6 +125,7 @@ export async function harness(options: {
       return { answers };
     },
   });
+  options.signal?.throwIfAborted();
   h.client.start();
   h.client.onRequest(async (method, params) => {
     if (

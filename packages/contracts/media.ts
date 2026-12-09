@@ -45,7 +45,9 @@ export type MediaStatus = {
 };
 export type MediaPreviewRequest =
   | { ref: string }
-  | { runId: string; mediaId: string; startMs?: number };
+  | { runId: string; mediaId: string; startMs?: number }
+  /** 通用附件：草稿阶段只带附件 ID，历史回显再带 runId。 */
+  | { attachmentId: string; runId?: string };
 export type MediaPreviewSource = {
   name: string; mime: string; kind: MediaKind; bytes: Uint8Array;
 };

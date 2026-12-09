@@ -1,12 +1,16 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { Api, UiSelection, UpdateState } from "../../packages/contracts";
 import type { CollabFileUploadProgress, CollabWatchEvent } from "../../packages/contracts/collab";
 import type { LibraryTeamUploadProgress } from "../../packages/contracts/library";
 const api: Api = {
+  setWindowTheme: (theme) => ipcRenderer.invoke("window:theme", theme),
+  artifactBytes: (id: string) => ipcRenderer.invoke("artifact:bytes", id),
   groups: {
-    create: name => ipcRenderer.invoke("group:create", name),
+    create: (...args) => ipcRenderer.invoke("group:create", ...args),
     rename: (id, name) => ipcRenderer.invoke("group:rename", id, name),
+    update: (...args) => ipcRenderer.invoke("group:update", ...args),
     pin: (id, pinned) => ipcRenderer.invoke("group:pin", id, pinned),
+    archive: (id, archived) => ipcRenderer.invoke("group:archive", id, archived),
     remove: id => ipcRenderer.invoke("group:remove", id),
     move: (session, groupId) => ipcRenderer.invoke("group:move", session, groupId),
   },
@@ -60,9 +64,14 @@ const api: Api = {
   projects: {
     create: name => ipcRenderer.invoke("project:create",name),
     pickRoot: () => ipcRenderer.invoke("project:pickRoot"),
+    pickFolderGroup: () => ipcRenderer.invoke("project:pickFolderGroup"),
     save: (...args) => ipcRenderer.invoke("project:save", ...args),
+    fromGroup: (...args) => ipcRenderer.invoke("project:fromGroup", ...args),
     renameTask: (...args) => ipcRenderer.invoke("project:renameTask", ...args),
     deleteTask: id => ipcRenderer.invoke("project:deleteTask", id),
+    pinTask: (id, pinned) => ipcRenderer.invoke("project:pinTask", id, pinned),
+    archiveTask: (id, archived) => ipcRenderer.invoke("project:archiveTask", id, archived),
+    pin: (id, pinned) => ipcRenderer.invoke("project:pin", id, pinned),
     change: (...args) => ipcRenderer.invoke("project:change",...args),
     artifacts: id => ipcRenderer.invoke("project:artifacts",id),
     openProject: id => ipcRenderer.invoke("project:open",id),
@@ -128,7 +137,22 @@ const api: Api = {
   workspace: () => ipcRenderer.invoke("workspace"),
   pickScheduleFiles: () => ipcRenderer.invoke("pickScheduleFiles"),
   pickMaterialFiles: () => ipcRenderer.invoke("pickMaterialFiles"),
+  attachFiles: (paths) => ipcRenderer.invoke("attachments:add", paths),
+  attachFromClipboard: () => ipcRenderer.invoke("attachments:fromClipboard"),
+  pickAttachments: () => ipcRenderer.invoke("attachments:pick"),
+  attachmentUploadBegin: (input) => ipcRenderer.invoke("attachments:uploadBegin", input),
+  attachmentUploadChunk: (id, offset, bytes) => ipcRenderer.invoke("attachments:uploadChunk", id, offset, bytes),
+  attachmentUploadFinish: (id) => ipcRenderer.invoke("attachments:uploadFinish", id),
+  attachmentUploadAbort: (id) => ipcRenderer.invoke("attachments:uploadAbort", id),
+  removeAttachment: (id) => ipcRenderer.invoke("attachments:remove", id),
+  saveAttachment: (id, runId) => ipcRenderer.invoke("attachments:saveAs", id, runId),
+  // 直接暴露官方方法：File 对象需要原样越过桥接，包装一层会丢掉本地路径
+  filePathOf: (file) => webUtils.getPathForFile(file),
   taskMediaSource: request => ipcRenderer.invoke("taskMedia:source", request),
+  dictationStatus: () => ipcRenderer.invoke("dictation:status"),
+  dictationArm: () => ipcRenderer.invoke("dictation:arm"),
+  dictationTranscribe: request => ipcRenderer.invoke("dictation:transcribe", request),
+  dictationCancel: id => ipcRenderer.invoke("dictation:cancel", id),
   start: (v) => ipcRenderer.invoke("start", v),
   requestFullAccess: (session) => ipcRenderer.invoke("requestFullAccess", session),
   revokeFullAccess: (token) => ipcRenderer.invoke("revokeFullAccess", token),
@@ -136,6 +160,7 @@ const api: Api = {
   restoreProtectedFile: id => ipcRenderer.invoke("fileProtection:restore", id),
   exportProtectedFile: id => ipcRenderer.invoke("fileProtection:export", id),
   securityRules: () => ipcRenderer.invoke("security:rules"),
+  securityToolOptions: () => ipcRenderer.invoke("security:toolOptions"),
   saveSecurityRules: value => ipcRenderer.invoke("security:save", value),
   securityAudit: query => ipcRenderer.invoke("security:audit", query),
   securityAuditPage: query => ipcRenderer.invoke("security:auditPage", query),
@@ -146,6 +171,9 @@ const api: Api = {
   setTaskConcurrency: (value) => ipcRenderer.invoke("setTaskConcurrency", value),
   cancel: (id) => ipcRenderer.invoke("cancel", id),
   answer: (r, id, v) => ipcRenderer.invoke("answer", r, id, v),
+  resumePending: (id, supplement) => ipcRenderer.invoke("resumePending", id, supplement),
+  retryBatchApproval: (id) => ipcRenderer.invoke("retryBatchApproval", id),
+  revealWebPrompt: () => ipcRenderer.invoke("revealWebPrompt"),
   settings: () => ipcRenderer.invoke("settings"),
   configure: (v) => ipcRenderer.invoke("configure", v),
   usageSummary: () => ipcRenderer.invoke("usage:summary"),
@@ -190,6 +218,8 @@ const api: Api = {
   schedulePlanRuns: (id, limit) => ipcRenderer.invoke("schedulePlanRuns", id, limit),
   scheduleRun: (id) => ipcRenderer.invoke("scheduleRun", id),
   recognizeSchedule: (description, projectId) => ipcRenderer.invoke("recognizeSchedule", description, projectId),
+  conversationSchedule: id => ipcRenderer.invoke("conversationSchedule", id),
+  confirmConversationSchedule: (id, draft) => ipcRenderer.invoke("confirmConversationSchedule", id, draft),
   saveSchedule: (input, id, revision, paused) => ipcRenderer.invoke("saveSchedule", input, id, revision, paused),
   pauseSchedule: (id, paused) => ipcRenderer.invoke("pauseSchedule", id, paused),
   endSchedule: (id) => ipcRenderer.invoke("endSchedule", id),
@@ -282,6 +312,11 @@ const api: Api = {
     const listener = (_event: unknown, session: string) => fn(session);
     ipcRenderer.on("open-session", listener);
     return () => ipcRenderer.off("open-session", listener);
+  },
+  onOpenInteraction: (fn) => {
+    const listener = (_event: unknown, target: { session: string; run: string; interactionId: string }) => fn(target);
+    ipcRenderer.on("open-interaction", listener);
+    return () => ipcRenderer.off("open-interaction", listener);
   },
 };
 contextBridge.exposeInMainWorld("desk", api);

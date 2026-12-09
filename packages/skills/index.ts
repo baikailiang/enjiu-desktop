@@ -1,5 +1,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
+import type { SkillAction } from "../contracts";
+import { readSkillActions } from "./actions";
 
 export type SkillSource = "project" | "user" | "expert" | "market" | "bundled";
 
@@ -19,6 +21,7 @@ export interface SkillEntry {
   dir: string;
   instructions: string;
   resources: SkillResource[];
+  actions?: SkillAction[];
   allowedTools: string[];
   userInvocable: boolean;
   disableModelInvocation: boolean;
@@ -64,7 +67,7 @@ export function parseSkillDirectory(options: {
   const info = lstatSync(entry);
   if (!info.isFile() || info.isSymbolicLink()) throw Error("技能缺少 SKILL.md");
   if (info.size > 1024 * 1024) throw Error("SKILL.md 超过 1 MiB");
-  const parsed = frontmatter(readFileSync(entry, "utf8"));
+  const parsed = frontmatter(readFileSync(entry, "utf8").replace(/^\uFEFF/, ""));
   const name = parsed.fields.get("name") || options.key;
   const description = parsed.fields.get("description") || name;
   const resources: SkillResource[] = [];
@@ -95,6 +98,7 @@ export function parseSkillDirectory(options: {
     dir,
     instructions: parsed.body,
     resources,
+    actions: options.source === "project" ? undefined : readSkillActions(dir),
     allowedTools: list(parsed.fields.get("allowed-tools") ?? parsed.fields.get("allowedtools")),
     userInvocable: parsed.fields.get("userinvocable") !== "false",
     disableModelInvocation: parsed.fields.get("disablemodelinvocation") === "true",

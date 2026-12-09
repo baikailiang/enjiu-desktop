@@ -1,5 +1,6 @@
 import { inflateSync } from "node:zlib";
 import { existsSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import JSZip from "jszip";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -309,9 +310,11 @@ export async function searchFiles(
   page: number,
   excel: boolean,
   visible?: MaterialVisibility,
+  filter?: (name: string, at: number) => boolean,
+  size = 20,
 ) {
   const keyword = query.trim();
-  if (!keyword) throw Error("请提供查找关键词");
+  if (!keyword && !filter) throw Error("请提供查找关键词");
   const candidates: Array<{
     ref: string;
     name: string;
@@ -334,14 +337,17 @@ export async function searchFiles(
   for (const source of sources) {
     const walk = async (relative: string, depth: number) => {
       if (depth > 3 || scanned >= 120) return;
-      let entries;
+      const entries = [];
       try {
-        entries = await browseDirectory(source.root, relative, 1, beforeRead, visible);
+        const first = await browseDirectory(source.root, relative, 1, beforeRead, visible, !!filter);
+        entries.push(...first.entries);
+        for (let page = 2; filter && page <= Math.min(first.pages, 4); page++)
+          entries.push(...(await browseDirectory(source.root, relative, page, beforeRead, visible, true)).entries);
       } catch {
         return;
       }
       const base = relative;
-      for (const entry of entries.entries) {
+      for (const entry of entries) {
         if (entry.type === "dir") {
           await walk(base ? base + "/" + entry.name : entry.name, depth + 1);
           continue;
@@ -370,8 +376,17 @@ export async function searchFiles(
     match: "name" | "content";
     snippet: string;
     location: string;
+    at?: number;
   }> = [];
+  const eligible: Array<{ candidate: typeof candidates[number]; at?: number }> = [];
   for (const candidate of candidates) {
+    if (!filter) eligible.push({ candidate });
+    else {
+      const info = await lstat(join(candidate.root, candidate.relative)).catch(() => undefined);
+      if (info?.isFile() && filter(candidate.name, info.mtimeMs)) eligible.push({ candidate, at: info.mtimeMs });
+    }
+  }
+  for (const { candidate, at } of eligible) {
     if (candidate.name.toLowerCase().includes(keyword.toLowerCase()))
       hits.push({
         ref: candidate.ref,
@@ -380,10 +395,11 @@ export async function searchFiles(
         match: "name",
         snippet: "",
         location: "文件名",
+        ...(at === undefined ? {} : { at }),
       });
   }
-  for (const candidate of candidates) {
-    if (hits.length >= 40) break;
+  for (const { candidate, at } of eligible) {
+    if (!keyword || hits.length >= (filter ? size : 40)) break;
     if (!excel && /\.xlsx$/i.test(candidate.extension)) continue;
     try {
       const text = await extractSearchText(candidate.root, candidate.relative, candidate.extension, excel, beforeRead);
@@ -396,10 +412,10 @@ export async function searchFiles(
         match: "content",
         snippet: snippet.slice(0, 160),
         location: "正文",
+        ...(at === undefined ? {} : { at }),
       });
     } catch {}
   }
-  const size = 20;
   const pages = Math.max(1, Math.ceil(hits.length / size));
   const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
   return {

@@ -114,6 +114,7 @@ export async function browseDirectory(
   page = 1,
   beforeRead?: MaterialRead,
   visible?: MaterialVisibility,
+  anyFile = false,
 ) {
   const dir = checkRelative(relative);
   if (dir.split("/").filter(Boolean).length > 4)
@@ -145,7 +146,7 @@ export async function browseDirectory(
       (entry) =>
         entry.isDirectory() ||
         (entry.isFile() &&
-          materialExtensions.test(entry.name) &&
+          (anyFile || materialExtensions.test(entry.name)) &&
           !entry.name.startsWith("~$")),
     )
     .map((entry) => ({

@@ -113,7 +113,7 @@ function requireAppContainer(win: Native, process: unknown) {
   } finally { win.close(token[0]); }
 }
 
-async function run(win: Native, sid: unknown, command: string, directory: string, data: string, signal: AbortSignal) {
+async function run(win: Native, sid: unknown, command: string, directory: string, data: string, signal: AbortSignal, timeoutMs: number) {
   const system = process.env.SystemRoot ?? "C:\Windows";
   const powershell = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const stdoutPath = join(data, "stdout");
@@ -167,7 +167,7 @@ async function run(win: Native, sid: unknown, command: string, directory: string
     stop = containWindowsProcessTree(info.processId);
     win.check(win.resume(info.thread) !== 0xffffffff, "无法启动受限 PowerShell 线程");
 
-    const deadline = Date.now() + 65_000;
+    const deadline = Date.now() + timeoutMs;
     const checkOutput = async () => {
       if ((await stat(stdoutPath)).size + (await stat(stderrPath)).size > maxOutput)
         throw Error("受限 PowerShell 输出超过 192 KiB");
@@ -207,6 +207,7 @@ export async function withRestrictedPowerShell<T>(
   signal: AbortSignal,
   prepare: (directory: string) => Promise<void>,
   finish: (result: Awaited<ReturnType<typeof run>>, directory: string) => Promise<T>,
+  timeoutMs = 65_000,
 ) {
   if (process.platform !== "win32") throw Error("当前系统不提供 Windows AppContainer");
   const win = api ??= native();
@@ -219,7 +220,7 @@ export async function withRestrictedPowerShell<T>(
     await mkdir(directory, { recursive: true });
     await access(directory);
     await prepare(directory);
-    const result = await run(win, sid[0], command, directory, hostData, signal);
+    const result = await run(win, sid[0], command, directory, hostData, signal, timeoutMs);
     signal.throwIfAborted();
     return await finish(result, directory);
   } finally {

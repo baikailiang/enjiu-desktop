@@ -65,7 +65,7 @@ type Tab = "我的计划" | "执行记录";
 type Editor = { draft: ScheduleDraft; title: string; target?: SchedulePlan; paused?: boolean; focusLimit?: boolean; recognitionNotes?: string[] };
 
 export function SchedulePage(props: {
-  projectId?: string; state: Snapshot; catalog?: CapabilityCatalog; connectorPlugins?: ConnectorPluginInfo[]; openSession: (session: string) => void;
+  projectId?: string; initialPlanId?: string; state: Snapshot; catalog?: CapabilityCatalog; connectorPlugins?: ConnectorPluginInfo[]; openSession: (session: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<ScheduleView>();
   const [cursor, setCursor] = useState<ScheduleRunCursor>();
@@ -84,7 +84,8 @@ export function SchedulePage(props: {
   const [recognizing, setRecognizing] = useState(false);
   const [recognitionError, setRecognitionError] = useState("");
   const [editor, setEditor] = useState<Editor>();
-  const [detail, setDetail] = useState<{ kind: "plan" | "run"; id: string }>();
+  const [detail, setDetail] = useState<{ kind: "plan" | "run"; id: string } | undefined>(() =>
+    props.initialPlanId ? { kind: "plan", id: props.initialPlanId } : undefined);
   const [more, setMore] = useState<string>();
   const [deleting, setDeleting] = useState<SchedulePlan>();
   const [ending, setEnding] = useState<SchedulePlan>();

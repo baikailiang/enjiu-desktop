@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { DraftConfirmation, TaskTurn } from "./task-turn";
 import { mediaFormat, type MediaPreviewRequest } from "../../packages/contracts/media";
+import { AttachmentCards, type AttachmentCard } from "./attachment-cards";
+import { attachmentChunkBytes, attachmentMaxCount } from "../../packages/contracts/attachments";
 import { TaskMediaPreview } from "./task-media-preview";
+import { ArtifactPreview } from "./artifact-preview";
 import { ConversationOutline } from "./conversation-outline";
 import type {
   CapabilityCatalog,
@@ -33,6 +36,7 @@ import type {
   ApprovalMode,
 } from "../../packages/contracts";
 import { defaultApprovalMode, isPendingTask } from "../../packages/contracts";
+import { pendingKindLabels, type PendingItem } from "../../packages/contracts/pending";
 import { fullAccessRestricted } from "../../packages/contracts/security";
 import { toolGroup } from "../../packages/capabilities";
 import type { SkillMarketConfig, SkillMarketList } from "./skill-market-service";
@@ -49,7 +53,7 @@ import {
   type MarketSort,
   type MarketTab,
 } from "./capability-view";
-import { ModeSwitch, TaskComposer } from "./composer";
+import { ModeSwitch, OwnershipBar, TaskComposer, type OwnershipChoice, type OwnershipOption } from "./composer";
 import { TaskApprovalControl } from "./task-approval-control";
 import { TaskReferenceControl, useTaskReferenceDraft } from "./task-reference-composer";
 import { ConnectorAccountSettings, ConnectorApiKeyDialog } from "./connector-view";
@@ -57,11 +61,12 @@ import type { PlazaReference } from "../../packages/contracts/plaza";
 import { PlazaPage } from "./plaza-view";
 import { CollabPage } from "./collab-view";
 import { SchedulePage } from "./schedule-view";
+import { ScheduleEditor } from "./schedule-editor";
+import type { ScheduleOptions, ScheduleRecognition } from "../../packages/contracts/schedule";
 import { LibraryView } from "./library-view";
 import "./style.css";
-import { StoragePanel } from "./project-view";
-import { StartupSettingsPanel } from "./startup-settings";
-import { ConversationGroups, SessionRow, WorkspaceActionDialog, WorkspaceEditor, WorkspaceGlyph, WorkspaceTree, type SidebarTaskState } from "./workspace-navigation";
+import { StoragePanel } from "./project-view";import { StartupSettingsPanel } from "./startup-settings";
+import { GroupTree, SessionRow, WorkspaceActionDialog, WorkspaceEditor, WorkspaceGlyph, type SidebarTaskState } from "./workspace-navigation";
 import type { Project } from "../../packages/contracts/projects";
 import "./shell.css";
 import { EmptyState, FeedbackProvider, HelpText, InlineMessage, StatusText, friendlyError, useFeedback } from "./feedback";
@@ -69,9 +74,12 @@ import { SecurityCenter } from "./security-center";
 import { SettingsRow, SettingsSection } from "./settings-ui";
 import { LearnedMemoryView } from "./learned-memory-view";
 
-const api = window.desk,
-  empty: Snapshot = { groups: [], workspaces: [], sessions: [], runs: [], events: [] };
+/** 草稿里的附件比历史多带一个来源标记，用来做粘贴去重。 */
+type DraftAttachment = AttachmentCard & { source?: string };
+
+const api = window.desk,  empty: Snapshot = { groups: [], workspaces: [], sessions: [], runs: [], events: [] };
 const marketPageSize = 24;
+const enableNewTeamExecution = false;
 const states: Record<string, string> = {
   queued: "排队中",
   preparing: "准备中",
@@ -352,11 +360,18 @@ function App() {
     [sidebarCollapsed, setSidebarCollapsed] = useState(false),
     [sidebarWidth, setSidebarWidth] = useState(252),
     [settingsTab, setSettingsTab] = useState<
-      "general" | "connection" | "memory" | "security" | "usage" | "about"
+      "general" | "connection" | "memory" | "archived" | "security" | "usage" | "about"
     >("general"),
     [settingsQuery, setSettingsQuery] = useState(""),
     [settingsMenuWidth, setSettingsMenuWidth] = useState(240),
     [accountOpen, setAccountOpen] = useState(false),
+    [darkMode, setDarkMode] = useState(() => {
+      try {
+        return localStorage.getItem("steplume-theme") === "dark";
+      } catch {
+        return false;
+      }
+    }),
     [memory, setMemory] = useState<MemoryState | null>(null),
     [memoryText, setMemoryText] = useState(""),
     [editingMemory, setEditingMemory] = useState<string>(),
@@ -370,28 +385,28 @@ function App() {
     [nextApprovalMode, setNextApprovalMode] = useState<{ session: string; mode: ApprovalMode }>(),
     [prompt, setPrompt] = useState(""),
     [composerVersion, setComposerVersion] = useState(0),
-    [newProject, setNewProject] = useState(""),
+    [composerEpoch, setComposerEpoch] = useState(0),
+    [ownership, setOwnership] = useState<OwnershipChoice>({ kind: "none" }),
+    [ownershipPicking, setOwnershipPicking] = useState(false),
     [nextSessionExpert, setNextSessionExpert] = useState(""),
     [scheduleProject,setScheduleProject] = useState(""),
+    [schedulePlan, setSchedulePlan] = useState(""),
+    [conversationSchedule, setConversationSchedule] = useState<(ScheduleRecognition & { id: string; defaults: ScheduleOptions })>(),
     [workspaceTree, setWorkspaceTree] = useState({ workspaceTreeOpen: false, expandedWorkspaceIds: [] as string[] }),
-    [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false),
     [recentShown, setRecentShown] = useState(12),
     [groupsTree, setGroupsTree] = useState({ groupsOpen: true, expandedGroupIds: [] as string[] }),
-    [newGroupId, setNewGroupId] = useState(""),
-    [groupDialog, setGroupDialog] = useState<
-      | { kind: "create" }
-      | { kind: "rename"; group: ConversationGroup }
-      | { kind: "delete"; group: ConversationGroup }
-    >(),
-    [groupPickAnchor, setGroupPickAnchor] = useState<{ left: number; top: number } | null>(null),
+    [groupDialog, setGroupDialog] = useState<{ group: ConversationGroup }>(),
     [workspaceDialog, setWorkspaceDialog] = useState<
-      { kind: "editor"; project?: Project } |
-      { kind: "archiveWorkspace" | "deleteWorkspace" | "restoreWorkspace"; project: Project } |
+      { kind: "editor"; project?: Project; group?: ConversationGroup; select?: boolean } |
+      { kind: "archiveWorkspace" | "deleteWorkspace"; project: Project } |
       { kind: "renameTask" | "deleteTask"; task: Session }
     >(),
     [workspace, setWorkspace] = useState(""),
     [mediaPreview, setMediaPreview] = useState<MediaPreviewRequest>(),
+    [artifactPreview, setArtifactPreview] = useState<{ id: string; title: string }>(),
+    [previewWidth, setPreviewWidth] = useState<number>(),
     [materialFiles, setMaterialFiles] = useState<Array<{ id: string; name: string }>>([]),
+    [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]),
     [session, setSession] = useState(""),
     [expertId, setExpertId] = useState(""),
     [skillsList, setSkillsList] = useState<string[]>([]),
@@ -407,7 +422,7 @@ function App() {
     [connectorAccount, setConnectorAccount] = useState<ConnectorAccount | null>(null),
     [plazaRefs, setPlazaRefs] = useState<PlazaReference[]>([]),
     [picker, setPicker] = useState<
-      "root" | "files" | "projects" | "experts" | "skills" | "connectors" | null
+      "root" | "files" | "experts" | "skills" | "connectors" | null
     >(null),
     [pickerQuery, setPickerQuery] = useState(""),
     [pickerAnchor, setPickerAnchor] = useState<{
@@ -424,6 +439,11 @@ function App() {
     [trialWorkspace, setTrialWorkspace] = useState(""),
     [libraryPick, setLibraryPick] = useState<((files: MaterialPick[]) => void) | null>(null),
     [readingHistory, setReadingHistory] = useState(false),
+    /** 侧栏「待处理」列表：任务名、事项类型与等待时间。 */
+    [pendingOpen, setPendingOpen] = useState(false),
+    [pendingAnchor, setPendingAnchor] = useState<{ left: number; top: number } | null>(null),
+    /** 桌面端在前台、用户在其他页面时显示一次的应用内提示。 */
+    [pendingNotice, setPendingNotice] = useState<{ id: string; title: string; kind: PendingItem["kind"]; session: string; run: string } | null>(null),
     [error, setError] = useState(""),
     [config, setConfig] = useState<Settings | null>(null),
     [update, setUpdate] = useState<UpdateState | null>(null),
@@ -434,7 +454,7 @@ function App() {
       resolve: (ok: boolean) => void;
     } | null>(null),
     [pending, setPending] = useState(false),
-    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; approvalMode?: ApprovalMode; session?: string; runId?: string } | null>(null);
+    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; approvalMode?: ApprovalMode; session?: string; runId?: string; attachments?: AttachmentCard[] } | null>(null);
   const version = useRef(0),
     history = useRef<HTMLElement>(null),
     followInput = useRef<HTMLTextAreaElement>(null),
@@ -457,12 +477,29 @@ function App() {
     sidebarCollapsedRef = useRef(false),
     workspaceTreeRef = useRef(workspaceTree),
     groupsTreeRef = useRef(groupsTree),
+    attachmentSeq = useRef(0),
+    attachmentSources = useRef(new Set<string>()),
+    removedAttachmentKeys = useRef(new Set<string>()),
+    draftAttachmentsRef = useRef<DraftAttachment[]>([]),
     sidebarWidthRef = useRef(252),
     settingsMenuWidthRef = useRef(240),
     settingsReturn = useRef<Exclude<AppView, "settings">>("home"),
-    sidebarReturn = useRef<boolean | null>(null);
+    sidebarReturn = useRef<boolean | null>(null),
+    /** 已经用应用内提示提醒过的事项，同一事项只提示一次。 */
+    announcedPending = useRef(new Set<string>()),
+    noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   draftRef.current = draft;
   viewRef.current = view;
+  draftAttachmentsRef.current = draftAttachments;
+
+  // 新建草稿只有一处归属选择：普通分组传 groupId，关联本地文件夹的分组传 projectId。
+  const newGroupId = ownership.kind === "group" ? ownership.id : "";
+  const newProject = ownership.kind === "project" ? ownership.id : "";
+  const newTeamExecution = enableNewTeamExecution && Boolean(newProject) && teamExecution;
+  function chooseOwnership(next: OwnershipChoice) {
+    setOwnership(next);
+    setTeamExecution(false);
+  }
 
   const visibleSession = view === "session" ? session : "";
   const followPrompt = followDrafts.get(session) ?? "";
@@ -504,6 +541,63 @@ function App() {
     } catch (e) {
       setError(friendlyError(e));
     }
+  }
+  /** 点击待处理事项或系统通知：先加载会话，等卡片渲染后再定位。 */
+  async function revealInteraction(targetSession: string, run: string, interactionId: string) {
+    try {
+      const next = await refresh();
+      const found = next.sessions.find(item => item.id === targetSession);
+      if (!found) {
+        setError("待处理事项所在会话已不存在");
+        return;
+      }
+      selectSession(found, next.runs);
+      locateInteraction(run, interactionId);
+    } catch (e) {
+      setError(friendlyError(e));
+    }
+  }
+  function locateInteraction(run: string, interactionId: string, attempt = 0) {
+    requestAnimationFrame(() => {
+      const box = history.current;
+      const card = box?.querySelector<HTMLElement>(
+        `[data-run-id="${run}"] [data-interaction-id="${interactionId}"]`,
+      ) ?? document.querySelector<HTMLElement>(`[data-interaction-id="${interactionId}"]`);
+      if (!card) {
+        if (attempt < 45) locateInteraction(run, interactionId, attempt + 1);
+        return;
+      }
+      followLatest.current = false;
+      card.scrollIntoView({ block: "center" });
+      card.focus({ preventScroll: true });
+      card.classList.add("interaction-flash");
+      setTimeout(() => card.classList.remove("interaction-flash"), 1600);
+    });
+  }
+  function gotoPending(item: PendingItem) {
+    setPendingOpen(false);
+    setPendingAnchor(null);
+    if (item.kind.startsWith("web-")) {
+      // 网页人工操作没有可定位的卡片，优先回到对应的网页操作窗口。
+      void api.revealWebPrompt().then(revealed => {
+        if (!revealed) void revealInteraction(item.session, item.run, item.id);
+      }).catch(() => void revealInteraction(item.session, item.run, item.id));
+      return;
+    }
+    void revealInteraction(item.session, item.run, item.id);
+  }
+  function pendingElapsed(item: PendingItem) {
+    const ms = item.state === "waiting" ? Date.now() - item.createdAt : item.waitedMs;
+    const minutes = Math.max(0, Math.floor(ms / 60_000));
+    if (minutes < 1) return "不到 1 分钟";
+    if (minutes < 60) return minutes + " 分钟";
+    const hours = Math.floor(minutes / 60);
+    return hours + " 小时" + (minutes % 60 ? " " + (minutes % 60) + " 分钟" : "");
+  }
+  function pendingStateLabel(item: PendingItem) {
+    if (item.state === "waiting") return "待处理";
+    if (item.state === "interrupted") return "执行已中断";
+    return item.kind === "approval" ? "审批已超时" : "等待超时";
   }
   function remember(nextWorkspace: string, nextSession: string) {
     void api
@@ -550,16 +644,30 @@ function App() {
     });
     remember(workspace, session);
   }
-  function composeInGroup(mode: TaskMode, groupId: string) {
+  function composeInGroup(mode: TaskMode, kind: "group" | "project", id: string) {
     if (mode === "ask") newChat();
     else newTaskDo();
-    setNewGroupId(groupId);
-    revealGroup(groupId);
+    chooseOwnership({ kind, id });
+    if (kind === "group") revealGroup(id);
+    else expandWorkspace(id);
   }
-  async function moveSessionToGroup(task: Session, groupId: string) {
-    await act(async () => {
-      await api.groups.move(task.id, groupId || undefined);
-      if (groupId) revealGroup(groupId);
+  function toggleTaskPin(task: Session) {
+    return act(async () => {
+      await api.projects.pinTask(task.id, !task.pinnedAt);
+      await refresh();
+    });
+  }
+  function restoreTask(task: Session) {
+    return act(async () => {
+      await api.projects.archiveTask(task.id, false);
+      await refresh();
+    });
+  }
+  function archiveTask(task: Session) {
+    return act(async () => {
+      await api.projects.archiveTask(task.id, true);
+      if (viewRef.current === "session" && scopeRef.current.session === task.id) newTask();
+      notify("已归档，可在「设置 → 已归档」中查看和恢复");
       await refresh();
     });
   }
@@ -569,24 +677,50 @@ function App() {
       await refresh();
     });
   }
+  function pinProject(project: Project) {
+    return act(async () => {
+      await api.projects.pin(project.id, !project.pinnedAt);
+      await refresh();
+    });
+  }
+  function archiveGroup(group: ConversationGroup) {
+    return act(async () => {
+      await api.groups.archive(group.id, true);
+      if (newGroupId === group.id) chooseOwnership({ kind: "none" });
+      const current = groupsTreeRef.current;
+      changeGroupsTree({ ...current, expandedGroupIds: current.expandedGroupIds.filter(value => value !== group.id) });
+      notify("已归档，可在「设置 → 已归档」中查看和恢复");
+      remember(workspace, session);
+      await refresh();
+    });
+  }
+  function restoreProject(project: Project) {
+    return act(async () => {
+      await api.projects.change(project.id, "restore");
+      expandWorkspace(project.id);
+      await refresh();
+    });
+  }
+  function restoreGroup(group: ConversationGroup) {
+    return act(async () => {
+      await api.groups.archive(group.id, false);
+      revealGroup(group.id);
+      await refresh();
+    });
+  }
   function expandWorkspace(id: string) {
     const current = workspaceTreeRef.current;
     changeWorkspaceTree({
-      workspaceTreeOpen: true,
+      ...current,
       expandedWorkspaceIds: current.expandedWorkspaceIds.includes(id)
         ? current.expandedWorkspaceIds : [id, ...current.expandedWorkspaceIds].slice(0, 200),
     });
-  }
-  function toggleWorkspaceGroup() {
-    const current = workspaceTreeRef.current;
-    if (sidebarCollapsed) toggleSidebar();
-    changeWorkspaceTree({ ...current, workspaceTreeOpen: sidebarCollapsed || !current.workspaceTreeOpen });
-    remember(workspace, session);
+    if (!groupsTreeRef.current.groupsOpen) changeGroupsTree({ ...groupsTreeRef.current, groupsOpen: true });
   }
   function startWorkspaceTask(id: string) {
     expandWorkspace(id);
     newTask();
-    setNewProject(id);
+    chooseOwnership({ kind: "project", id });
   }
   async function loadCapabilities() {
     const value = await api.capabilities();
@@ -746,6 +880,24 @@ function App() {
       setSkillMarketBusy(null);
     }
   }
+
+  // 深色模式：把主题状态同步到 <html data-theme>，仅影响样式，不涉及任何业务逻辑
+  useEffect(() => {
+    if (darkMode) document.documentElement.dataset.theme = "dark";
+    else delete document.documentElement.dataset.theme;
+    // 系统绘制的窗口控制按钮不读 CSS，需要通知主进程同步配色
+    void window.desk.setWindowTheme?.(darkMode ? "dark" : "light");
+  }, [darkMode]);
+
+  const toggleDarkMode = () => {
+    setDarkMode((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem("steplume-theme", next ? "dark" : "light");
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     // 进入「专家」市场：重置搜索词与排序，从第 1 页重新拉
@@ -1436,8 +1588,7 @@ function App() {
           ? d.sessions.find((item) => item.id === saved.session)
           : undefined;
         if (found) {
-          if (found.projectId && d.projects?.some(project => project.id === found.projectId && project.status === "archived")) {
-            setArchivedWorkspacesOpen(true);
+          if (found.projectId && d.projects?.some(project => project.id === found.projectId && project.status === "active")) {
             expandWorkspace(found.projectId);
           }
           selectSession(found, d.runs);
@@ -1518,6 +1669,11 @@ function App() {
     });
   }, []);
   useEffect(() => {
+    return api.onOpenInteraction((target) => {
+      void revealInteraction(target.session, target.run, target.interactionId);
+    });
+  }, []);
+  useEffect(() => {
     void api.update().then(setUpdate).catch(() => {});
     return api.onUpdate(setUpdate);
   }, []);
@@ -1557,7 +1713,8 @@ function App() {
     } else {
       setReadingHistory(box.scrollHeight - box.scrollTop - box.clientHeight >= 48);
     }
-  }, [data.events.at(-1)?.seq, data.runs, pendingTurn?.message, scopeKey]);
+  }, [data.events.at(-1)?.seq, data.runs, pendingTurn?.message, scopeKey, Boolean(artifactPreview)]);
+  useEffect(() => setArtifactPreview(undefined), [view, session]);
   const unreadKey = view === "session"
     ? data.runs.filter(run => run.session === session && run.status === "completed" && run.unread).map(run => run.id).join(",")
     : "";
@@ -1645,35 +1802,63 @@ function App() {
   }
   const active = view === "session" ? sessionRuns.find(run => isPendingTask(run.status)) : undefined;
   const anyActive = [...taskStatuses.values()].some(status => status !== "queued");
+  // 待处理摘要来自主进程；这里只做展示和定位，不改变事项状态。
+  const pendingItems = data.pending ?? [];
+  const pendingWaiting = pendingItems.filter(item => item.state === "waiting");
+  const sessionPending = pendingWaiting.filter(item => item.session === session);
+  const pendingById = new Map(pendingItems.map(item => [item.id, item]));
+  const pendingKey = pendingWaiting.map(item => item.id).join(",");
+  useEffect(() => {
+    // 桌面端在前台、用户正在其他页面时显示一次应用内提示；失焦时由主进程发系统通知。
+    for (const item of pendingWaiting) {
+      if (announcedPending.current.has(item.id)) continue;
+      announcedPending.current.add(item.id);
+      if (!document.hasFocus()) continue;
+      if (viewRef.current === "session" && scopeRef.current.session === item.session) continue;
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+      setPendingNotice({
+        id: item.id, title: item.title, kind: item.kind,
+        session: item.session, run: item.run,
+      });
+      noticeTimer.current = setTimeout(() => setPendingNotice(null), 6000);
+    }
+  }, [pendingKey]);
+  useEffect(() => () => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+  }, []);
   const sessionAgent = sessionObj?.agentId;
   const effectiveExpertId = view === "session" ? nextSessionExpert || sessionAgent || "" : expertId;
   const effectiveExpert = caps?.experts.find(
     (expert) => expert.id === effectiveExpertId,
   );
-  const normalSessions = data.sessions.filter((item) => !item.trial);
-  const conversationGroups = data.groups ?? [];
+  const archivedSessions = data.sessions.filter(item => !item.trial && item.archivedAt);
+  const normalSessions = data.sessions.filter((item) => !item.trial && !item.archivedAt);
+  const allGroups = data.groups ?? [];
+  const archivedGroups = allGroups.filter(group => group.archivedAt);
+  const conversationGroups = allGroups.filter(group => !group.archivedAt);
   const ungroupedSessions = normalSessions.filter((item) => !item.groupId);
+  const pinnedRecentSessions = ungroupedSessions.filter(item => item.pinnedAt);
   const activeRecentSessions = ungroupedSessions.filter((item) => {
+    if (item.pinnedAt) return false;
     const state = taskIndicators.get(item.id);
     return Boolean(state?.status || state?.unread);
   });
   const idleRecentSessions = ungroupedSessions.filter((item) => {
+    if (item.pinnedAt) return false;
     const state = taskIndicators.get(item.id);
     return !state?.status && !state?.unread;
   });
-  const groupDeleteCount = groupDialog?.kind === "delete"
+  const groupDeleteCount = groupDialog
     ? data.sessions.filter(item => item.groupId === groupDialog.group.id).length : 0;
   const expertNeedsFiles = Boolean(
     effectiveExpert?.tools.some((tool) => fileTools.includes(tool)),
   );
   const skillOwner = effectiveExpert ?? hiredExperts[0];
-  const applicableSkills = skillOwner
-    ? [
-        ...packageSkillInfos(skillOwner),
-        ...(caps?.skills ?? []).filter((skill) =>
-          skill.installed && skill.source !== "expert" && skill.applicableTo.includes(skillOwner.id)),
-      ]
-    : [];
+  const applicableSkills = [
+    ...(skillOwner ? packageSkillInfos(skillOwner) : []),
+    ...(caps?.skills ?? []).filter((skill) => skill.installed && skill.source !== "expert" &&
+      (!skillOwner || skill.applicableTo.includes(skillOwner.id))),
+  ];
   const sessionMode = lastRun?.mode ?? "do";
   const sessionApprovalMode = nextApprovalMode?.session === session
     ? nextApprovalMode.mode
@@ -1700,10 +1885,10 @@ function App() {
     const grant = fullAccessDraft.current;
     if (!grant) return;
     const sameDraft = grant.session === undefined
-      ? view === "home" && mode === "do" && !(newProject && teamExecution)
+      ? view === "home" && mode === "do" && !newTeamExecution
       : view === "session" && grant.session === session && sessionSupportsApproval;
     if (!sameDraft) revokeFullAccess(takeFullAccess());
-  }, [view, mode, newProject, teamExecution, session, sessionSupportsApproval]);
+  }, [view, mode, newTeamExecution, session, sessionSupportsApproval]);
 
   async function chooseApprovalMode(value: ApprovalMode, targetSession?: string) {
     const update = () => targetSession
@@ -1836,13 +2021,26 @@ function App() {
     setPicker(null); setDetail(null); setError("");
   }
 
-  function openSchedules(projectId = "") {
+  function openSchedules(projectId = "", planId = "") {
     setScheduleProject(projectId);
+    setSchedulePlan(planId);
     setView("schedule");
     setPicker(null);
     setDetail(null);
     setError("");
     notify("");
+  }
+
+  function openConversationSchedule(id: string) {
+    void act(async () => {
+      const entry = await api.conversationSchedule(id);
+      if (entry.planId) {
+        openSchedules(entry.draft.projectId || "", entry.planId);
+        return;
+      }
+      const snapshot = await api.schedules({ projectId: entry.draft.projectId });
+      setConversationSchedule({ ...entry, id, defaults: snapshot.defaults });
+    });
   }
 
   async function openResultSession(id: string) {
@@ -1854,6 +2052,15 @@ function App() {
 
   useEffect(() => api.onOpenSchedules(openSchedules), []);
 
+  // 切换账号后，主进程已经回收未发送的副本；界面上的草稿卡片一并作废
+  const accountKey = connectorAccount ? connectorAccount.endpoint + "|" + connectorAccount.username : "";
+  const accountKeyRef = useRef(accountKey);
+  useEffect(() => {
+    if (accountKeyRef.current === accountKey) return;
+    accountKeyRef.current = accountKey;
+    clearDraftAttachments();
+  }, [accountKey]);
+
   function goDirectory(tab: MarketTab) {
     setDirectoryTab(tab);
     setPicker(null);
@@ -1861,18 +2068,20 @@ function App() {
     setError("");
     setView("directory");
   }
-  async function pickMaterialFiles() {
+  async function pickFolderGroup() {
+    if (ownershipPicking) return;
+    setOwnershipPicking(true);
+    setError("");
     try {
-      const picked = await api.pickMaterialFiles();
-      if (!picked.length) return;
-      setMaterialFiles((list) => [
-        ...list,
-        ...picked.filter((item) => !list.some((entry) => entry.id === item.id)),
-      ]);
-      setPicker(null);
-      setError("");
+      const project = await api.projects.pickFolderGroup();
+      if (!project) return;
+      await refresh();
+      chooseOwnership({ kind: "project", id: project.id });
+      expandWorkspace(project.id);
     } catch (e) {
       setError(friendlyError(e));
+    } finally {
+      setOwnershipPicking(false);
     }
   }
   function appendMaterialFiles(files: MaterialPick[]) {
@@ -1883,6 +2092,216 @@ function App() {
           next.push({ id: file.id, name: file.name });
       return next;
     });
+  }
+
+  function attachmentName(path: string) {
+    return path.split(/[\\/]/).pop() || path;
+  }
+
+  function attachmentSlots() {
+    return attachmentMaxCount - draftAttachmentsRef.current.filter((item) => item.state !== "error").length;
+  }
+
+  function attachmentCardFrom(
+    key: string,
+    result: { ok: boolean; name: string; attachment?: { id: string; name: string; size: number; mime?: string; kind?: "image" | "audio" | "video"; readable: boolean }; error?: string },
+    source?: string,
+  ): DraftAttachment {
+    if (result.ok && result.attachment)
+      return {
+        key,
+        id: result.attachment.id,
+        name: result.attachment.name,
+        size: result.attachment.size,
+        ...(result.attachment.kind ? { kind: result.attachment.kind } : {}),
+        ...(result.attachment.mime ? { mime: result.attachment.mime } : {}),
+        readable: result.attachment.readable,
+        state: "ready",
+        ...(source ? { source } : {}),
+      };
+    return { key, name: result.name, size: 0, state: "error", error: result.error || "添加失败", ...(source ? { source } : {}) };
+  }
+
+  /** 一次粘贴/选择的所有路径走同一条导入链路；同一路径只添加一次。 */
+  async function importAttachmentPaths(paths: string[]) {
+    const seen = new Set<string>();
+    const fresh: string[] = [];
+    for (const path of paths) {
+      if (!path || seen.has(path) || attachmentSources.current.has(path)) continue;
+      seen.add(path);
+      attachmentSources.current.add(path);
+      fresh.push(path);
+    }
+    if (!fresh.length) return;
+    const provisional = fresh.map((path) => ({
+      key: "draft-" + ++attachmentSeq.current,
+      name: attachmentName(path),
+      size: 0,
+      state: "adding" as const,
+      source: path,
+    }));
+    setDraftAttachments((list) => [...list, ...provisional]);
+    try {
+      const results = await api.attachFiles(fresh);
+      const byIndex = new Map(results.map((item) => [item.index, item]));
+      const orphans: string[] = [];
+      provisional.forEach((item, index) => {
+        const result = byIndex.get(index);
+        if (result?.ok && result.attachment && removedAttachmentKeys.current.has(item.key)) {
+          removedAttachmentKeys.current.delete(item.key);
+          orphans.push(result.attachment.id);
+        }
+      });
+      for (const id of orphans) void api.removeAttachment(id).catch(() => undefined);
+      setDraftAttachments((list) =>
+        list.map((item) => {
+          const index = provisional.findIndex((entry) => entry.key === item.key);
+          if (index < 0) return item;
+          const result = byIndex.get(index);
+          if (!result) return { ...item, state: "error", error: "附件添加失败，请重试" };
+          if (!result.ok && item.source) attachmentSources.current.delete(item.source);
+          return attachmentCardFrom(item.key, result, item.source);
+        }),
+      );
+      const failed = results.filter((item) => !item.ok);
+      if (failed.length) setError(failed[0]?.error || "部分附件添加失败");
+    } catch (e) {
+      for (const item of provisional) if (item.source) attachmentSources.current.delete(item.source);
+      const message = friendlyError(e);
+      setDraftAttachments((list) =>
+        list.map((item) =>
+          provisional.some((entry) => entry.key === item.key) ? { ...item, state: "error", error: message } : item,
+        ),
+      );
+      setError(message);
+    }
+  }
+
+  /** 浏览器只给了字节时按块传回主进程，卡片在接收完成前保持「正在添加」。 */
+  async function uploadAttachmentFile(file: File) {
+    const source = "bytes:" + (file.name || "附件") + ":" + file.size + ":" + file.lastModified;
+    if (attachmentSources.current.has(source)) return;
+    if (attachmentSlots() <= 0) {
+      const key = "draft-" + ++attachmentSeq.current;
+      setDraftAttachments((list) => [
+        ...list,
+        { key, name: file.name || "附件", size: file.size, state: "error", error: "一次最多添加 " + attachmentMaxCount + " 个附件" },
+      ]);
+      return;
+    }
+    attachmentSources.current.add(source);
+    const key = "draft-" + ++attachmentSeq.current;
+    setDraftAttachments((list) => [
+      ...list,
+      { key, name: file.name || "附件", size: file.size, state: "adding", source },
+    ]);
+    let uploadId = "";
+    try {
+      const begin = await api.attachmentUploadBegin({
+        name: file.name || "附件",
+        size: file.size,
+        mime: file.type || undefined,
+      });
+      uploadId = begin.id;
+      for (let offset = 0; offset < file.size; offset += attachmentChunkBytes) {
+        if (removedAttachmentKeys.current.has(key)) {
+          await api.attachmentUploadAbort(uploadId);
+          removedAttachmentKeys.current.delete(key);
+          return;
+        }
+        const bytes = new Uint8Array(
+          await file.slice(offset, offset + attachmentChunkBytes).arrayBuffer(),
+        );
+        await api.attachmentUploadChunk(uploadId, offset, bytes);
+      }
+      const attachment = await api.attachmentUploadFinish(uploadId);
+      uploadId = "";
+      if (removedAttachmentKeys.current.has(key)) {
+        removedAttachmentKeys.current.delete(key);
+        await api.removeAttachment(attachment.id);
+        return;
+      }
+      setDraftAttachments((list) =>
+        list.map((item) => (item.key === key ? attachmentCardFrom(key, { ok: true, name: attachment.name, attachment }, source) : item)),
+      );
+    } catch (e) {
+      if (uploadId) void api.attachmentUploadAbort(uploadId).catch(() => undefined);
+      attachmentSources.current.delete(source);
+      const message = friendlyError(e);
+      setDraftAttachments((list) =>
+        list.map((item) => (item.key === key ? { ...item, state: "error", error: message } : item)),
+      );
+      setError(message);
+    }
+  }
+
+  /** 粘贴：有磁盘路径的走快照复制，只有字节的走分块传输。 */
+  async function addAttachmentFiles(files: File[]) {
+    const withPath: Array<{ file: File; path: string }> = [];
+    const bytesOnly: File[] = [];
+    for (const file of files) {
+      let path = "";
+      try {
+        path = api.filePathOf(file) || "";
+      } catch {
+        path = "";
+      }
+      if (path) withPath.push({ file, path });
+      else bytesOnly.push(file);
+    }
+    if (withPath.length) await importAttachmentPaths(withPath.map((item) => item.path));
+    for (const file of bytesOnly) await uploadAttachmentFile(file);
+  }
+
+  /** 资源管理器复制只留下 CF_HDROP 时，由主进程读出文件再走同一导入链路。 */
+  async function pasteClipboardAttachments() {
+    try {
+      const results = await api.attachFromClipboard();
+      if (!results.length) return;
+      const cards = results.map((result) => attachmentCardFrom("draft-" + ++attachmentSeq.current, result));
+      setDraftAttachments((list) => [...list, ...cards]);
+      const failed = results.filter((item) => !item.ok);
+      if (failed.length) setError(failed[0]?.error || "部分附件添加失败");
+    } catch (e) {
+      setError(friendlyError(e));
+    }
+  }
+
+  async function pickAttachments() {
+    try {
+      const results = await api.pickAttachments();
+      if (!results.length) return;
+      const cards = results.map((result) => attachmentCardFrom("draft-" + ++attachmentSeq.current, result));
+      setDraftAttachments((list) => [...list, ...cards]);
+      const failed = results.filter((item) => !item.ok);
+      setError(failed.length ? failed[0]?.error || "部分附件添加失败" : "");
+      setPicker(null);
+    } catch (e) {
+      setError(friendlyError(e));
+    }
+  }
+
+  function removeDraftAttachment(key: string) {
+    const item = draftAttachments.find((entry) => entry.key === key);
+    removedAttachmentKeys.current.add(key);
+    setDraftAttachments((list) => list.filter((entry) => entry.key !== key));
+    if (item?.source) attachmentSources.current.delete(item.source);
+    if (item?.id) void api.removeAttachment(item.id).catch(() => undefined);
+  }
+
+  /** 换任务、换会话或发送成功后清空草稿附件；已发送的副本由任务记录接管。 */
+  function clearDraftAttachments() {
+    const items = draftAttachmentsRef.current;
+    for (const item of items) if (item.state === "adding") removedAttachmentKeys.current.add(item.key);
+    draftAttachmentsRef.current = [];
+    attachmentSources.current.clear();
+    setDraftAttachments([]);
+    for (const item of items) if (item.id) void api.removeAttachment(item.id).catch(() => undefined);
+  }
+
+  function saveAttachment(item: AttachmentCard, runId?: string) {
+    if (!item.id) return;
+    void act(() => api.saveAttachment(item.id!, runId));
   }
   function openLibraryPicker(onPick: (files: MaterialPick[]) => void) {
     setLibraryPick(() => onPick);
@@ -1961,11 +2380,11 @@ function App() {
     setPrompt(createPrompts[tab]);
   }
   function selectSession(item: Session, runs = data.runs, initialDraft: ExpertDraft | null = null) {
+    if (item.id !== session) clearDraftAttachments();
     if (fullAccessDraft.current && fullAccessDraft.current.session !== item.id)
       revokeFullAccess(takeFullAccess());
     if (item.projectId && !item.trial && !item.scheduled) {
       const project = data.projects?.find(entry => entry.id === item.projectId);
-      if (project?.status === "archived") setArchivedWorkspacesOpen(true);
       if (project) expandWorkspace(item.projectId);
     }
     setNextSessionExpert("");
@@ -2098,11 +2517,10 @@ function App() {
   function newTask() {
     if (fullAccessDraft.current) revokeFullAccess(takeFullAccess());
     taskReferenceDraft.clear();
+    clearDraftAttachments();
     setPendingTurn(null);
     followSkillsChanged.current = false;
-    setNewProject("");
-    setNewGroupId("");
-    setGroupPickAnchor(null);
+    setOwnership({ kind: "none" });
     setTeamExecution(false);
     setNewApprovalMode(defaultApprovalMode);
     setNextApprovalMode(undefined);
@@ -2122,16 +2540,29 @@ function App() {
     setDetail(null);
     setPrompt("");
     setComposerVersion((value) => value + 1);
+    // 新建即换了一个输入框：正在录音/转写的语音输入随之作废
+    setComposerEpoch((value) => value + 1);
     setError("");
     remember("", "");
   }
   function newChat() {
+    // 从其他页面返回「新建聊天」时保留已输入的草稿；已经在首页再点才视为新建并清空
+    const draft = view !== "home" && mode === "ask" ? prompt : "";
     newTask();
     setMode("ask");
+    if (draft) {
+      setPrompt(draft);
+      setComposerVersion((value) => value + 1);
+    }
   }
   function newTaskDo() {
+    const draft = view !== "home" && mode === "do" ? prompt : "";
     newTask();
     setMode("do");
+    if (draft) {
+      setPrompt(draft);
+      setComposerVersion((value) => value + 1);
+    }
   }
   async function send() {
     if (pending || createPending || fullAccessPending) return;
@@ -2139,13 +2570,25 @@ function App() {
       setError("请输入任务或问题");
       return;
     }
-    if (newGroupId && !data.groups?.some(group => group.id === newGroupId)) {
-      setNewGroupId("");
+    if (draftAttachments.some((item) => item.state === "adding")) {
+      setError("附件正在添加，请稍候再发送");
+      return;
+    }
+    if (newGroupId && !conversationGroups.some(group => group.id === newGroupId)) {
+      setOwnership({ kind: "none" });
+      setTeamExecution(false);
       setError("目标分组已被删除，请重新选择分组");
+      return;
+    }
+    if (newProject && !(data.projects ?? []).some(project => project.id === newProject && project.status === "active")) {
+      setOwnership({ kind: "none" });
+      setTeamExecution(false);
+      setError("目标分组已归档或移除，请重新选择分组");
       return;
     }
     const message = prompt.trim();
     const groupId = newGroupId || undefined;
+    const projectId = newProject || undefined;
     const skillIntent = skillCreationRequest.exec(message)?.[0];
     const expertIntent = expertCreationRequest.exec(message)?.[0];
     const creatingSkill = Boolean(skillIntent && (!expertIntent || skillIntent.length < expertIntent.length));
@@ -2162,7 +2605,7 @@ function App() {
     if (!taskReferenceDraft.ready(message, materialFiles.length + plazaRefs.length === 1)) return;
     const reference = taskReferenceDraft.selected;
     if (mode === "do" && requiresLocalFiles && !hasFileAccess) {
-      setError("请通过＋添加文件，或选择一个工作区");
+      setError("请通过＋添加文件，或选择一个分组");
       return;
     }
     setPending(true);
@@ -2171,18 +2614,23 @@ function App() {
     followLatest.current = true;
     setReadingHistory(false);
     const navigation = draftNavigation.current;
-    const approvalMode = mode === "do" && !(newProject && teamExecution) ? newApprovalMode : undefined;
+    const approvalMode = mode === "do" && !newTeamExecution ? newApprovalMode : undefined;
     const fullAccessToken = approvalMode === "full" ? takeFullAccess() : undefined;
-    setPendingTurn({ message, mode, approvalMode });
+    setPendingTurn({
+      message,
+      mode,
+      approvalMode,
+      attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
+    });
     try {
       const requestId = crypto.randomUUID();
       const { runId: id, sessionId: nextSession } = await api.submitTask({
         requestId,
         mode,
-        execution: newProject && teamExecution ? "team" : undefined,
+        execution: newTeamExecution ? "team" : undefined,
         approvalMode,
         expertId: chosen || undefined,
-        projectId: newProject || undefined,
+        projectId,
         groupId,
         workspace: workspaceObj?.kind === "files" ? workspace : undefined,
         prompt: prompt.trim(),
@@ -2193,6 +2641,9 @@ function App() {
           : undefined,
         plazaRefs: plazaRefs.length ? plazaRefs.map((item) => item.ref) : undefined,
         fileRefs: materialFiles.length ? materialFiles.map((item) => item.id) : undefined,
+        attachments: draftAttachments.some((item) => item.state === "ready" && item.id)
+          ? draftAttachments.filter((item) => item.state === "ready" && item.id).map((item) => item.id!)
+          : undefined,
         taskReference: reference ? { kind: reference.kind, id: reference.id } : undefined,
       } satisfies Start, fullAccessToken);
       setPendingTurn((turn) => turn ? { ...turn, runId: id } : turn);
@@ -2218,6 +2669,7 @@ function App() {
       }
       setPrompt("");
       setComposerVersion((value) => value + 1);
+      clearDraftAttachments();
       setPicker(null);
     } catch (e) {
       setError(friendlyError(e));
@@ -2235,6 +2687,10 @@ function App() {
       return;
     }
     if (!sessionObj || !followPrompt.trim() || pending || active || fullAccessPending) return;
+    if (draftAttachments.some((item) => item.state === "adding")) {
+      setError("附件正在添加，请稍候再发送");
+      return;
+    }
     const message = followPrompt.trim();
     const supportsReference = !sessionObj.trial && !sessionObj.scheduled;
     const followFileCount = materialFiles.length + (connectorDraftSession.current === sessionObj.id ? plazaRefs.length : 0);
@@ -2247,7 +2703,13 @@ function App() {
     setReadingHistory(false);
     const approvalMode = sessionSupportsApproval ? sessionApprovalMode : undefined;
     const fullAccessToken = approvalMode === "full" ? takeFullAccess() : undefined;
-    setPendingTurn({ message, mode: sessionMode, approvalMode, session: sessionObj.id });
+    setPendingTurn({
+      message,
+      mode: sessionMode,
+      approvalMode,
+      session: sessionObj.id,
+      attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
+    });
     setComposerVersion((value) => value + 1);
     try {
       const { runId: id } = await api.submitTask({
@@ -2265,11 +2727,15 @@ function App() {
         bases: [],
         plazaRefs: connectorDraftSession.current === sessionObj.id && plazaRefs.length ? plazaRefs.map((item) => item.ref) : undefined,
         fileRefs: materialFiles.length ? materialFiles.map((item) => item.id) : undefined,
+        attachments: draftAttachments.some((item) => item.state === "ready" && item.id)
+          ? draftAttachments.filter((item) => item.state === "ready" && item.id).map((item) => item.id!)
+          : undefined,
         taskReference: reference ? { kind: reference.kind, id: reference.id } : undefined,
       }, fullAccessToken);
       setPendingTurn((turn) => turn ? { ...turn, runId: id } : turn);
       setFollowPrompt("");
       setNextApprovalMode(undefined);
+      clearDraftAttachments();
       if (viewRef.current !== "session" || scopeRef.current.session !== sessionObj.id) {
         await refresh();
         return;
@@ -2360,7 +2826,7 @@ function App() {
         } as import("react").CSSProperties)
       : undefined;
     const rootButton = (
-      id: "files" | "projects" | "experts" | "skills" | "connectors",
+      id: "files" | "experts" | "skills" | "connectors",
       label: string,
       icon: PickerIconName,
     ) => (
@@ -2411,7 +2877,6 @@ function App() {
           <div className="pickmain">
             <div className="pkroots">
               {rootButton("files", "添加文件", "clip")}
-              {view !== "session" && rootButton("projects", "工作区", "workspace")}
             </div>
             <div className="pkroots">
               {rootButton("experts", "专家", "profile")}
@@ -2426,7 +2891,7 @@ function App() {
                   <button
                     type="button"
                     className="pkrow"
-                    onClick={() => void pickMaterialFiles()}
+                    onClick={() => void pickAttachments()}
                   >
                     <span className="picker-symbol">
                       <PickerIcon name="upload" />
@@ -2453,55 +2918,6 @@ function App() {
                       <span className="picker-symbol"><PickerIcon name="file" /></span>
                       <span className="pkcol"><span className="pkname">历史任务或产物</span></span>
                     </button>}
-                </div>
-              )}
-              {picker === "projects" && (
-                <div className="pklist">
-                  {(data.projects ?? [])
-                    .filter((item) => item.status === "active")
-                    .map((item) => (
-                      <button
-                        type="button"
-                        className={
-                          "pkrow" + (newProject === item.id ? " on" : "")
-                        }
-                        key={item.id}
-                        title={item.root}
-                        onClick={() => {
-                          setNewProject(item.id);
-                          setPicker(null);
-                        }}
-                      >
-                        <span className="picker-symbol">
-                          <WorkspaceGlyph icon={item.icon} color={item.color} />
-                        </span>
-                        <span className="pkcol">
-                          <span className="pkname">{item.name}</span>
-                          <small>{item.root}</small>
-                        </span>
-                        {newProject === item.id && (
-                          <span className="pktick" aria-hidden="true">
-                            ✓
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  {!(data.projects ?? []).some(
-                    (item) => item.status === "active",
-                  ) && <EmptyState compact>还没有可用工作区</EmptyState>}
-                  {newProject && (
-                    <button
-                      type="button"
-                      className="pkfootbtn"
-                      onClick={() => {
-                        setNewProject("");
-                        setPicker(null);
-                      }}
-                    >
-                      <span className="pkfoot-arrow">×</span>
-                      <span>移出当前工作区</span>
-                    </button>
-                  )}
                 </div>
               )}
               {picker === "experts" && (
@@ -2687,43 +3103,56 @@ function App() {
     const pendingHere = pendingTurn && (pendingTurn.session === session || !bound && !pendingTurn.session);
     const composerMode = inSession ? pendingHere && pendingTurn ? pendingTurn.mode : sessionMode : mode;
     const currentRun = bound && active?.session === session ? active : undefined;
-    const projectId = bound ? sessionObj?.projectId : newProject;
-    const projectObj = data.projects?.find((item) => item.id === projectId);
+    const canSelectTeamExecution = enableNewTeamExecution && !bound &&
+      data.projects?.some((item) => item.id === newProject);
+    const existingTeam = bound && sessionObj?.execution === "team";
     const materialObj = workspaceObj?.kind === "files" ? workspaceObj : undefined;
-    const selectedGroup = conversationGroups.find(group => group.id === newGroupId);
-    const groupControl = !inSession && conversationGroups.length > 0 ? (
-      <span className="connector-pill group-select-pill">
-        <button type="button" className="connector-pill-label" title="选择分组"
-          aria-haspopup="menu" aria-expanded={Boolean(groupPickAnchor)}
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            setGroupPickAnchor({
-              left: Math.max(8, Math.min(rect.left, innerWidth - 248)),
-              top: Math.max(8, Math.min(rect.bottom + 6, innerHeight - 320)),
-            });
-          }}>
-          {"分组 · " + (selectedGroup?.name ?? "未分组")}
-        </button>
-      </span>
-    ) : null;
+    const ownershipOptions: OwnershipOption[] = [
+      ...conversationGroups.map(group => ({ kind: "group" as const, id: group.id, name: group.name, icon: group.icon, color: group.color })),
+      ...(data.projects ?? [])
+        .filter(project => project.status === "active")
+        .map(project => ({ kind: "project" as const, id: project.id, name: project.name, path: project.root, icon: project.icon, color: project.color })),
+    ];
+    const ownershipBar = !inSession ? (
+      <OwnershipBar
+        options={ownershipOptions}
+        value={ownership}
+        disabled={pending || createPending}
+        picking={ownershipPicking}
+        onSelect={chooseOwnership}
+        onCreateGroup={() => setWorkspaceDialog({ kind: "editor", select: true })}
+        onPickFolder={() => void pickFolderGroup()}
+      />
+    ) : undefined;
     const hasSelection = Boolean(
-      projectObj || materialObj || materialFiles.length || plazaRefs.length,
+      materialObj || materialFiles.length || plazaRefs.length || taskReferenceDraft.selected,
     );
+    const referenceTag = taskReferenceDraft.selected ? (() => {
+      const reference = taskReferenceDraft.selected;
+      const label = reference.kind === "reply" ? reference.taskTitle + "的答复" : reference.title;
+      return (
+        <span className="selection-tag reference-tag" key="task-reference">
+          <EntryIcon name="archive" />
+          <button
+            type="button"
+            className="selection-tag-name"
+            title={label}
+            onClick={() => {
+              if (reference.kind !== "artifact") return;
+              setArtifactPreview({ id: reference.id, title: label });
+            }}
+          >
+            {label}
+          </button>
+          <button type="button" aria-label={"移除引用 " + label} onClick={() => taskReferenceDraft.remove()}>
+            ×
+          </button>
+        </span>
+      );
+    })() : null;
     const selectionTags = (
       <>
-        {projectObj && (
-          <span className="selection-tag">
-            <WorkspaceGlyph icon={projectObj.icon} color={projectObj.color} />
-            <span title={projectObj.root}>{projectObj.name}</span>
-            {!bound && <button
-              type="button"
-              aria-label="移除工作区"
-              onClick={() => setNewProject("")}
-            >
-              ×
-            </button>}
-          </span>
-        )}
+        {referenceTag}
         {plazaRefs.map((item) => (
           <span className="selection-tag" key={"plaza:" + item.ref}>
             <EntryIcon name="archive" />
@@ -2823,14 +3252,14 @@ function App() {
       ? "排队中，可以先写下一条"
       : currentRun ? "可以先写下一条，本轮结束后发送"
       : composerMode === "do" && requiresLocalFiles && !hasFileAccess && !inSession
-        ? "请通过＋添加资料文件夹，或选择一个工作区"
+        ? "请通过＋添加资料文件夹，或选择一个分组"
         : "";
     const plus = (
       <button
         type="button"
         className="plusbtn"
-        aria-label="添加文件、工作区、专家、技能或连接器"
-        title="添加文件、工作区、专家、技能或连接器"
+        aria-label="添加文件、专家、技能或连接器"
+        title="添加文件、专家、技能或连接器"
         disabled={pending || Boolean(currentRun)}
         onClick={(event) => openPickerRoot(event.currentTarget)}
       >
@@ -2852,6 +3281,18 @@ function App() {
         {currentRun ? <span className="task-stop-icon" aria-hidden="true" /> : <EntryIcon name="arrow" />}
       </button>
     );
+    const attachmentEnabled =
+      !inSession ||
+      Boolean(sessionObj && !sessionObj.trial && !sessionObj.scheduled && sessionObj.agentId !== "expert-builder");
+    const attachmentCards = draftAttachments.length ? (
+      <AttachmentCards
+        items={draftAttachments}
+        showSize={false}
+        onRemove={removeDraftAttachment}
+        onPreview={(item) => { if (item.id) setMediaPreview({ attachmentId: item.id }); }}
+        loadThumb={api.taskMediaSource}
+      />
+    ) : undefined;
     return <TaskComposer
       mode={composerMode}
       value={inSession ? pendingHere ? "" : followPrompt : prompt}
@@ -2863,7 +3304,7 @@ function App() {
       onChange={inSession ? setFollowPrompt : setPrompt}
       onSubmit={submit}
       add={plus}
-      approval={composerMode === "do" && (inSession ? sessionSupportsApproval : !(newProject && teamExecution)) &&
+      approval={composerMode === "do" && (inSession ? sessionSupportsApproval : !newTeamExecution) &&
         <TaskApprovalControl
           key={bound ? session : "new"}
           value={currentRun?.approvalMode ?? (pendingHere ? pendingTurn?.approvalMode : undefined) ??
@@ -2873,17 +3314,21 @@ function App() {
           onChange={value => void chooseApprovalMode(value, inSession ? session : undefined)}
         />}
       send={submitButton}
-      controls={groupControl || hasMetaChips || projectObj || sessionObj?.execution === "team" ? <>
-        {groupControl}
+      ownership={ownershipBar}
+      controls={hasMetaChips || canSelectTeamExecution || existingTeam ? <>
         {metaChips}
-        {!bound && projectObj && <button className="connector-pill-label" type="button"
+        {canSelectTeamExecution && <button className="connector-pill-label" type="button"
           aria-pressed={teamExecution} disabled={pending || createPending}
           onClick={() => setTeamExecution(value => !value)}>
           {teamExecution ? "✓ 团队执行" : "团队执行"}
         </button>}
-        {bound && sessionObj?.execution === "team" && <span className="connector-pill">本地 Team</span>}
+        {existingTeam && <span className="connector-pill">本地 Team</span>}
       </> : undefined}
       selection={hasSelection ? selectionTags : undefined}
+      attachments={attachmentEnabled ? attachmentCards : undefined}
+      onPasteFiles={attachmentEnabled ? (files) => void addAttachmentFiles(files) : undefined}
+      onPasteClipboard={attachmentEnabled ? () => void pasteClipboardAttachments() : undefined}
+      dictation={{ draft: inSession && session ? "session:" + session : "new:" + composerMode + ":" + composerEpoch }}
       references={<TaskReferenceControl draft={taskReferenceDraft} disabled={pending || createPending || Boolean(currentRun)}
         openArtifact={id => void act(() => api.projects.artifact(id, "open"))} />}
     />;
@@ -2897,7 +3342,7 @@ function App() {
     const samples = expertSamples.length ? expertSamples : defaultAskSamples;
     const sampleIcons = ["search", "file", "chat"] as const;
     const recentAsks = normalSessions.filter((item) => recentRuns(item)?.mode === "ask").slice(0, 3);
-    const hint = mode === "do" && requiresLocalFiles && !hasFileAccess ? "请通过＋添加资料文件夹，或选择一个工作区" : "";
+    const hint = mode === "do" && requiresLocalFiles && !hasFileAccess ? "请通过＋添加资料文件夹，或选择一个分组" : "";
 
     return (
       <section
@@ -3005,10 +3450,34 @@ function App() {
       ["memory", "记忆", ["记忆", "长期记忆", "偏好"]],
       ["security", "安全中心", ["安全中心", "AI 安全防护", "模型安全复核", "任务访问控制", "完全访问",
         "执行前风险审查", "工具内容注入防护", "敏感信息外发保护", "禁止工具", "禁止站点", "命令规则", "网址路径规则",
-        "文件安全", "受保护目录", "规则管理", "安全规则", "文件保护", "覆盖", "备份", "恢复", "批量删除", "审计"]],
+        "文件安全", "受保护目录", "安全规则", "文件保护", "覆盖", "备份", "恢复", "批量删除", "审计"]],
+      ["archived", "已归档", ["已归档", "归档", "恢复", "已删除的分组", "历史分组"]],
       ["usage", "用量", ["用量", "Token", "token", "消费", "花费", "费用", "计费", "单价", "统计"]],
       ["about", "关于", ["关于", "版本", "更新", "软件"]],
     ] as const;
+    const archiveTime = (at?: number) => {
+      if (!at) return "";
+      const date = new Date(at);
+      const pad = (value: number) => String(value).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    };
+    const archivedItems = [
+      ...archivedGroups.map(group => ({
+        key: "g:" + group.id, name: group.name, icon: group.icon, color: group.color,
+        description: "普通分组" + (group.archivedAt ? " · 归档于 " + archiveTime(group.archivedAt) : ""),
+        group, project: undefined as Project | undefined, session: undefined as Session | undefined,
+      })),
+      ...(data.projects ?? []).filter(project => project.status === "archived").map(project => ({
+        key: "p:" + project.id, name: project.name, icon: project.icon, color: project.color,
+        description: "本地文件夹 · 归档于 " + archiveTime(project.updated),
+        group: undefined as ConversationGroup | undefined, project, session: undefined as Session | undefined,
+      })),
+      ...archivedSessions.map(session => ({
+        key: "s:" + session.id, name: session.title || "未命名任务", icon: undefined, color: undefined,
+        description: "任务 · 归档于 " + archiveTime(session.archivedAt),
+        group: undefined as ConversationGroup | undefined, project: undefined as Project | undefined, session,
+      })),
+    ];
     const keyword = settingsQuery.trim().toLowerCase();
     const visibleTabs = keyword
       ? tabs.filter(([, label, terms]) => (label + " " + terms.join(" ")).toLowerCase().includes(keyword))
@@ -3328,6 +3797,36 @@ function App() {
             </SettingsSection>
             </>
           )}
+          {settingsTab === "archived" && (
+            <SettingsSection title="已归档">
+              {archivedItems.length ? archivedItems.map(item => (
+                <SettingsRow
+                  key={item.key}
+                  icon={item.session ? undefined : <WorkspaceGlyph icon={item.icon} color={item.color} />}
+                  title={item.name}
+                  description={item.description}
+                  control={<div className="archived-actions">
+                    {item.project && <button type="button" className="quiet"
+                      onClick={() => void act(() => api.projects.openProject(item.project!.id))}>打开目录</button>}
+                    {item.session && <button type="button" className="quiet"
+                      onClick={() => void act(() => api.projects.openTask(item.session!.id))}>打开目录</button>}
+                    <button type="button"
+                      onClick={() => void (item.group
+                        ? restoreGroup(item.group)
+                        : item.project ? restoreProject(item.project) : restoreTask(item.session!))}>恢复</button>
+                    <button type="button" className="quiet danger"
+                      onClick={() => item.group
+                        ? setGroupDialog({ group: item.group })
+                        : item.project
+                          ? setWorkspaceDialog({ kind: "deleteWorkspace", project: item.project })
+                          : setWorkspaceDialog({ kind: "deleteTask", task: item.session! })}>删除</button>
+                  </div>}
+                />
+              )) : (
+                <SettingsRow title="暂无已归档的内容" />
+              )}
+            </SettingsSection>
+          )}
           {settingsTab === "security" && (
             <SecurityCenter key={JSON.stringify([connectorAccount?.endpoint, connectorAccount?.username])} />
           )}
@@ -3413,6 +3912,15 @@ function App() {
           {turns.map((run) => (
             <div className="turn" key={run.id} data-run-id={run.id}>
               <div className="prompt">{run.prompt}</div>
+              {!!run.attachments?.length && (
+                <AttachmentCards
+                  items={run.attachments.map((item) => ({ key: item.id, ...item, state: "ready" as const }))}
+                  runId={run.id}
+                  onPreview={(item) => { if (item.id) setMediaPreview({ attachmentId: item.id, runId: run.id }); }}
+                  onSave={(item) => saveAttachment(item, run.id)}
+                  loadThumb={api.taskMediaSource}
+                />
+              )}
               {(run.trial || creating) && <label>
                 {run.trial
                   ? "试运行 · 草稿 r" + run.draftRevision + " · "
@@ -3429,16 +3937,31 @@ function App() {
                     taskTitle: sessionObj.title, projectName: sessionProject?.name });
                   sessionInput.current?.focus();
                 } : undefined}
+                openArtifactPreview={(id, title) => setArtifactPreview({ id, title })}
+                openScheduleDraft={openConversationSchedule}
+                openSchedulePlan={(id, projectId) => openSchedules(projectId || "", id)}
                 revise={active || run.trial || historyOnly || workspaceHistory || enabled || followPrompt.trim() ? undefined : () => {
                   setFollowPrompt(run.prompt);
                   setComposerVersion((value) => value + 1);
                   (legacyComposer ? followInput.current : sessionInput.current)?.focus();
                 }}
-                answer={api.answer} errorText={friendlyError} openLink={url => void act(() => api.openReplyLink(url))} artifactStates={data.artifactStates} fileAction={(id,action)=>void act(()=>api.projects.artifact(id,action))} exportReport={id => void act(() => api.exportReport(id))}/>
+                answer={api.answer} errorText={friendlyError} openLink={url => void act(() => api.openReplyLink(url))} artifactStates={data.artifactStates} fileAction={(id,action)=>void act(()=>api.projects.artifact(id,action))} exportReport={id => void act(() => api.exportReport(id))}
+                pendingById={pendingById}
+                resumePending={async (id, supplement) => {
+                  await api.resumePending(id, supplement);
+                  await refresh();
+                }}
+                retryBatch={async (id) => {
+                  await api.retryBatchApproval(id);
+                  await refresh();
+                }} />
             </div>
           ))}
           {optimistic && <div className="turn" data-pending-turn>
             <div className="prompt">{optimistic.message}</div>
+            {!!optimistic.attachments?.length && (
+              <AttachmentCards items={optimistic.attachments} />
+            )}
             <StatusText tone="muted" className="task-starting">正在启动…</StatusText>
           </div>}
           {enabled && !sessionRuns.some((run) =>
@@ -3455,6 +3978,7 @@ function App() {
               key={currentDraft.id + ":" + currentDraft.revision}
               name={currentDraft.name}
               skill={creatingSkill}
+              actions={[...(currentDraft.actions ?? []), ...currentDraft.skills.flatMap((skill) => skill.actions ?? [])]}
               busy={createPending}
               confirm={() => void enableDraft()}
               defer={() => followInput.current?.focus()}
@@ -3463,6 +3987,12 @@ function App() {
         )}
         <footer className="conversation-footer">
           {readingHistory && <button className="task-jump" onClick={() => {
+            const first = sessionPending[0];
+            if (first) {
+              // 只在点击时定位，保留用户当前的滚动位置。
+              locateInteraction(first.run, first.id);
+              return;
+            }
             const box = history.current;
             const waiting = box?.querySelector<HTMLElement>('[data-awaiting="true"]');
             if (waiting) { waiting.scrollIntoView({ block: "center" }); waiting.focus({ preventScroll: true }); }
@@ -3471,7 +4001,7 @@ function App() {
               setReadingHistory(false);
               box.scrollTop = box.scrollHeight;
             }
-          }}>{turns.some(r => r.status === "waiting") ? "有待处理的问题 · 前往" : "回到最新进度 ↓"}</button>}
+          }}>{sessionPending.length ? "有待处理事项 · 前往" : "回到最新进度 ↓"}</button>}
           {error && <InlineMessage tone="error">{error}</InlineMessage>}
           {!!lastRun?.plazaDocuments?.length && (
             <div className="base-chip-row" aria-label="上一轮引用的知识广场资料">
@@ -3680,8 +4210,8 @@ function App() {
     <main>
       <header className="app-titlebar" aria-label="Steplume" />
       <div
-        className={"app-body" + (sidebarCollapsed ? " sidebar-collapsed" : "") + (view === "settings" ? " settings-mode" : "")}
-        style={{ "--sidebar-width": sidebarWidth + "px" } as React.CSSProperties}
+        className={"app-body" + (sidebarCollapsed ? " sidebar-collapsed" : "") + (view === "settings" ? " settings-mode" : "") + (artifactPreview && (view === "home" || view === "session") ? " with-artifact-preview" : "")}
+        style={{ "--sidebar-width": sidebarWidth + "px", ...(previewWidth ? { "--artifact-preview-width": previewWidth + "px" } : {}) } as React.CSSProperties}
       >
       <aside className="shell-sidebar" id="app-sidebar">
         <div className="sidebar-head">
@@ -3694,6 +4224,33 @@ function App() {
             />
             <strong>Steplume</strong>
           </div>
+          <div className="sidebar-head-actions">
+          <button
+            type="button"
+            className={"pending-nav-head" + (pendingOpen ? " on" : "")}
+            aria-label={pendingWaiting.length ? "待处理 · " + pendingWaiting.length + " 项" : "待处理"}
+            aria-haspopup="dialog"
+            aria-expanded={pendingOpen}
+            title={pendingWaiting.length ? "待处理 · " + pendingWaiting.length + " 项" : "待处理"}
+            onClick={(event) => {
+              if (pendingOpen) { setPendingOpen(false); return; }
+              const rect = event.currentTarget.getBoundingClientRect();
+              const sidebar = document.getElementById("app-sidebar")?.getBoundingClientRect();
+              setPendingAnchor({
+                left: Math.max(12, Math.min((sidebar?.right ?? rect.right) + 8, window.innerWidth - 348)),
+                top: Math.max(56, Math.min(rect.top, window.innerHeight - 420)),
+              });
+              setPendingOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3.5a6 6 0 0 1 6 6v3.2l1.6 2.8a.7.7 0 0 1-.6 1H5a.7.7 0 0 1-.6-1L6 12.7V9.5a6 6 0 0 1 6-6Z" />
+              <path d="M9.5 20a2.6 2.6 0 0 0 5 0" />
+            </svg>
+            {pendingWaiting.length > 0 && <span className="nav-count" aria-hidden="true">
+              {pendingWaiting.length > 99 ? "99+" : pendingWaiting.length}
+            </span>}
+          </button>
           <button
             type="button"
             className="sidebar-toggle"
@@ -3744,6 +4301,7 @@ function App() {
             )}
           </svg>
           </button>
+          </div>
         </div>
         <nav className="primary-nav" aria-label="主导航">
           <button
@@ -3868,19 +4426,17 @@ function App() {
           </button>
         </nav>
         <div className="sidebar-history">
-          <WorkspaceTree projects={data.projects ?? []}
-            sessions={normalSessions}
-            open={workspaceTree.workspaceTreeOpen}
-            archivedOpen={archivedWorkspacesOpen}
+          <GroupTree groups={conversationGroups} projects={data.projects ?? []} sessions={normalSessions}
+            open={groupsTree.groupsOpen}
             compact={sidebarCollapsed}
-            expanded={workspaceTree.expandedWorkspaceIds}
+            expandedGroups={groupsTree.expandedGroupIds}
+            expandedProjects={workspaceTree.expandedWorkspaceIds}
             activeId={view === "session" ? session : undefined}
             busySessions={new Set(taskStatuses.keys())}
-            executingSessions={new Set([...taskStatuses].filter(([, status]) => status !== "queued").map(([id]) => id))}
             taskStatuses={new Map([...taskStatuses].map(([id, status]) => [id, states[status]]))}
             taskIndicators={taskIndicators}
-            toggle={toggleWorkspaceGroup}
-            toggleArchived={() => setArchivedWorkspacesOpen(value => !value)}
+            toggle={toggleGroupsSection}
+            toggleGroup={toggleGroup}
             toggleProject={(id) => {
               const current = workspaceTreeRef.current;
               changeWorkspaceTree({ ...current, expandedWorkspaceIds: current.expandedWorkspaceIds.includes(id)
@@ -3889,40 +4445,39 @@ function App() {
               remember(workspace, session);
             }}
             create={() => setWorkspaceDialog({ kind: "editor" })}
+            compose={composeInGroup}
+            editGroup={group => setWorkspaceDialog({ kind: "editor", group })}
+            pinGroup={group => void toggleGroupPin(group)}
+            archiveGroup={group => void archiveGroup(group)}
+            openDefaultFolder={() => void act(() => api.projects.openDefault())}
+            pinProject={project => void pinProject(project)}
+            removeGroup={group => setGroupDialog({ group })}
+            select={item => selectSession(item)}
+            pinTask={task => void toggleTaskPin(task)}
+            renameTask={task => setWorkspaceDialog({ kind: "renameTask", task })}
+            archiveTask={task => void archiveTask(task)}
+            deleteTask={task => setWorkspaceDialog({ kind: "deleteTask", task })}
             openProject={(id) => void act(() => api.projects.openProject(id))}
             openTaskFolder={(id) => void act(() => api.projects.openTask(id))}
             openSchedules={openSchedules}
             startTask={startWorkspaceTask}
-            select={item => selectSession(item)}
-            edit={project => setWorkspaceDialog({ kind: "editor", project })}
-            archive={project => setWorkspaceDialog({ kind: "archiveWorkspace", project })}
-            restore={project => setWorkspaceDialog({ kind: "restoreWorkspace", project })}
-            remove={project => setWorkspaceDialog({ kind: "deleteWorkspace", project })}
+            editProject={project => setWorkspaceDialog({ kind: "editor", project })}
+            archiveProject={project => setWorkspaceDialog({ kind: "archiveWorkspace", project })}
+            removeProject={project => setWorkspaceDialog({ kind: "deleteWorkspace", project })}
             manageTask={(task, action) => setWorkspaceDialog({ kind: action === "rename" ? "renameTask" : "deleteTask", task })}
-          />
-          <ConversationGroups groups={conversationGroups} sessions={normalSessions}
-            open={groupsTree.groupsOpen}
-            expanded={groupsTree.expandedGroupIds}
-            activeId={view === "session" ? session : undefined}
-            states={taskIndicators}
-            toggle={toggleGroupsSection}
-            toggleGroup={toggleGroup}
-            create={() => setGroupDialog({ kind: "create" })}
-            compose={composeInGroup}
-            edit={group => setGroupDialog({ kind: "rename", group })}
-            pin={group => void toggleGroupPin(group)}
-            remove={group => setGroupDialog({ kind: "delete", group })}
-            moveSession={(task, groupId) => void moveSessionToGroup(task, groupId)}
-            select={item => selectSession(item)}
           />
           <div className="recent-head sidebar-group-title">最近</div>
           <nav className="recent-list" aria-label="最近">
-            {[...activeRecentSessions, ...idleRecentSessions.slice(0, recentShown)].map((item) => {
+            {[...pinnedRecentSessions, ...activeRecentSessions, ...idleRecentSessions.slice(0, recentShown)].map((item) => {
               const indicator = taskIndicators.get(item.id);
-              return <SessionRow key={item.id} task={item} groups={conversationGroups}
+              return <SessionRow key={item.id} task={item}
                 selected={session === item.id && view === "session"} indicator={indicator} updatedAt={item.updatedAt}
                 onSelect={() => selectSession(item)}
-                onMove={groupId => void moveSessionToGroup(item, groupId)} />;
+                onPin={() => void toggleTaskPin(item)}
+                onRename={() => setWorkspaceDialog({ kind: "renameTask", task: item })}
+                onOpenFolder={() => void act(() => api.projects.openTask(item.id))}
+                onArchive={() => void archiveTask(item)}
+                onDelete={() => setWorkspaceDialog({ kind: "deleteTask", task: item })} />;
             })}
             {idleRecentSessions.length > recentShown && (
               <button type="button" className="recent-more" aria-label="查看更多最近会话"
@@ -3989,6 +4544,49 @@ function App() {
                   ›
                 </span>
               </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={darkMode}
+                className="account-pop-item"
+                onClick={toggleDarkMode}
+              >
+                <span className="account-pop-label">
+                  {darkMode ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="4.2" />
+                      <path d="M12 2.6v2.2M12 19.2v2.2M4.4 12H2.2M21.8 12h-2.2M6.3 6.3 4.8 4.8M19.2 19.2l-1.5-1.5M17.7 6.3l1.5-1.5M4.8 19.2l1.5-1.5" />
+                    </svg>
+                  ) : (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.6 6.6 0 0 0 11 11z" />
+                    </svg>
+                  )}
+                  {darkMode ? "浅色模式" : "深色模式"}
+                </span>
+                <span
+                  className={"account-pop-switch" + (darkMode ? " on" : "")}
+                  aria-hidden="true"
+                >
+                  <span className="account-pop-switch-dot" />
+                </span>
+              </button>
             </div>
           </>
         )}
@@ -4034,7 +4632,16 @@ function App() {
             onOpenTask={openResultSession}
           />
         )}
-        {view === "schedule" && <SchedulePage key={scheduleProject} projectId={scheduleProject} state={data} catalog={caps ?? undefined} connectorPlugins={connectorPlugins}
+        {conversationSchedule && <ScheduleEditor key={conversationSchedule.id} seed={conversationSchedule.draft}
+          title="确认定时计划" recognitionNotes={conversationSchedule.notes} defaults={conversationSchedule.defaults}
+          catalog={caps ?? undefined} projects={data.projects} workspaces={data.workspaces} connectorPlugins={connectorPlugins}
+          close={() => setConversationSchedule(undefined)} save={async draft => {
+            await api.confirmConversationSchedule(conversationSchedule.id, draft);
+            setConversationSchedule(undefined);
+            await refresh();
+            notify("计划已创建");
+          }} />}
+        {view === "schedule" && <SchedulePage key={scheduleProject + ":" + schedulePlan} projectId={scheduleProject} initialPlanId={schedulePlan} state={data} catalog={caps ?? undefined} connectorPlugins={connectorPlugins}
           openSession={(id) => void act(() => openResultSession(id))} />}
         {view === "directory" &&
           (caps ? (
@@ -4108,7 +4715,52 @@ function App() {
           ))}
         {view === "settings" && settingsView()}
       </article>
+      {artifactPreview && (view === "home" || view === "session") &&
+        <ArtifactPreview key={artifactPreview.id} id={artifactPreview.id} title={artifactPreview.title} dark={darkMode}
+          width={previewWidth} onResize={setPreviewWidth}
+          close={() => setArtifactPreview(undefined)} />}
       </div>
+      {pendingOpen && pendingAnchor && <>
+        <div className="pending-backdrop" onClick={() => setPendingOpen(false)} />
+        <section className="pending-pop" role="dialog" aria-label="待处理事项"
+          style={{ left: pendingAnchor.left, top: pendingAnchor.top }}>
+          <header className="pending-pop-head">
+            <b>待处理事项</b>
+            <span>{pendingWaiting.length ? pendingWaiting.length + " 项等待处理" : "没有等待回复的事项"}</span>
+          </header>
+          {pendingItems.length === 0
+            ? <p className="pending-empty">任务需要审批、补充信息或人工操作时，会在这里和系统通知中出现。</p>
+            : <ul className="pending-list">
+              {[...pendingWaiting, ...pendingItems.filter(item => item.state !== "waiting")].map(item =>
+                <li key={item.id}>
+                  <button type="button" className="pending-row" onClick={() => gotoPending(item)}>
+                    <span className="pending-row-main">
+                      <strong>{item.title}</strong>
+                      <small>{pendingKindLabels[item.kind]} · 等待 {pendingElapsed(item)}</small>
+                    </span>
+                    <span className={"pending-row-state " + item.state}>{pendingStateLabel(item)}</span>
+                  </button>
+                </li>)}
+            </ul>}
+          <footer className="pending-pop-foot">
+            <button type="button" onClick={() => setPendingOpen(false)}>关闭</button>
+          </footer>
+        </section>
+      </>}
+      {pendingNotice && <div className="pending-notice" role="status" aria-live="polite">
+        <span className="pending-notice-main">
+          <strong>{pendingNotice.title}</strong>
+          <small>{pendingKindLabels[pendingNotice.kind]}需要确认</small>
+        </span>
+        <button type="button" className="primary" onClick={() => {
+          const item = pendingById.get(pendingNotice.id);
+          setPendingNotice(null);
+          if (item) gotoPending(item);
+          else void revealInteraction(pendingNotice.session, pendingNotice.run, pendingNotice.id);
+        }}>前往</button>
+        <button type="button" className="pending-notice-close" aria-label="关闭提示"
+          onClick={() => setPendingNotice(null)}>×</button>
+      </div>}
       {connectorApiKeyTarget && (
         <ConnectorApiKeyDialog
           name={connectorApiKeyTarget.displayName}
@@ -4121,37 +4773,64 @@ function App() {
           }}
         />
       )}
-      {workspaceDialog?.kind === "editor" && <WorkspaceEditor key={workspaceDialog.project?.id ?? "new"}
-        project={workspaceDialog.project} close={() => setWorkspaceDialog(undefined)} save={async (details, token, folderTokens) => {
+      {workspaceDialog?.kind === "editor" && <WorkspaceEditor key={workspaceDialog.project?.id ?? workspaceDialog.group?.id ?? "new"}
+        project={workspaceDialog.project} group={workspaceDialog.group}
+        close={() => setWorkspaceDialog(undefined)} save={async (details, token, folderTokens, removedFolderIds) => {
+          if (workspaceDialog.group) {
+            const groupId = workspaceDialog.group.id;
+            if (token) {
+              // 编辑时补选本地文件夹：转为关联目录的分组，组内会话一并迁入。
+              const project = await api.projects.fromGroup(groupId, details, token, folderTokens);
+              const current = groupsTreeRef.current;
+              changeGroupsTree({ ...current, expandedGroupIds: current.expandedGroupIds.filter(value => value !== groupId) });
+              expandWorkspace(project.id);
+              if (newGroupId === groupId) chooseOwnership({ kind: "project", id: project.id });
+            } else {
+              await api.groups.update(groupId, details);
+            }
+            setWorkspaceDialog(undefined);
+            remember(workspace, session);
+            await refresh();
+            return;
+          }
+          // 未选择源文件夹时创建普通分组，选择后创建关联本地目录的分组。
+          if (!workspaceDialog.project && !token) {
+            const group = await api.groups.create(details.name, { icon: details.icon, color: details.color });
+            revealGroup(group.id);
+            if (workspaceDialog.select) chooseOwnership({ kind: "group", id: group.id });
+            setWorkspaceDialog(undefined);
+            remember(workspace, session);
+            await refresh();
+            return;
+          }
           const project = await api.projects.save(details, token, workspaceDialog.project?.id, folderTokens);
+          // 编辑时移除的资料目录单独撤销授权。
+          for (const folderId of removedFolderIds ?? []) await api.projects.change(project.id, "removeFolder", folderId);
           if (!workspaceDialog.project) {
             expandWorkspace(project.id);
+            if (workspaceDialog.select) chooseOwnership({ kind: "project", id: project.id });
             remember(workspace, session);
           }
           setWorkspaceDialog(undefined);
           await refresh();
         }} />}
-      {(workspaceDialog?.kind === "archiveWorkspace" || workspaceDialog?.kind === "deleteWorkspace" || workspaceDialog?.kind === "restoreWorkspace") && <WorkspaceActionDialog
-        title={workspaceDialog.kind === "archiveWorkspace" ? "归档工作区" : workspaceDialog.kind === "restoreWorkspace" ? "恢复工作区" : "删除工作区"}
-        label={workspaceDialog.kind === "archiveWorkspace" ? "归档" : workspaceDialog.kind === "restoreWorkspace" ? "恢复" : "删除"}
+      {(workspaceDialog?.kind === "archiveWorkspace" || workspaceDialog?.kind === "deleteWorkspace") && <WorkspaceActionDialog
+        title={workspaceDialog.kind === "archiveWorkspace" ? "归档分组" : "删除分组"}
+        label={workspaceDialog.kind === "archiveWorkspace" ? "归档" : "删除"}
         description={workspaceDialog.kind === "archiveWorkspace"
-          ? `归档「${workspaceDialog.project.name}」后，可在「已归档」中查看。归档后无法在此工作区执行任务，关联定时工作将暂停。历史任务、源文件和已保存成果会保留。`
-          : workspaceDialog.kind === "restoreWorkspace"
-            ? `恢复「${workspaceDialog.project.name}」后可以继续任务。关联定时工作可在定时工作页重新启用。`
-            : `将从工作区列表移除「${workspaceDialog.project.name}」，保留历史任务、源文件和已保存成果，暂停关联定时工作。`}
+          ? `归档「${workspaceDialog.project.name}」后不会显示在侧栏，可在「设置 → 已归档」中查看和恢复。归档期间无法在该分组执行任务，关联定时工作将暂停；历史任务、源文件和已保存成果会保留。`
+          : `将从分组列表移除「${workspaceDialog.project.name}」，保留历史任务、源文件和已保存成果，暂停关联定时工作。`}
         close={() => setWorkspaceDialog(undefined)} action={async () => {
           const id = workspaceDialog.project.id;
           if (workspaceDialog.kind === "archiveWorkspace") {
             await api.projects.change(id, "archive");
-            setArchivedWorkspacesOpen(true);
-            expandWorkspace(id);
-            setNewProject(value => value === id ? "" : value);
-          } else if (workspaceDialog.kind === "restoreWorkspace") {
-            await api.projects.change(id, "restore");
-            expandWorkspace(id);
+            const current = workspaceTreeRef.current;
+            changeWorkspaceTree({ ...current, expandedWorkspaceIds: current.expandedWorkspaceIds.filter(value => value !== id) });
+            if (newProject === id) chooseOwnership({ kind: "none" });
+            notify("已归档，可在「设置 → 已归档」中查看和恢复");
           } else {
             await api.projects.change(id, "remove");
-            setNewProject(value => value === id ? "" : value);
+            if (newProject === id) chooseOwnership({ kind: "none" });
             const current = workspaceTreeRef.current;
             changeWorkspaceTree({ ...current, expandedWorkspaceIds: current.expandedWorkspaceIds.filter(value => value !== id) });
           }
@@ -4199,49 +4878,21 @@ function App() {
         }}
       />}
       {groupDialog && <WorkspaceActionDialog
-        key={groupDialog.kind === "create" ? "create" : groupDialog.group.id}
-        title={groupDialog.kind === "create" ? "新建分组" : groupDialog.kind === "rename" ? "编辑分组" : "删除分组"}
-        label={groupDialog.kind === "delete" ? "删除" : groupDialog.kind === "rename" ? "保存" : "创建"}
-        inputLabel="分组名称"
-        maxLength={30}
-        initialName={groupDialog.kind === "delete" ? undefined : groupDialog.kind === "rename" ? groupDialog.group.name : ""}
-        description={groupDialog.kind === "delete"
-          ? (groupDeleteCount
-            ? `组内 ${groupDeleteCount} 条记录将回到「最近」，聊天、任务和成果会保留。`
-            : "该分组目前为空。")
-          : undefined}
-        close={() => setGroupDialog(undefined)} action={async name => {
-          if (groupDialog.kind === "create") {
-            const group = await api.groups.create(name);
-            revealGroup(group.id);
-          } else if (groupDialog.kind === "rename") {
-            await api.groups.rename(groupDialog.group.id, name);
-          } else {
-            await api.groups.remove(groupDialog.group.id);
-            if (newGroupId === groupDialog.group.id) setNewGroupId("");
-            const current = groupsTreeRef.current;
-            changeGroupsTree({ ...current, expandedGroupIds: current.expandedGroupIds.filter(value => value !== groupDialog.group.id) });
-          }
+        key={groupDialog.group.id}
+        title="删除分组"
+        label="删除"
+        description={groupDeleteCount
+          ? `组内 ${groupDeleteCount} 条记录将回到「最近」，聊天、任务和成果会保留。`
+          : "该分组目前为空。"}
+        close={() => setGroupDialog(undefined)} action={async () => {
+          await api.groups.remove(groupDialog.group.id);
+          if (newGroupId === groupDialog.group.id) chooseOwnership({ kind: "none" });
+          const current = groupsTreeRef.current;
+          changeGroupsTree({ ...current, expandedGroupIds: current.expandedGroupIds.filter(value => value !== groupDialog.group.id) });
           setGroupDialog(undefined);
           remember(workspace, session);
           await refresh();
         }} />}
-      {groupPickAnchor && <>
-        <div className="group-pick-backdrop" onClick={() => setGroupPickAnchor(null)} />
-        <div className="group-pick" role="menu" aria-label="选择分组" style={groupPickAnchor}>
-          <button type="button" aria-current={!newGroupId ? "true" : undefined}
-            onClick={() => { setNewGroupId(""); setGroupPickAnchor(null); }}>
-            <span className="group-pick-name">未分组</span>
-            {!newGroupId && <span aria-hidden="true">✓</span>}
-          </button>
-          {conversationGroups.map(group => <button type="button" key={group.id}
-            aria-current={newGroupId === group.id ? "true" : undefined}
-            onClick={() => { setNewGroupId(group.id); setGroupPickAnchor(null); }}>
-            <span className="group-pick-name">{group.name}</span>
-            {newGroupId === group.id && <span aria-hidden="true">✓</span>}
-          </button>)}
-        </div>
-      </>}
       {updateOpen && (
         <div
           className="overlay"

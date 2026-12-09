@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { createAgentEngine } from "../packages/agent-engine";
 
 
@@ -17,6 +18,8 @@ test(
     const toolLists: string[][] = [];
     const prompts: string[] = [];
     const captured: Array<{ runId: string; session: string; user: string; assistant: string }> = [];
+    let releaseResponse!: () => void;
+    const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
     const server = createServer(async (request, response) => {
       let raw = "";
       for await (const chunk of request) raw += chunk;
@@ -56,7 +59,12 @@ test(
       });
       emit("content_block_delta", {
         index: 0,
-        delta: { type: "text_delta", text: "这是不读取本地文件的纯问答回答" },
+        delta: { type: "text_delta", text: "这是不读取本地文件的" },
+      });
+      await responseGate;
+      emit("content_block_delta", {
+        index: 0,
+        delta: { type: "text_delta", text: "纯问答回答" },
       });
       emit("content_block_stop", { index: 0 });
       emit("message_delta", {
@@ -136,13 +144,22 @@ test(
       }, { spec, version: "1", kind: "custom" });
       const deadline = setTimeout(() => void engine.cancel(runId), 60000);
       try {
-        await engine.active!.done;
+        const finished = engine.active!.done;
+        try {
+          for (let i = 0; !engine.liveAnswer(runId) && engine.active && i < 1000; i++) await delay(50);
+          assert.equal(engine.liveAnswer(runId), "这是不读取本地文件的");
+          assert.ok(!engine.store.eventsSince([runId], 0).some(event => event.type === "message.delta"));
+        } finally {
+          releaseResponse();
+        }
+        await finished;
       } finally {
         clearTimeout(deadline);
       }
       const snapshot = engine.store.snapshot();
       const run = snapshot.runs.find((item) => item.id === runId);
       assert.equal(run?.status, "completed", run?.result);
+      assert.equal(engine.liveAnswer(runId), undefined);
       assert.equal(run?.mode, "ask");
       assert.ok(prompts.some(prompt => prompt?.includes("用户偏好先给结论")));
       assert.deepEqual(captured, [{

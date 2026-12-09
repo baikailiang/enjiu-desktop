@@ -157,7 +157,7 @@ export function CapabilityDirectory(props: {
   onRealHire: (id: string, hired: boolean) => Promise<unknown>;
   onUseExpert: (id: string, sample?: string) => Promise<void>;
   onUseSkill: (id: string) => void;
-  onSkillPackage: (action: "import" | "import-directory" | "export" | "install" | "disable" | "enable" | "uninstall", id?: string) => Promise<boolean>;
+  onSkillPackage: (action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall", id?: string) => Promise<boolean>;
   market: ExpertMarketList | null;
   marketDetail: ExpertMarketDetail | null;
   marketHasMore: boolean;
@@ -568,7 +568,7 @@ export function CapabilityDirectory(props: {
   };
 
   const runSkillPackage = async (
-    action: "import" | "import-directory" | "export" | "install" | "disable" | "enable" | "uninstall",
+    action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall",
     id?: string,
   ) => {
     if (skillBusy) return false;
@@ -579,7 +579,7 @@ export function CapabilityDirectory(props: {
         const message = action === "uninstall" ? "技能已卸载"
           : action === "disable" ? "技能已停用，包和版本仍保留"
           : action === "install" || action === "enable" ? "技能已启用"
-          : action === "export" ? "技能包已导出"
+          : action === "export" || action === "export-market" ? "技能包已导出"
           : "技能草稿已创建，请在对话中确认安装";
         showToast(message);
         if (action === "uninstall") props.onDetail(null);
@@ -1468,7 +1468,7 @@ function SkillDetail(props: {
   pending: boolean;
   onClose: () => void;
   onUse: () => void;
-  onPackage: (action: "export" | "install" | "disable" | "enable" | "uninstall") => Promise<boolean>;
+  onPackage: (action: "export" | "export-market" | "install" | "disable" | "enable" | "uninstall") => Promise<boolean>;
   onMarketInstall: () => Promise<void>;
   onMarketUninstall: () => Promise<void>;
 }) {
@@ -1532,6 +1532,7 @@ function SkillDetail(props: {
     {!marketSkill && skill?.packageId && (
       <>
         <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export")}>导出技能包</button>
+        <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export-market")}>导出市场 ZIP</button>
         {props.installed && (
           <button type="button" disabled={props.pending} onClick={() => void props.onPackage("disable")}>停用技能</button>
         )}

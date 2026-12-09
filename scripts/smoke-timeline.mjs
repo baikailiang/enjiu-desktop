@@ -30,7 +30,7 @@ experts.enableDraft(reportExpert.id, reportExpert.revision);
 function seed(title, agentId, root, kind, builderDraftId) {
   const workspace = store.workspace(root, kind);
   const first = store.begin({ workspace, agentId, prompt: title, requestId: randomUUID(), builderDraftId,
-    bases: [], mode: kind === "ask" ? "ask" : "do" });
+    bases: [], mode: "ask" });
   store.finish(first.id, "completed", "准备就绪");
   return { workspace, session: first.session };
 }
@@ -118,16 +118,19 @@ try {
   assert.ok(await button("按可行范围继续").evaluate(el => document.activeElement === el));
   await button("按可行范围继续").press("Enter");
   await page.locator(".turn-result").getByText("已按确认范围记录。",{exact:true}).waitFor();
-  assert.equal(await page.locator(".receipt-toggle").filter({hasText:"缺失数据单列"}).count(),1);
+  const answered = page.locator('.task-card[aria-label="补充信息"]').filter({hasText:"已回答"});
+  assert.equal(await answered.getByText("已回答").count(),1);
+  await answered.getByRole("button",{name:"查看详情",exact:true}).click();
+  await answered.getByText("缺失数据单列").waitFor();
   await recent("报价核对验证"); await follow("核对报价并导出 Word");
   const currentTurn = card().locator("xpath=ancestor::*[@data-run-id][1]");
   await card().getByText("预览报告内容").click();
-  assert.match(await card().locator("pre").innerText(),/三份报价/);
+  await card().getByText("三份报价的核对结果。",{exact:true}).waitFor();
   const displayed = await currentTurn.locator(".task-progress, [data-awaiting=true]").allTextContents();
   assert.equal(displayed.length,3);
   assert.match(displayed[0],/我会逐份核对/);
   assert.match(displayed[1],/三份报价的交期已核对/);
-  assert.match(displayed[2],/生成这份 Word 报告/);
+  assert.match(displayed[2],/生成「供应商交期核对」/);
   assert.doesNotMatch(await currentTurn.innerText(),/过程说明|生成\s*Word\s*成果|编辑了文件|运行了命令/);
   if (process.env.STEPLUME_TIMELINE_SCREENSHOT)
     await currentTurn.screenshot({path:process.env.STEPLUME_TIMELINE_SCREENSHOT});
@@ -145,7 +148,8 @@ try {
   assert.equal(events.filter(event=>event.type === "tool.finished").length,5);
   const target=join(profile,"交期核对.docx");
   await app.evaluate(({dialog},filePath)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath});},target);
-  await button("另存为").click();
+  await finishedTurn.getByRole("button",{name:"更多操作"}).click();
+  await page.getByRole("menuitem",{name:"另存为",exact:true}).click();
   let zip;
   for (let attempt=0; attempt<50 && !zip; attempt++) {
     try { zip=await JSZip.loadAsync(await readFile(target)); }
@@ -161,7 +165,10 @@ try {
   assert.equal(await page.locator(".task-card[data-awaiting=true]").count(),0);
   assert.equal(await page.locator(".task-output").count(),1);
   assert.deepEqual(await page.locator(".task-progress").allTextContents(),displayed.slice(0,2));
-  assert.equal(await page.locator(".receipt-toggle").filter({hasText:"已拒绝"}).count(),1);
+  const rejected = page.locator('.task-card[aria-label="操作审批"]').filter({hasText:"已拒绝"});
+  assert.equal(await rejected.getByText("已拒绝").count(),1);
+  await rejected.getByRole("button",{name:"预览报告内容"}).click();
+  await rejected.getByText("待批准。",{exact:true}).waitFor();
   assert.equal(index,actions.length);
   console.log("阶段正文顺序、审批、Word 导出、拒绝后的结果和重启回放通过");
 } finally {

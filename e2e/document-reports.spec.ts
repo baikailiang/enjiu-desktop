@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
 import JSZip from "jszip";
 import { ProjectStorage } from "../packages/agent-engine/projects";
 import { Store } from "../packages/agent-engine/store";
+import { readPdfPages } from "../packages/agent-engine/materials";
+import { wordReport } from "../packages/agent-engine/office";
 
-test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务读取使用正式入口", async () => {
+test("生成 PDF、PPTX 和 Word，验证保存、同页预览与跨任务读取", async () => {
   test.setTimeout(160_000);
   const root = await mkdtemp(join(tmpdir(), "steplume-doc-reports-"));
   const profile = join(root, "profile");
@@ -29,6 +31,32 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
   }
   const session = seed("文件产出验收");
   const readingSession = seed("独立文件引用验收");
+  const legacy = store.begin({ workspace, prompt: "旧 Word 报告验收", requestId: randomUUID(), bases: [], mode: "ask" },
+    undefined, undefined, undefined, id => projects.bind(id));
+  const legacyId = randomUUID();
+  const oldBody = JSON.stringify({ title: "《红楼梦》导读", sections: [
+    { title: "作品简介", paragraphs: ["以贾府的兴衰为背景。"], bullets: ["主要人物"] },
+  ] }) + "\n\n## 规则依据\n旧报告附注";
+  store.log(legacy.id, "interaction.approval", "保存Word 报告？\n\n" + oldBody, "legacy-approval", "legacy-call");
+  store.log(legacy.id, "interaction.closed", "已允许本次操作", "legacy-approval", "legacy-call");
+  store.log(legacy.id, "interaction.approval", "是否发送附件？", "denied-approval");
+  store.log(legacy.id, "interaction.closed", "已拒绝", "denied-approval");
+  store.log(legacy.id, "interaction.approval", "是否读取补充资料？", "expired-approval");
+  store.log(legacy.id, "interaction.closed", "等待超时", "expired-approval");
+  store.log(legacy.id, "interaction.expert-options", JSON.stringify({ question: "要补充什么？", options: ["作品背景"] }), "answered-question");
+  store.log(legacy.id, "interaction.closed", "已回答 · 作品背景 · 主要人物", "answered-question");
+  store.log(legacy.id, "interaction.expert-scope", JSON.stringify({ coverage: "partial", assessment: [
+    { requirement: "生成 Word 导读", status: "supported", detail: "可以整理正文并保存。" },
+  ] }), "confirmed-scope");
+  store.log(legacy.id, "interaction.closed", "已确认可行范围", "confirmed-scope");
+  store.db.prepare("INSERT INTO artifacts(id,run,content,format) VALUES (?,?,?,'docx')").run(legacyId, legacy.id, oldBody);
+  projects.record(legacyId, "Word 报告", "docx");
+  store.db.prepare("UPDATE artifact_files SET name=? WHERE id=?").run(`Word 报告-${legacyId}.docx`, legacyId);
+  store.log(legacy.id, "artifact.created", "Word 报告", legacyId, "legacy-call");
+  const legacyPath = await projects.publish(legacyId);
+  const legacyFile = await wordReport(oldBody);
+  await writeFile(legacyPath, legacyFile);
+  store.finish(legacy.id, "completed", "旧报告已生成。");
   store.db.close();
 
   const phrase = "桌面端文本回读验收";
@@ -49,6 +77,8 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     ],
   };
   let step = 0, pdfId = "";
+  let releaseFinalReply!: () => void;
+  const finalReplyGate = new Promise<void>(resolve => { releaseFinalReply = resolve; });
   const requests: string[] = [];
   const endpoint = createServer(async (request, response) => {
     let body = "";
@@ -56,11 +86,16 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     if (!body) { response.writeHead(404).end(); return; }
     requests.push(body);
     const { model } = JSON.parse(body);
+    const lastArtifact = [...body.matchAll(/artifact:([a-f0-9-]{36})/g)].at(-1)?.[1];
     const actions: Array<{ name: string; input: object } | string> = [
       { name: "create_pdf_report", input: { content: JSON.stringify({ ...pdfReport, title: "拒绝样本" }) } },
       { name: "create_pdf_report", input: { content: JSON.stringify(pdfReport) } },
       { name: "create_pptx_report", input: { content: JSON.stringify(deck) } },
-      "两个文件已交付。",
+      { name: "create_word_report", input: { content: "# Word 报告\n没有主题的样例。" } },
+      { name: "create_word_report", input: { content: JSON.stringify({ title: "采购说明", sections: [
+        { title: "交付情况", paragraphs: ["Word 正文已经排版。"], bullets: ["核对交期"] },
+      ] }) } },
+      `三个文件已交付。\n\n[采购说明.docx](artifact:${lastArtifact})`,
       { name: "read_text", input: { path: "file:library:artifact:" + pdfId, page: "1" } },
       "新任务已读回 PDF 文本。",
     ];
@@ -73,8 +108,15 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
       content: [], stop_reason: null, usage: { input_tokens: 8, output_tokens: 0 } } });
     emit("content_block_start", { index: 0, content_block: tool
       ? { type: "tool_use", id: randomUUID(), name: action.name, input: {} } : { type: "text", text: "" } });
-    emit("content_block_delta", { index: 0, delta: tool
-      ? { type: "input_json_delta", partial_json: JSON.stringify(action.input) } : { type: "text_delta", text: action } });
+    if (!tool && action.startsWith("三个文件已交付。")) {
+      const first = "三个文件已交付。";
+      emit("content_block_delta", { index: 0, delta: { type: "text_delta", text: first } });
+      await finalReplyGate;
+      emit("content_block_delta", { index: 0, delta: { type: "text_delta", text: action.slice(first.length) } });
+    } else {
+      emit("content_block_delta", { index: 0, delta: tool
+        ? { type: "input_json_delta", partial_json: JSON.stringify(action.input) } : { type: "text_delta", text: action } });
+    }
     emit("content_block_stop", { index: 0 });
     emit("message_delta", { delta: { stop_reason: tool ? "tool_use" : "end_turn" }, usage: { output_tokens: 10 } });
     emit("message_stop", {});
@@ -105,13 +147,52 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     await page.evaluate(() => window.desk.configure({
       provider: "deepseek-official", model: "deepseek-v4-flash", apiKey: "fixture", enterprise: "", token: "",
     }));
+    await page.locator(".recent-list").getByRole("button", { name: "旧 Word 报告验收", exact: true }).click();
+    const legacyCard = page.locator('[data-interaction-id="legacy-approval"]');
+    await expect(legacyCard.getByRole("heading", { name: "生成「《红楼梦》导读」？" })).toBeVisible();
+    await expect(legacyCard.getByText("已允许本次操作")).toHaveCount(1);
+    await legacyCard.getByRole("button", { name: "预览报告内容" }).click();
+    await expect(legacyCard.getByRole("heading", { name: "作品简介" })).toBeVisible();
+    await expect(legacyCard.getByText("已允许本次操作")).toHaveCount(1);
+    await expect(legacyCard).not.toContainText('"sections"');
+    await legacyCard.getByRole("button", { name: "收起预览" }).click();
+    await expect(legacyCard.getByRole("heading", { name: "作品简介" })).toHaveCount(0);
+    for (const [id, status] of [["denied-approval", "已拒绝"], ["expired-approval", "等待超时"]]) {
+      const card = page.locator(`[data-interaction-id="${id}"]`);
+      await expect(card.getByText(status)).toHaveCount(1);
+      await expect(card.getByRole("button")).toHaveCount(0);
+    }
+    const question = page.locator('[data-interaction-id="answered-question"]');
+    await expect(question.getByText("已回答")).toHaveCount(1);
+    await question.getByRole("button", { name: "查看详情" }).click();
+    await expect(question.getByText("作品背景 · 主要人物", { exact: false })).toBeVisible();
+    const scope = page.locator('[data-interaction-id="confirmed-scope"]');
+    await expect(scope.getByText("已确认可行范围")).toHaveCount(1);
+    await scope.getByRole("button", { name: "查看详情" }).click();
+    await expect(scope.getByText("可以整理正文并保存。")).toBeVisible();
+    await page.locator(".task-output").getByRole("button", { name: "《红楼梦》导读", exact: true }).click();
+    const legacyPanel = page.getByRole("complementary", { name: "预览 《红楼梦》导读" });
+    await expect(legacyPanel.getByText("《红楼梦》导读.docx", { exact: true })).toBeVisible();
+    await expect(legacyPanel.getByText("以贾府的兴衰为背景。", { exact: true })).toBeVisible();
+    const legacyExport = join(root, "旧报告副本.docx");
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async (_window, options) => {
+        if (options?.defaultPath !== "《红楼梦》导读.docx") throw Error("历史 Word 的默认文件名未恢复");
+        return { canceled: false, filePath };
+      };
+    }, legacyExport);
+    await page.evaluate(id => window.desk.exportReport(id), legacyId);
+    const exportedLegacy = await (await JSZip.loadAsync(await readFile(legacyExport))).file("word/document.xml")!.async("string");
+    expect(exportedLegacy).toContain("以贾府的兴衰为背景。");
+    expect(exportedLegacy).not.toContain("&quot;sections&quot;");
+    expect((await readFile(legacyPath)).equals(legacyFile)).toBe(true);
     const openSession = () => page.locator(".recent-list").getByRole("button", { name: "文件产出验收", exact: true }).click();
     await openSession();
     const input = page.getByRole("textbox", { name: "继续任务" });
-    await input.fill("请生成 PDF 和 PowerPoint 文件");
-    await expect(input).toHaveText("请生成 PDF 和 PowerPoint 文件");
+    await input.fill("请生成 PDF、PowerPoint 和 Word 文件");
+    await expect(input).toHaveText("请生成 PDF、PowerPoint 和 Word 文件");
     await input.press("Enter");
-    const taskRun = () => page.evaluate(async () => (await window.desk.state()).runs.find(run => run.prompt === "请生成 PDF 和 PowerPoint 文件"));
+    const taskRun = () => page.evaluate(async () => (await window.desk.state()).runs.find(run => run.prompt === "请生成 PDF、PowerPoint 和 Word 文件"));
     await expect.poll(async () => (await taskRun())?.status, { timeout: 55_000 }).toMatch(/^(waiting|failed)$/);
     const firstState = await taskRun();
     expect(firstState?.status, firstState?.result).toBe("waiting");
@@ -124,30 +205,63 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     await approval.getByRole("button", { name: "允许本次生成" }).click();
     const pptxApproval = approval.filter({ hasText: "生成这份 PowerPoint 演示文稿" });
     await pptxApproval.getByRole("button", { name: "允许本次生成" }).click();
-    await expect(page.locator(".turn-result").getByText("两个文件已交付。", { exact: true })).toBeVisible();
-    await expect(page.locator(".task-output")).toHaveCount(2);
-    await expect(page.locator(".task-output-state").filter({ hasText: "已保存" })).toHaveCount(2);
+    const wordApproval = approval.filter({ hasText: "生成「采购说明」？" });
+    await wordApproval.getByText("预览报告内容").click();
+    await expect(wordApproval.getByRole("heading", { name: "交付情况" })).toBeVisible();
+    await expect(wordApproval).not.toContainText('"sections"');
+    await wordApproval.getByRole("button", { name: "允许本次生成" }).click();
+    await expect(page.locator("[data-live-answer]")).toHaveText("三个文件已交付。");
+    await expect(page.locator(".turn-result").getByText("三个文件已交付。", { exact: true })).toHaveCount(0);
+    releaseFinalReply();
+    await expect.poll(async () => (await taskRun())?.status, { timeout: 30_000 }).toMatch(/^(completed|failed|interrupted)$/);
+    const finalState = await taskRun();
+    expect(finalState?.status, finalState?.result).toBe("completed");
+    await expect(page.locator(".turn-result").getByText("三个文件已交付。", { exact: true })).toBeVisible();
+    await expect(page.locator("[data-live-answer]")).toHaveCount(0);
+    await expect(page.locator(".task-output")).toHaveCount(3);
 
-    const products = await page.evaluate(async () => (await window.desk.state()).events.filter(event => event.type === "artifact.created"));
+    const content = page.locator(".shell-content");
+    const width = (await content.boundingBox())!.width;
+    await input.fill("保留这份输入草稿");
+    await page.locator(".turn-result").getByRole("button", { name: "采购说明.docx" }).click();
+    const panel = page.getByRole("complementary", { name: "预览 采购说明" });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText("Word 正文已经排版。", { exact: true })).toBeVisible();
+    expect((await content.boundingBox())!.width).toBeLessThan(width);
+    await expect(input).toHaveText("保留这份输入草稿");
+    await panel.getByRole("button", { name: "关闭预览" }).click();
+    await expect(panel).toHaveCount(0);
+    expect((await content.boundingBox())!.width).toBe(width);
+    await page.locator(".task-output").getByRole("button", { name: "采购说明", exact: true }).click();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+
+    const products = await page.evaluate(async runId => (await window.desk.state()).events.filter(event => event.run === runId && event.type === "artifact.created"), finalState!.id);
     pdfId = products.find(event => event.text === "PDF 报告")!.ref;
     const pptxId = products.find(event => event.text === "PowerPoint 演示文稿")!.ref;
+    const wordId = products.find(event => event.text === "Word 报告")!.ref;
     const pdfRef = "library:artifact:" + pdfId;
-    const preview = await page.evaluate(ref => window.desk.library.preview(ref), pdfRef);
-    expect(preview.kind).toBe("pdf");
-    if (preview.kind !== "pdf") throw Error("资料库未能预览生成的 PDF");
-    expect(preview.pageCount).toBeGreaterThan(1);
-    expect(preview.pages?.[0].text).toContain(phrase);
-    expect(preview.pages?.[1].text).toContain("供应商");
-    expect(preview.pages?.map(item => item.text).join(" ")).toContain("样本供应商 72");
+    const previewBytes = await page.evaluate(async ref => Array.from((await window.desk.library.bytes(ref)).buffer), pdfRef);
     const chapterTitles = await page.evaluate(() => window.desk.library.list({ source: "artifacts" }));
     expect(chapterTitles.entries.map(item => item.ref)).toEqual(expect.arrayContaining([pdfRef, "library:artifact:" + pptxId]));
 
     const reopened = new Store(database);
     const storage = new ProjectStorage(reopened.db, root, profile);
-    const pdf = await readFile(storage.savedArtifactPath(pdfId));
+    const pdfPath = storage.savedArtifactPath(pdfId);
+    const pdf = await readFile(pdfPath);
     const pptx = await readFile(storage.savedArtifactPath(pptxId));
+    const wordPath = storage.savedArtifactPath(wordId);
+    const word = await readFile(wordPath);
+    expect(basename(wordPath)).toBe("采购说明.docx");
     reopened.db.close();
     expect(String(pdf.subarray(0, 5))).toBe("%PDF-");
+    expect(Buffer.from(previewBytes).equals(pdf)).toBe(true);
+    const preview = await readPdfPages(dirname(pdfPath), basename(pdfPath));
+    expect(preview.pageCount).toBeGreaterThan(1);
+    expect(preview.pages[0].text).toContain(phrase);
+    expect(preview.pages[1].text).toContain("供应商");
+    expect(preview.pages.map(item => item.text).join(" ")).toContain("样本供应商 72");
     const zip = await JSZip.loadAsync(pptx);
     const slides = await Promise.all(Object.values(zip.files)
       .filter(file => /^ppt\/slides\/slide\d+\.xml$/.test(file.name)).map(file => file.async("string")));
@@ -155,6 +269,9 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     expect(slides.join("")).toContain("<a:t>采购汇报演示</a:t>");
     expect(slides.join("")).toContain("<a:tbl>");
     expect(slides.join("")).toContain("供应商 30");
+    const wordXml = await (await JSZip.loadAsync(word)).file("word/document.xml")!.async("string");
+    expect(wordXml).toContain("Word 正文已经排版。");
+    expect(wordXml).not.toContain("&quot;sections&quot;");
     if (process.env.STEPLUME_REPORT_QA_DIR) {
       const folder = process.env.STEPLUME_REPORT_QA_DIR;
       await mkdir(folder, { recursive: true });
@@ -184,9 +301,10 @@ test("生成中文文本 PDF 和可编辑 PPTX，保存、另存为与跨任务�
     app = await launch();
     page = await app.firstWindow();
     await openSession();
-    await expect(page.locator(".task-output-state").filter({ hasText: "已保存" })).toHaveCount(2);
-    expect(step).toBe(6);
+    await expect(page.locator(".task-output").getByRole("button", { name: "采购说明", exact: true })).toBeVisible();
+    expect(step).toBe(8);
   } finally {
+    releaseFinalReply();
     await app?.close().catch(() => undefined);
     endpoint.closeAllConnections();
     await new Promise<void>(done => endpoint.close(() => done()));

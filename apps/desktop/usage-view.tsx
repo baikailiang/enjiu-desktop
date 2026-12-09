@@ -10,6 +10,12 @@ import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedbac
 import { SettingsRow, SettingsSection } from "./settings-ui";
 
 const integer = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(value || 0);
+/** 图表内用的紧凑数字：上万时折成「万」，避免长数字撑破版面。 */
+const compact = (value: number) => {
+  const n = value || 0;
+  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, "") + " 万";
+  return integer(n);
+};
 const dateTime = (at: number) => {
   if (!at) return "—";
   try {
@@ -77,6 +83,99 @@ function ModelRow({ item, index }: { item: UsageByModel; index: number }) {
   );
 }
 
+/** 图表视图：环形占比图 + 图例。扇区颜色与列表色点一致。 */
+function DonutChart({ items, total }: { items: UsageByModel[]; total: number }) {
+  const circumference = 2 * Math.PI * 60;
+  let consumed = 0;
+  return (
+    <div className="usage-chart-top">
+      <svg className="usage-donut" viewBox="0 0 168 168" role="img" aria-label="各模型 Token 占比环形图">
+        <g transform="rotate(-90 84 84)" fill="none" strokeWidth="21">
+          {items.map((item, index) => {
+            const ratio = total > 0 ? item.totalTokens / total : 0;
+            const length = ratio * circumference;
+            const offset = -consumed;
+            consumed += length;
+            return (
+              <circle
+                key={item.provider + "\u0000" + item.model}
+                cx="84"
+                cy="84"
+                r="60"
+                stroke={modelColor(index)}
+                strokeDasharray={`${length} ${circumference}`}
+                strokeDashoffset={offset}
+              />
+            );
+          })}
+        </g>
+        <text x="84" y="77" textAnchor="middle" className="usage-donut-label">总 Token</text>
+        <text x="84" y="97" textAnchor="middle" className="usage-donut-value">{compact(total)}</text>
+      </svg>
+      <div className="usage-donut-legend">
+        {items.map((item, index) => {
+          const share = total > 0 ? (item.totalTokens / total) * 100 : 0;
+          return (
+            <div className="usage-legend-item" key={item.provider + "\u0000" + item.model}>
+              <span className="usage-legend-dot" style={{ background: modelColor(index) }} />
+              <span className="usage-legend-name" title={modelName(item.provider, item.model)}>
+                {modelName(item.provider, item.model)}
+              </span>
+              <span className="usage-legend-share">{share >= 10 ? share.toFixed(0) : share.toFixed(1)}%</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** 图表视图：每个模型的 Token 构成堆叠条。四类用同一色相的不同透明度区分，越浅表示占比越小。 */
+const STACK_PARTS = [
+  { label: "输入", opacity: 1 },
+  { label: "输出", opacity: 0.75 },
+  { label: "缓存读", opacity: 0.5 },
+  { label: "缓存写", opacity: 0.32 },
+] as const;
+
+function StackedBars({ items }: { items: UsageByModel[] }) {
+  return (
+    <div className="usage-stack">
+      {items.map((item, index) => {
+        const color = modelColor(index);
+        const total = item.totalTokens > 0 ? item.totalTokens : 1;
+        const values: Record<string, number> = {
+          输入: item.inputTokens,
+          输出: item.outputTokens,
+          缓存读: item.cacheRead,
+          缓存写: item.cacheWrite,
+        };
+        const parts = STACK_PARTS
+          .map(part => ({ ...part, value: values[part.label] || 0 }))
+          .filter(part => part.value > 0);
+        return (
+          <div className="usage-stack-row" key={item.provider + "\u0000" + item.model}>
+            <span className="usage-stack-name" title={modelName(item.provider, item.model)}>
+              {item.model || item.provider || "未知模型"}
+            </span>
+            <span className="usage-stack-track">
+              {parts.map(part => (
+                <span
+                  key={part.label}
+                  className="usage-stack-seg"
+                  style={{ width: (part.value / total) * 100 + "%", background: color, opacity: part.opacity }}
+                  title={`${part.label} ${integer(part.value)}`}
+                />
+              ))}
+            </span>
+            <span className="usage-stack-total">{compact(item.totalTokens)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function EntryRow({ item }: { item: UsageEntry }) {
   return (
     <div className="usage-entry">
@@ -102,6 +201,7 @@ export function UsageView() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [clearConfirmation, setClearConfirmation] = useState(false);
+  const [byModelView, setByModelView] = useState<"list" | "chart">("chart");
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -183,10 +283,44 @@ export function UsageView() {
         <TotalsPanel totals={summary.totals} />
       </SettingsSection>
 
-      <SettingsSection title="按模型" description="按服务商与模型拆分">
-        {summary.byModel.length ? summary.byModel.map((item, index) => (
-          <ModelRow key={item.provider + "\u0000" + item.model} item={item} index={index} />
-        )) : <EmptyState>暂无用量。运行任务后这里会显示各模型的 Token 消耗。</EmptyState>}
+      <SettingsSection
+        title="按模型"
+        description="按服务商与模型拆分"
+        actions={
+          summary.byModel.length ? (
+            <div className="usage-view-toggle" role="group" aria-label="按模型展示方式">
+              <button
+                type="button"
+                className={byModelView === "list" ? "on" : ""}
+                aria-pressed={byModelView === "list"}
+                onClick={() => setByModelView("list")}
+              >
+                列表
+              </button>
+              <button
+                type="button"
+                className={byModelView === "chart" ? "on" : ""}
+                aria-pressed={byModelView === "chart"}
+                onClick={() => setByModelView("chart")}
+              >
+                图表
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {!summary.byModel.length ? (
+          <EmptyState>暂无用量。运行任务后这里会显示各模型的 Token 消耗。</EmptyState>
+        ) : byModelView === "chart" ? (
+          <div className="usage-chart">
+            <DonutChart items={summary.byModel} total={summary.totals.totalTokens} />
+            <StackedBars items={summary.byModel} />
+          </div>
+        ) : (
+          summary.byModel.map((item, index) => (
+            <ModelRow key={item.provider + "\u0000" + item.model} item={item} index={index} />
+          ))
+        )}
       </SettingsSection>
 
       <SettingsSection

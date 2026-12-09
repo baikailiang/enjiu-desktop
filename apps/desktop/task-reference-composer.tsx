@@ -114,14 +114,10 @@ export function TaskReferenceControl({ draft, disabled, openArtifact }: {
   disabled: boolean;
   openArtifact: (id: string) => void;
 }) {
-  const { panel, selected } = draft;
-  if (!selected && !panel) return null;
+  const { panel } = draft;
+  if (!panel) return null;
   return <div className="task-references">
-    {selected && <div className="task-reference-chip" aria-live="polite" title={selected.taskTitle}>
-      <span>引用 {selected.kind === "reply" ? `${selected.taskTitle}的答复` : selected.title}</span>
-      <button type="button" disabled={disabled} aria-label="移除任务引用" onClick={draft.remove}>×</button>
-    </div>}
-    {panel && <section className="task-reference-panel" aria-label="选择任务引用" onKeyDown={(event) => {
+    <section className="task-reference-panel" aria-label="选择任务引用" onKeyDown={(event) => {
       if (event.key === "Escape") { event.stopPropagation(); draft.close(); }
     }}>
       <header><strong>{panel.message ? "这句话指哪一个？" : "引用历史任务或产物"}</strong>
@@ -148,6 +144,6 @@ export function TaskReferenceControl({ draft, disabled, openArtifact }: {
         {panel.message && panel.candidates?.length === 0 && !panel.pendingTasks?.length &&
           <button type="button" onClick={draft.continueWithoutReference}>不引用，继续编辑</button>}
       </footer>
-    </section>}
+    </section>
   </div>;
 }

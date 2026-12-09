@@ -7,6 +7,7 @@ import { renderConnectorHeaders, type ConnectorPlugin } from "../../packages/con
 
 export interface ConnectorTool {
   name: string;
+  title?: string;
   readOnly?: boolean;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -75,6 +76,7 @@ export async function connectConnectorMcp(options: {
     signal?.throwIfAborted();
     const tools: ConnectorTool[] = listed.tools.slice(0, 100).map((tool: Tool) => ({
       name: tool.name,
+      title: (tool.title ?? tool.annotations?.title)?.trim().slice(0, 160),
       readOnly: tool.annotations?.readOnlyHint === true,
       description: (tool.description ?? "").slice(0, 4000),
       inputSchema:

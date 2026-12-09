@@ -6,6 +6,7 @@ import {
   type ConnectorPlugin,
 } from "../../packages/connector-plugins";
 import { connectConnectorMcp, type ConnectorTool } from "./connector-mcp";
+import { isConnectorToolIdentity } from "../../packages/contracts/security";
 
 export interface ConnectorRunSelection {
   slug: string;
@@ -23,14 +24,14 @@ export interface PreparedConnectorTool extends ConnectorTool {
 
 export interface PreparedConnectorRun {
   tools: PreparedConnectorTool[];
-  call: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>;
+  call: (name: string, args: Record<string, unknown>, signal?: AbortSignal, beforeCall?: () => Promise<void>) => Promise<string>;
   status: () => Array<{ slug: string; name: string; status: string }>;
   close: () => Promise<void>;
 }
 
 const CONNECTOR_TOKEN_TTL = 60_000;
 
-function toolName(slug: string, tool: string) {
+export function connectorToolAlias(slug: string, tool: string) {
   const base = ("connector_" + slug + "_" + tool)
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, "_")
@@ -45,8 +46,10 @@ export function createConnectorRuntime(options: {
   market: ConnectorMarketService;
   vault: () => ConnectorVault;
   siteAllowed?: (hostname: string) => boolean;
+  cacheOwner?: () => string;
 }) {
   const refreshing = new Map<string, Promise<string>>();
+  const discovered = new Map<string, Map<string, { version: string; tools: Array<Pick<ConnectorTool, "name" | "title" | "description">> }>>();
   async function tokenFor(slug: string) {
     const plugin = options.installer.get(slug);
     if (!plugin?.enabled) throw Error("连接器未安装或已停用：" + slug);
@@ -73,6 +76,7 @@ export function createConnectorRuntime(options: {
   }
 
   async function prepareRun(selections: ConnectorRunSelection[], scheduled = false, signal?: AbortSignal): Promise<PreparedConnectorRun> {
+    const owner = options.cacheOwner?.() ?? "";
     const unique = new Map<string, ConnectorRunSelection>();
     for (const selection of selections) {
       if (!selection || typeof selection.slug !== "string" || !/^[a-z][a-z0-9-]{2,48}$/.test(selection.slug)) throw Error("连接器选择无效");
@@ -125,6 +129,14 @@ export function createConnectorRuntime(options: {
           siteAllowed: options.siteAllowed,
         });
         connections.push({ slug, close: connection.close });
+        if (owner === (options.cacheOwner?.() ?? "")) {
+          const cache = discovered.get(owner) ?? new Map();
+          discovered.set(owner, cache);
+          cache.set(slug, { version: installed.version, tools: connection.tools
+            .filter(tool => isConnectorToolIdentity({ connectorSlug: slug, toolName: tool.name }) &&
+              (!plugin.allowedTools || plugin.allowedTools.includes(tool.name)))
+            .map(({ name, title, description }) => ({ name, title, description })) });
+        }
         const available = new Map(connection.tools.map((tool) => [tool.name, tool]));
         const requestedTools = selection.tools?.length
           ? selection.tools
@@ -137,8 +149,12 @@ export function createConnectorRuntime(options: {
             throw Error(
               "连接器工具不存在：" + plugin.displayName + " / " + requested,
             );
-          let name = toolName(slug, tool.name);
-          if (byTool.has(name)) name = (name + "_" + byTool.size).slice(0, 64);
+          const base = connectorToolAlias(slug, tool.name);
+          let name = base;
+          for (let index = byTool.size; byTool.has(name); index++) {
+            const suffix = "_" + index;
+            name = base.slice(0, 64 - suffix.length) + suffix;
+          }
           byTool.set(name, { slug, tool: tool.name, version: installed.version });
           tools.push({
             name,
@@ -154,7 +170,7 @@ export function createConnectorRuntime(options: {
       }
       return {
         tools,
-        async call(name, args, signal) {
+        async call(name, args, signal, beforeCall) {
           const target = byTool.get(name);
           if (!target) throw Error("本轮未授权连接器工具：" + name);
           const connection = connections.find((item) => item.slug === target.slug);
@@ -184,6 +200,8 @@ export function createConnectorRuntime(options: {
           try {
             if (scheduled && !fresh.tools.some(tool => tool.name === target.tool && tool.readOnly))
               throw Error("连接器只读权限已变化：" + target.tool);
+            await beforeCall?.();
+            signal?.throwIfAborted();
             return await fresh.call(target.tool, args, signal);
           } finally {
             await fresh.close();
@@ -261,6 +279,10 @@ export function createConnectorRuntime(options: {
       if (!token?.token) return "未连接";
       if (token.expiresAt && token.expiresAt <= Date.now()) return "需重新授权";
       return "已连接";
+    },
+    discoveredTools(slug: string, version: string) {
+      const cached = discovered.get(options.cacheOwner?.() ?? "")?.get(slug);
+      return cached?.version === version ? cached.tools : [];
     },
     prepareRun,
   };

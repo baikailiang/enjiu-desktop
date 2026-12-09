@@ -1,3 +1,5 @@
+.task-work-rows{padding-inline-start:20px;margin:10px 0;max-height:22rem;overflow:auto}
+.task-work-rows li+li{margin-top:8px}
 .task-card,.task-output,.task-status{max-width:660px;margin:12px 0;color:#293337}
 .task-progress{margin:12px 0 16px}
 .task-execution-status{margin:12px 0;font-size:var(--fs-note);line-height:var(--lh-note)}
@@ -178,3 +180,100 @@
 .task-team-progress { margin-block: 8px; }
 .task-team-progress > summary { cursor: pointer; }
 .task-team-progress ul { margin: 6px 0; padding-inline-start: 24px; }
+
+/* 产物行：标题可点击预览，操作收进右侧「⋯」菜单 */
+.task-output .task-output-name {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: var(--fw-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.task-output .task-output-name:hover {
+  text-decoration: underline;
+}
+.task-output > .task-output-more {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+}
+.task-output .task-output-more-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: var(--fw-regular);
+  line-height: 1;
+}
+.task-output .task-output-more-btn:hover,
+.task-output .task-output-more-btn[aria-expanded="true"] {
+  background: var(--line);
+  color: var(--ink);
+}
+.task-output-menu {
+  z-index: 60;
+  display: grid;
+  min-width: 184px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.task-output-menu button {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-regular);
+  text-align: left;
+}
+.task-output-menu button:hover:not(:disabled) {
+  background: var(--line);
+}
+.task-output-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* 产物行：标题块占据剩余宽度，把「⋯」推到最右侧 */
+.task-output .task-output-main {
+  flex: 1;
+  min-width: 0;
+}
+.reply-artifact-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--blue, #1764c0);
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* 待处理事项：截止提示、超时后的继续入口与定位高亮 */
+.task-deadline{margin:2px 0 0;font-size:var(--fs-note);line-height:var(--lh-note);color:#5d6f68}
+.task-recovery{margin:10px 0 0;padding:10px 0 0;border-top:1px dashed #dfe6e2}
+.task-recovery-note{margin:0 0 8px;font-size:var(--fs-note);line-height:var(--lh-note);color:#6a5a3a}
+.task-recovery .task-actions{margin-top:8px}
+.task-card.interaction-flash{animation:interaction-flash 1.6s ease-out}
+@keyframes interaction-flash{
+  0%{box-shadow:0 0 0 3px #9dc7b4;border-color:#5d9a7d}
+  100%{box-shadow:0 0 0 0 transparent}
+}

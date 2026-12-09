@@ -111,25 +111,23 @@ export function composeWordTemplate(template: string, content: string) {
 }
 
 export function wordReport(content: string) {
+  let inCode = false;
+  const paragraphs = content.split(/\r?\n/).flatMap(line => {
+    if ((!inCode && /^\s*```/.test(line)) || (inCode && /^\s*```\s*$/.test(line))) {
+      inCode = !inCode;
+      return [];
+    }
+    const heading = inCode ? null : /^(#{1,3})\s+(.+)/.exec(line);
+    const bullet = inCode ? null : /^\s*[-*+]\s+(.+)/.exec(line);
+    return new Paragraph({
+      heading: heading ? [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3][heading[1].length - 1] : undefined,
+      bullet: bullet ? { level: 0 } : undefined,
+      children: [new TextRun({ text: heading?.[2] ?? bullet?.[1] ?? line, font: inCode ? "Consolas" : undefined })],
+    });
+  });
   return Packer.toBuffer(
     new Document({
-      sections: [
-        {
-          children: content.split(/\r?\n/).map((line) => {
-            const heading = /^(#{1,3})\s+(.+)/.exec(line);
-            return new Paragraph({
-              heading: heading
-                ? [
-                    HeadingLevel.HEADING_1,
-                    HeadingLevel.HEADING_2,
-                    HeadingLevel.HEADING_3,
-                  ][heading[1].length - 1]
-                : undefined,
-              children: [new TextRun(heading ? heading[2] : line)],
-            });
-          }),
-        },
-      ],
+      sections: [{ children: paragraphs }],
     }),
   );
 }

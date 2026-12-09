@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import brand from "../../brand.config.json";
+import brand from "../../brand.config.json" with { type: "json" };
 import {
   accessSync,
   constants,
@@ -22,7 +22,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { projectColors, projectIcons, type Project, type ProjectArtifact, type ProjectDetails } from "../contracts/projects";
 import { wordReport } from "./office";
 import { buildPptxReport } from "./pptx";
-import { parsePdfReport, parsePptxReport, type PdfReport } from "./report-spec";
+import { parsePdfReport, parsePptxReport, reportHeading, specificReportTitle, storedReportBody, type PdfReport } from "./report-spec";
 
 function inside(root: string, path: string) {
   const rel = relative(root, path);
@@ -86,6 +86,7 @@ export class ProjectStorage {
     const columns = new Set(db.prepare("PRAGMA table_info(projects)").all().map(row => row.name));
     if (!columns.has("icon")) db.exec("ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
     if (!columns.has("color")) db.exec("ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '#49856b'");
+    if (!columns.has("pinnedAt")) db.exec("ALTER TABLE projects ADD COLUMN pinnedAt INTEGER NOT NULL DEFAULT 0");
   }
   list(): Project[] {
     const folders = this.db
@@ -100,6 +101,7 @@ export class ProjectStorage {
         root: String(row.root),
         status: row.status as Project["status"],
         updated: Number(row.updated),
+        ...(Number(row.pinnedAt) ? { pinnedAt: Number(row.pinnedAt) } : {}),
         icon: projectIcons.find((icon) => icon === row.icon) ?? projectIcons[0],
         color: projectColors.find((color) => color === row.color) ?? projectColors[0],
         folders: folders
@@ -111,6 +113,13 @@ export class ProjectStorage {
     const p = this.list().find((p) => p.id === id);
     if (!p) throw Error("工作区不存在");
     return p;
+  }
+  /** 按真实路径查找已关联的分组（含已归档，不含已移除）。 */
+  findByRoot(path: string) {
+    const root = realpathSync.native(path);
+    return this.list().find(
+      (item) => item.status !== "removed" && !relative(item.root, root),
+    );
   }
   projectPath(id: string) {
     return directory(this.get(id).root);
@@ -174,6 +183,10 @@ export class ProjectStorage {
     this.db.prepare("UPDATE projects SET name=?,icon=?,color=?,updated=? WHERE id=?")
       .run(this.name(details.name), icon, color, Date.now(), id);
     return this.get(id);
+  }
+  pin(id: string, pinned: boolean) {
+    if (!this.get(id)) throw Error("工作区不存在");
+    this.db.prepare("UPDATE projects SET pinnedAt=? WHERE id=?").run(pinned ? Date.now() : 0, id);
   }
   change(id: string, action: string, value = "") {
     const p = this.get(id);
@@ -286,6 +299,12 @@ export class ProjectStorage {
       ? resolveChildDirectory(this.get(String(s.projectId)).root, [brand.artifactDirectory, leaf], create)
       : resolveChildDirectory(String(s.taskBase), [String(s.taskDate), leaf], create);
   }
+  artifactDestination(session: string) {
+    const row = this.db.prepare("SELECT projectId,taskBase,taskDate,taskLeaf FROM sessions WHERE id=?").get(session);
+    if (!row?.taskDate) throw Error("任务成果目录不可用");
+    return row.projectId ? join(this.get(String(row.projectId)).root, brand.artifactDirectory, String(row.taskLeaf))
+      : join(String(row.taskBase), String(row.taskDate), String(row.taskLeaf));
+  }
   savedArtifactPath(id: string) {
     const row = this.db.prepare(`SELECT f.name, f.state, r.session FROM artifact_files f
       JOIN artifacts a ON a.id=f.id JOIN runs r ON r.id=a.run WHERE f.id=?`).get(id);
@@ -299,8 +318,8 @@ export class ProjectStorage {
     return path;
   }
   projectTask(id: string) {
-    const row = this.db.prepare("SELECT id,workspace,title,taskLeaf FROM sessions WHERE id=? AND projectId IS NOT NULL AND projectId<>'' AND trial=0 AND agentId<>'expert-builder'").get(id);
-    if (!row) throw Error("工作区任务不存在");
+    const row = this.db.prepare("SELECT id,workspace,title,taskLeaf FROM sessions WHERE id=? AND trial=0 AND agentId<>'expert-builder'").get(id);
+    if (!row) throw Error("任务不存在");
     if (this.db.prepare("SELECT 1 FROM runs WHERE session=? AND status IN ('queued','preparing','running','waiting','cancelling')").get(id))
       throw Error("请先结束此任务");
     return { workspace: String(row.workspace), title: String(row.title), leaf: String(row.taskLeaf) };
@@ -325,11 +344,50 @@ export class ProjectStorage {
     return task.workspace;
   }
   record(id: string, title: string, format: string) {
+    // 文件名保持可读：默认「标题.docx」，同一任务内重名时才追加序号
+    const base = safeName(title);
+    const taken = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT f.name FROM artifact_files f
+             JOIN artifacts a ON a.id=f.id JOIN runs r ON r.id=a.run
+             WHERE r.session=(SELECT r2.session FROM artifacts a2 JOIN runs r2 ON r2.id=a2.run WHERE a2.id=?)`,
+          )
+          .all(id) as Array<{ name: string }>
+      ).map(row => row.name),
+    );
+    let name = base + "." + format;
+    let index = 2;
+    while (taken.has(name)) {
+      name = `${base} (${index++}).${format}`;
+    }
     this.db
       .prepare(
         "INSERT INTO artifact_files(id,name,state) VALUES(?,?,'pending')",
       )
-      .run(id, safeName(title) + "-" + id + "." + format);
+      .run(id, name);
+    return name;
+  }
+
+  private recoveredReportTitles = new Map<string, string | null>();
+
+  artifactPresentation(id: string, { format, detail, name }: { format: string; detail?: string; name?: string }) {
+    const textReport = format === "docx" || format === "md";
+    const recordedTitle = textReport ? specificReportTitle(detail) : detail?.trim();
+    if (textReport && !recordedTitle && !this.recoveredReportTitles.has(id)) {
+      const source = this.db.prepare("SELECT content FROM artifacts WHERE id=?").get(id)?.content;
+      this.recoveredReportTitles.set(id, typeof source === "string" ? reportHeading(storedReportBody(source)) ?? null : null);
+    }
+    const recoveredTitle = recordedTitle ? undefined : this.recoveredReportTitles.get(id) ?? undefined;
+    const title = recordedTitle || recoveredTitle;
+    const legacySuffix = `-${id}.${format}`;
+    const savedName = name?.endsWith(legacySuffix) ? name.slice(0, -legacySuffix.length) + "." + format : name;
+    const titleName = title ? `${safeName(title)}.${format}` : undefined;
+    return {
+      title,
+      name: recoveredTitle ? titleName : savedName || titleName,
+    };
   }
   artifacts(
     project: string | null,
@@ -363,7 +421,7 @@ export class ProjectStorage {
       artifact: {
         id: String(row.id),
         session: String(row.session),
-        title: String(row.detail || row.text || "报告"),
+        title: this.artifactPresentation(String(row.id), { format: String(row.format), detail: String(row.detail || "") }).title || String(row.text || "报告"),
         format: String(row.format),
         state: row.state as ProjectArtifact["state"],
         message: String(row.message),
@@ -382,10 +440,12 @@ export class ProjectStorage {
   private rendering = new Map<string, Promise<Buffer>>();
 
   async artifactBytes(id: string): Promise<Buffer> {
-    const row = this.db.prepare("SELECT format, content FROM artifacts WHERE id=?").get(id);
+    const row = this.db.prepare("SELECT format, content, binary FROM artifacts WHERE id=?").get(id);
     if (!row) throw Error("成果不存在");
     const content = String(row.content);
-    if (row.format === "docx") return wordReport(content);
+    if (row.binary) return Buffer.from(content, "base64");
+    if (row.format === "docx") return wordReport(storedReportBody(content));
+    if (row.format === "md") return Buffer.from(storedReportBody(content));
     if (row.format === "xlsx") return Buffer.from(content, "base64");
     if (row.format !== "pdf" && row.format !== "pptx") return Buffer.from(content);
     // New reports retain their validated JSON until first render succeeds, then use the same bytes for every export.

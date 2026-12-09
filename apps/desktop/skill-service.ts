@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { skillKey, type LocalSkills } from "../../packages/local-skills";
+import { type LocalSkills } from "../../packages/local-skills";
 import type { ExpertService } from "../../packages/custom-experts";
 import type { ExpertMarketRegistry } from "../../packages/expert-market";
 import {
@@ -74,24 +74,7 @@ export function createSkillCatalog(options: {
     for (const { manifest, version } of options.localSkills.listEnabled()) {
       if (!options.localSkills.isInstalled(manifest.id)) continue;
       try {
-        const resolved = options.localSkills.resolveExpert(manifest.id, version);
-        entries.push({
-          key: skillKey(manifest.id, version),
-          name: manifest.name,
-          description: manifest.description,
-          source: "user",
-          version,
-          dir: resolved.dir,
-          instructions: resolved.instructions,
-          resources: manifest.resources.map((resource) => ({
-            name: resource.name,
-            path: resource.path,
-            kind: resource.kind,
-          })),
-          allowedTools: manifest.tools,
-          userInvocable: true,
-          disableModelInvocation: false,
-        });
+        entries.push(options.localSkills.entry(manifest.id, version));
       } catch {}
     }
     for (const { manifest, version } of options.experts.listEnabled()) {
@@ -107,6 +90,7 @@ export function createSkillCatalog(options: {
             version,
             dir: join(resolved.dir, "skills", skill.id),
             instructions: skill.instructions,
+            actions: skill.actions,
             resources: [],
             allowedTools: skill.tools,
             userInvocable: true,
@@ -128,6 +112,7 @@ export function createSkillCatalog(options: {
             version: item.version,
             dir: join(resolved.dir, "skills", skill.id),
             instructions: skill.instructions,
+            actions: skill.actions,
             resources: [],
             allowedTools: skill.tools,
             userInvocable: true,

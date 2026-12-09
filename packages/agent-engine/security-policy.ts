@@ -3,7 +3,8 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  controlledCommands, directorySecurityRules, fileSecurityActions, fullAccessRestricted,
+  connectorToolRuleId, controlledCommands, directorySecurityRules, fileSecurityActions, fullAccessRestricted,
+  isConnectorToolIdentity, matchesConnectorTool, type ConnectorToolIdentity,
   type DirectorySecurityRule, type FileSecurityAction, type SecurityAuditEntry,
   type SecurityDecision, type SecurityRuleInput, type SecurityRules, type FileProtectionSettings,
   type SecurityAuditPage, type SecurityAuditQuery, type CommandSecurityRule, type UrlSecurityRule,
@@ -13,6 +14,7 @@ export type FileSecurityTarget = { path: string; action: FileSecurityAction };
 
 export type SecurityOperation = {
   tool: string;
+  connector?: ConnectorToolIdentity;
   target: string;
   defaultDecision: SecurityDecision;
   reason: string;
@@ -25,6 +27,8 @@ export type SecurityOperation = {
   complexCommand?: boolean;
   url?: URL;
   interactiveBrowser?: boolean;
+  /** 批量文件操作对应的预览批次，审批超时后可据此重新预览。 */
+  batchId?: string;
 };
 
 type Source = { run: string; owner: string; taskTitle: string };
@@ -142,11 +146,22 @@ export function normaliseSecurityRules(input: SecurityRuleInput): SecurityRuleIn
         throw Error("禁止站点须填写主机名，例如 example.com");
       return host;
     }),
+    blockedConnectorTools: normaliseConnectorRules(input.blockedConnectorTools),
     blockedTools: strings(input.blockedTools, value => {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw Error("禁止工具名称无效");
       return value;
     }),
   };
+}
+
+function normaliseConnectorRules(raw: unknown) {
+  if (raw === undefined) return;
+  if (!Array.isArray(raw) || raw.length > 100 || !raw.every(isConnectorToolIdentity))
+    throw Error("连接器工具规则无效，每次最多保存 100 条连接器工具规则");
+  return [...new Map(raw.map(({ connectorSlug, toolName }) => {
+    const identity = { connectorSlug, toolName };
+    return [connectorToolRuleId(identity), identity] as const;
+  })).values()];
 }
 
 function within(directory: string, path: string) {
@@ -196,8 +211,10 @@ export class SecurityPolicy {
       CREATE INDEX IF NOT EXISTS security_audit_time ON security_audit(at DESC);
       UPDATE security_audit SET outcome='failed' WHERE outcome IN ('pending','confirmed');
     `);
-    if (!db.prepare("PRAGMA table_info(security_audit)").all().some(column => column.name === "matchedRule"))
-      db.exec("ALTER TABLE security_audit ADD COLUMN matchedRule TEXT");
+    const auditColumns = new Set(db.prepare("PRAGMA table_info(security_audit)").all().map(column => column.name));
+    if (!auditColumns.has("matchedRule")) db.exec("ALTER TABLE security_audit ADD COLUMN matchedRule TEXT");
+    if (!auditColumns.has("connectorSlug")) db.exec("ALTER TABLE security_audit ADD COLUMN connectorSlug TEXT");
+    if (!auditColumns.has("connectorTool")) db.exec("ALTER TABLE security_audit ADD COLUMN connectorTool TEXT");
   }
 
   rules(): SecurityRules {
@@ -214,9 +231,9 @@ export class SecurityPolicy {
     return this.rules();
   }
 
-  toolBlocked(tool: string) {
+  toolBlocked(tool: string, connector?: ConnectorToolIdentity) {
     const rules = this.rules();
-    return Boolean(rules.configurationError || rules.blockedTools.includes(tool));
+    return Boolean(rules.configurationError || rules.blockedTools.includes(tool) || matchesConnectorTool(rules, connector));
   }
 
   hostBlocked(host: string, blockedSites = this.rules().blockedSites) {
@@ -231,6 +248,8 @@ export class SecurityPolicy {
 
   evaluate(operation: SecurityOperation, rules = this.rules()): { decision: SecurityDecision; reason: string; matchedRule?: string } {
     if (rules.configurationError) return { decision: "block", reason: rules.configurationError };
+    if (operation.connector && matchesConnectorTool(rules, operation.connector))
+      return { decision: "block", reason: "命中禁止连接器工具规则", matchedRule: connectorToolRuleId(operation.connector) };
     if (rules.blockedTools.includes(operation.tool)) return { decision: "block", reason: "命中禁止工具规则" };
     if (operation.fullTerminal && fullAccessRestricted(rules)) return { decision: "block", reason: "设备规则已关闭完全访问" };
     if (operation.host && this.hostBlocked(operation.host, rules.blockedSites))
@@ -276,10 +295,11 @@ export class SecurityPolicy {
     }
     const id = randomUUID();
     this.db.prepare(`INSERT INTO security_audit
-      (id,run,owner,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+      (id,run,owner,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule,connectorSlug,connectorTool) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, source.run, source.owner, redactSecurityText(source.taskTitle), operation.tool,
         redactSecurityText(operation.target).slice(0, 1024), decision, reason,
-        rules.version, decision === "block" ? "denied" : "pending", Date.now(), matchedRule ?? null);
+        rules.version, decision === "block" ? "denied" : "pending", Date.now(), matchedRule ?? null,
+        operation.connector?.connectorSlug ?? null, operation.connector?.toolName ?? null);
     this.changed?.();
     return {
       decision, reason, matchedRule, version: rules.version,
@@ -290,9 +310,18 @@ export class SecurityPolicy {
     };
   }
 
+  auditedConnectorTools(owner: string) {
+    return this.db.prepare(
+      "SELECT tool,connectorSlug,connectorTool,CASE WHEN connectorSlug IS NULL THEN target ELSE '' END target" +
+      " FROM security_audit WHERE (owner='' OR owner=?) AND substr(tool,1,10)='connector_' AND tool<>'connector_reconnect'" +
+      " GROUP BY tool,connectorSlug,connectorTool,CASE WHEN connectorSlug IS NULL THEN target ELSE '' END" +
+      " ORDER BY MAX(at) DESC LIMIT 1000"
+    ).all(owner) as unknown as Pick<SecurityAuditEntry, "tool" | "connectorSlug" | "connectorTool" | "target">[];
+  }
+
   list(owner: string, query: string): SecurityAuditEntry[] {
     const keyword = query.trim().slice(0, 200);
-    return this.db.prepare(`SELECT id,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule FROM security_audit
+    return this.db.prepare(`SELECT id,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule,connectorSlug,connectorTool FROM security_audit
       WHERE (owner='' OR owner=?) AND (
         instr(lower(taskTitle),lower(?))>0 OR instr(lower(tool),lower(?))>0 OR instr(lower(target),lower(?))>0)
       ORDER BY at DESC,rowid DESC LIMIT 100`).all(owner, keyword, keyword, keyword) as unknown as SecurityAuditEntry[];
@@ -310,7 +339,7 @@ export class SecurityPolicy {
       throw Error("审计筛选条件无效");
     const text = query.text.trim().slice(0, 200);
     const rows = this.db.prepare(`
-      SELECT id,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule FROM security_audit
+      SELECT id,taskTitle,tool,target,decision,reason,ruleVersion,outcome,at,matchedRule,connectorSlug,connectorTool FROM security_audit
       WHERE (owner='' OR owner=$owner)
       AND (instr(lower(taskTitle),lower($text))>0 OR instr(lower(tool),lower($text))>0 OR instr(lower(target),lower($text))>0)
       AND ($decision IS NULL OR decision=$decision) AND ($outcome IS NULL OR outcome=$outcome)

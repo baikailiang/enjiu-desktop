@@ -13,6 +13,8 @@ import {
 import { join, relative, sep } from "node:path";
 import * as tar from "tar";
 import { catalog } from "../dsh-tools/catalog";
+import type { SkillAction } from "../contracts";
+import { readSkillActions, skillActionsFile } from "../skills/actions";
 
 export const MARKET_ID_PREFIX = "market-";
 export const MAX_PACKAGE = 32 * 1024 * 1024;
@@ -26,6 +28,7 @@ const AGENT_RE = /^[a-z][a-z0-9-]{1,47}$/;
 const SEMVER_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const AGENT_FILE_RE = /^agents\/([a-z][a-z0-9-]{1,47})\.md$/;
 const SKILL_FILE_RE = /^skills\/([a-z][a-z0-9-]{1,47})\/SKILL\.md$/;
+const ACTION_FILE_RE = /^skills\/([a-z][a-z0-9-]{1,47})\/actions\.json$/;
 const RESOURCE_RE = /^resources\/[^\\/:*?"<>|\x00-\x1f]{1,100}\.(md|txt|docx)$/;
 
 export interface MarketPluginSkill {
@@ -34,6 +37,7 @@ export interface MarketPluginSkill {
   version: string;
   tools: string[];
   instructions: string;
+  actions?: SkillAction[];
 }
 
 export interface MarketPluginResource {
@@ -221,7 +225,8 @@ function normalizePlugin(raw: unknown): MarketPlugin {
 }
 
 function allowedPath(name: string) {
-  return name === "plugin.json" || AGENT_FILE_RE.test(name) || SKILL_FILE_RE.test(name) || RESOURCE_RE.test(name);
+  return name === "plugin.json" || AGENT_FILE_RE.test(name) || SKILL_FILE_RE.test(name) ||
+    ACTION_FILE_RE.test(name) || RESOURCE_RE.test(name);
 }
 
 function walk(root: string) {
@@ -264,6 +269,7 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
     const file = join(root, "skills", skill.id, "SKILL.md");
     if (!existsSync(file)) fail("缺少 skills/" + skill.id + "/SKILL.md");
     const instructions = readFileSync(file, "utf8");
+    const actions = readSkillActions(join(root, "skills", skill.id));
     promptChars += instructions.length;
     return {
       id: skill.id,
@@ -271,6 +277,7 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
       version: skill.version || "1",
       tools: skill.tools ?? [],
       instructions,
+      ...(actions ? { actions } : {}),
     };
   });
   if (promptChars > MAX_PROMPT) fail("专家提示词与技能合计不能超过 " + MAX_PROMPT + " 字符");
@@ -448,6 +455,9 @@ export function createExpertMarketRegistry(pluginsRoot: string) {
         if (statSync(join(tempDir, file)).size > MAX_FILE) fail("单个文件不能超过 10 MiB");
       }
       const expert = readExpert(tempDir);
+      const actionFiles = new Set(expert.skills.map((skill) => "skills/" + skill.id + "/" + skillActionsFile));
+      if (files.some((file) => ACTION_FILE_RE.test(file) && !actionFiles.has(file)))
+        fail("存在未在专家包中声明技能的脚本动作");
       if (expert.version !== meta.version) fail("专家包版本与市场记录不一致");
       const fingerprint = fingerprintFiles(tempDir);
       if (fingerprint !== meta.fingerprint) fail("专家包内容指纹不一致，已拒绝安装");

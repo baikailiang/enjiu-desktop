@@ -1499,3 +1499,34 @@
     font-size: 22px;
   }
 }
+
+/* 资料来源树：右侧分隔线可拖动调整宽度 */
+.lib-tree-resizer {
+  position: relative;
+  flex: none;
+  width: 9px;
+  margin-left: -9px;
+  cursor: col-resize;
+}
+.lib-tree-resizer::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 4px;
+  width: 1px;
+  background: var(--line);
+  transition: background 0.12s ease, width 0.12s ease;
+}
+.lib-tree-resizer:hover::after,
+.lib-tree-resizer:focus-visible::after {
+  width: 2px;
+  background: #b8b9bd;
+}
+.lib-tree-resizer:focus-visible {
+  outline: none;
+}
+body.resizing-lib-tree {
+  cursor: col-resize;
+  user-select: none;
+}

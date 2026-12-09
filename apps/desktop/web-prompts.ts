@@ -30,6 +30,8 @@ export interface WebPrompts {
     request: WebCredentialRequest,
   ) => Promise<{ username: string; password: string } | undefined>;
   takeover: (request: WebTakeoverRequest) => Promise<boolean>;
+  /** 从待处理列表或通知回到网页人工操作时，把已打开的窗口恢复到前台。 */
+  reveal: () => boolean;
   dispose: () => void;
 }
 
@@ -197,6 +199,14 @@ export function createWebPrompts(options: {
     takeover: async (request) => {
       const result = await open("takeover", request);
       return result?.action === "continue";
+    },
+    reveal: () => {
+      const current = active;
+      if (!current || current.done || current.window.isDestroyed()) return false;
+      if (current.window.isMinimized()) current.window.restore();
+      current.window.show();
+      current.window.focus();
+      return true;
     },
     dispose: () => {
       if (disposed) return;

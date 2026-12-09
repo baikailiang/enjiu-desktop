@@ -17,6 +17,17 @@ import type {
   ModelPrice,
   UsageSummary,
 } from "../contracts";
+function groupRow(row: Record<string, unknown>): ConversationGroup {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    createdAt: Number(row.createdAt),
+    pinnedAt: Number(row.pinnedAt),
+    ...(row.icon ? { icon: String(row.icon) as ConversationGroup["icon"] } : {}),
+    ...(row.color ? { color: String(row.color) as ConversationGroup["color"] } : {}),
+    ...(Number(row.archivedAt) ? { archivedAt: Number(row.archivedAt) } : {}),
+  };
+}
 function fingerprint(input: Start, selectionKey?: string) {
   return JSON.stringify(selectionKey ? { ...input, connectorSelectionKey: selectionKey } : input);
 }
@@ -24,6 +35,7 @@ function fingerprint(input: Start, selectionKey?: string) {
 import type { PlazaSource } from "../contracts/plaza";
 import type { TaskReferenceSource } from "../contracts/task-references";
 import type { LocalTeamRun } from "../contracts/team";
+import type { TaskAttachment } from "../contracts/attachments";
 
 export class Store {
   readonly db: DatabaseSync;
@@ -36,9 +48,16 @@ export class Store {
    CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,root TEXT UNIQUE NOT NULL,kind TEXT NOT NULL DEFAULT 'files');
    CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,workspace TEXT REFERENCES workspaces(id),title TEXT NOT NULL, restored INTEGER DEFAULT 0);
    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,session TEXT REFERENCES sessions(id),requestId TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL,prompt TEXT NOT NULL,status TEXT NOT NULL,result TEXT NOT NULL DEFAULT '',mode TEXT NOT NULL DEFAULT 'do',abilities TEXT);
+   CREATE TABLE IF NOT EXISTS schedule_conversation_drafts(
+     id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+     owner TEXT NOT NULL, body TEXT NOT NULL, plan_id TEXT);
    CREATE TABLE IF NOT EXISTS task_media_sources(
      run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, id TEXT NOT NULL, ref TEXT NOT NULL,
      name TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(run,id));
+   CREATE TABLE IF NOT EXISTS run_attachments(
+     run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, id TEXT NOT NULL, name TEXT NOT NULL,
+     file TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT, kind TEXT,
+     readable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run,id));
    CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT REFERENCES runs(id),type TEXT NOT NULL,text TEXT NOT NULL,ref TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS connector_session_owners(session TEXT PRIMARY KEY REFERENCES sessions(id), owner TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS calls(run TEXT REFERENCES runs(id),id TEXT,signature TEXT NOT NULL,result TEXT,PRIMARY KEY(run,id));
@@ -77,7 +96,14 @@ export class Store {
       add("sessions", "taskLeaf", "taskLeaf TEXT NOT NULL DEFAULT ''");
       add("sessions", "trial", "trial INTEGER NOT NULL DEFAULT 0");
       add("sessions", "groupId", "groupId TEXT");
+      add("sessions", "pinnedAt", "pinnedAt INTEGER NOT NULL DEFAULT 0");
+      add("sessions", "archivedAt", "archivedAt INTEGER NOT NULL DEFAULT 0");
+      add("conversation_groups", "icon", "icon TEXT");
+      add("conversation_groups", "color", "color TEXT");
+      add("conversation_groups", "archivedAt", "archivedAt INTEGER NOT NULL DEFAULT 0");
       add("artifacts", "format", "format TEXT NOT NULL DEFAULT 'md'");
+      add("artifacts", "binary", "binary INTEGER NOT NULL DEFAULT 0");
+      add("artifacts", "sourceArtifactId", "sourceArtifactId TEXT");
       add("workspaces", "kind", "kind TEXT NOT NULL DEFAULT 'files'");
       add("runs", "mode", "mode TEXT NOT NULL DEFAULT 'do'");
       add("runs", "abilities", "abilities TEXT");
@@ -94,7 +120,9 @@ export class Store {
       add("events", "callId", "callId TEXT");
       add("events", "detail", "detail TEXT");
       this.db.exec("CREATE INDEX IF NOT EXISTS events_run_seq ON events(run,seq)");
-      this.db.exec("PRAGMA user_version=7");
+      this.db.exec("CREATE INDEX IF NOT EXISTS run_attachments_run ON run_attachments(run)");
+      this.db.exec("CREATE INDEX IF NOT EXISTS run_attachments_id ON run_attachments(id)");
+      this.db.exec("PRAGMA user_version=8");
     });
     for (const row of this.db
       .prepare(
@@ -140,25 +168,15 @@ export class Store {
   }
   group(id: string): ConversationGroup | undefined {
     const row = this.db
-      .prepare("SELECT id,name,createdAt,pinnedAt FROM conversation_groups WHERE id=?")
+      .prepare("SELECT id,name,createdAt,pinnedAt,icon,color,archivedAt FROM conversation_groups WHERE id=?")
       .get(id);
-    return row ? {
-      id: String(row.id),
-      name: String(row.name),
-      createdAt: Number(row.createdAt),
-      pinnedAt: Number(row.pinnedAt),
-    } : undefined;
+    return row ? groupRow(row) : undefined;
   }
   listGroups(): ConversationGroup[] {
     return this.db
-      .prepare("SELECT id,name,createdAt,pinnedAt FROM conversation_groups ORDER BY (pinnedAt>0) DESC,pinnedAt DESC,createdAt DESC,rowid DESC")
+      .prepare("SELECT id,name,createdAt,pinnedAt,icon,color,archivedAt FROM conversation_groups ORDER BY (pinnedAt>0) DESC,pinnedAt DESC,createdAt DESC,rowid DESC")
       .all()
-      .map((row) => ({
-        id: String(row.id),
-        name: String(row.name),
-        createdAt: Number(row.createdAt),
-        pinnedAt: Number(row.pinnedAt),
-      }));
+      .map(groupRow);
   }
   groupName(value: unknown, excludeId = "") {
     if (typeof value !== "string") throw Error("请输入分组名称");
@@ -169,11 +187,11 @@ export class Store {
       throw Error("分组名称已存在");
     return name;
   }
-  createGroup(value: unknown): ConversationGroup {
+  createGroup(value: unknown, appearance?: { icon?: string; color?: string }): ConversationGroup {
     const name = this.groupName(value);
     const id = randomUUID();
-    this.db.prepare("INSERT INTO conversation_groups(id,name,createdAt,pinnedAt) VALUES (?,?,?,0)")
-      .run(id, name, Date.now());
+    this.db.prepare("INSERT INTO conversation_groups(id,name,createdAt,pinnedAt,icon,color) VALUES (?,?,?,0,?,?)")
+      .run(id, name, Date.now(), appearance?.icon ?? null, appearance?.color ?? null);
     this.changed();
     return this.group(id)!;
   }
@@ -181,6 +199,37 @@ export class Store {
     if (!this.group(id)) throw Error("分组不存在");
     const name = this.groupName(value, id);
     this.db.prepare("UPDATE conversation_groups SET name=? WHERE id=?").run(name, id);
+    this.changed();
+    return this.group(id)!;
+  }
+  /** 分组关联本地文件夹时：把组内会话转到新项目下并删除原分组。 */
+  attachGroupToProject(groupId: string, projectId: string) {
+    if (!this.group(groupId)) throw Error("分组不存在");
+    const sessions = this.db
+      .prepare("SELECT id,taskBase,taskDate,taskLeaf FROM sessions WHERE groupId=?")
+      .all(groupId)
+      .map(row => ({
+        id: String(row.id),
+        base: String(row.taskBase ?? ""),
+        date: String(row.taskDate ?? ""),
+        leaf: String(row.taskLeaf ?? ""),
+      }));
+    this.db.prepare("UPDATE sessions SET projectId=?,groupId=NULL WHERE groupId=?").run(projectId, groupId);
+    this.db.prepare("DELETE FROM conversation_groups WHERE id=?").run(groupId);
+    this.changed();
+    return sessions;
+  }
+  archiveGroup(id: string, archived: boolean) {
+    if (!this.group(id)) throw Error("分组不存在");
+    this.db.prepare("UPDATE conversation_groups SET archivedAt=? WHERE id=?")
+      .run(archived ? Date.now() : 0, id);
+    this.changed();
+  }
+  updateGroup(id: string, value: unknown, appearance?: { icon?: string; color?: string }) {
+    if (!this.group(id)) throw Error("分组不存在");
+    const name = this.groupName(value, id);
+    this.db.prepare("UPDATE conversation_groups SET name=?,icon=?,color=? WHERE id=?")
+      .run(name, appearance?.icon ?? null, appearance?.color ?? null, id);
     this.changed();
     return this.group(id)!;
   }
@@ -198,6 +247,16 @@ export class Store {
     });
     this.changed();
     return changes;
+  }
+  pinSession(session: string, pinned: boolean) {
+    if (!this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(session)) throw Error("任务不存在");
+    this.db.prepare("UPDATE sessions SET pinnedAt=? WHERE id=?").run(pinned ? Date.now() : 0, session);
+    this.changed();
+  }
+  archiveSession(session: string, archived: boolean) {
+    if (!this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(session)) throw Error("任务不存在");
+    this.db.prepare("UPDATE sessions SET archivedAt=? WHERE id=?").run(archived ? Date.now() : 0, session);
+    this.changed();
   }
   moveSession(session: string, groupId?: string) {
     if (groupId) {
@@ -438,6 +497,43 @@ export class Store {
     this.db.prepare("UPDATE runs SET abilities=json_set(COALESCE(abilities,'{}'),'$.plazaDocuments',json(?)) WHERE id=?")
       .run(JSON.stringify(documents), id);
   }
+  /** 记录本轮用户消息附带的附件；副本已由主进程保存在应用目录里。 */
+  recordAttachments(
+    run: string,
+    items: Array<{
+      id: string;
+      name: string;
+      file: string;
+      size: number;
+      mime?: string;
+      kind?: string;
+      readable: boolean;
+    }>,
+  ) {
+    if (!items.length) return;
+    const insert = this.db.prepare(
+      "INSERT OR REPLACE INTO run_attachments(run,id,name,file,size,mime,kind,readable) VALUES (?,?,?,?,?,?,?,?)",
+    );
+    this.tx(() => {
+      for (const item of items)
+        insert.run(run, item.id, item.name, item.file, item.size, item.mime ?? null, item.kind ?? null, item.readable ? 1 : 0);
+    });
+    this.changed();
+  }
+  attachmentIdsOfSession(session: string) {
+    return (
+      this.db
+        .prepare(
+          "SELECT DISTINCT a.id FROM run_attachments a JOIN runs r ON r.id=a.run WHERE r.session=?",
+        )
+        .all(session) as unknown as Array<{ id: string }>
+    ).map((row) => String(row.id));
+  }
+  attachmentIds() {
+    return (
+      this.db.prepare("SELECT DISTINCT id FROM run_attachments").all() as unknown as Array<{ id: string }>
+    ).map((row) => String(row.id));
+  }
   finish(id: string, status: string, result: string) {
     this.tx(() => {
       const update = this.db
@@ -501,6 +597,31 @@ export class Store {
       trial: number;
       unread: number;
     }[];
+    const attachments = new Map<string, TaskAttachment[]>();
+    for (const row of this.db
+      .prepare("SELECT run,id,name,size,mime,kind,readable FROM run_attachments ORDER BY rowid")
+      .all() as unknown as Array<{
+      run: string;
+      id: string;
+      name: string;
+      size: number;
+      mime: string | null;
+      kind: string | null;
+      readable: number;
+    }>) {
+      const list = attachments.get(String(row.run)) ?? [];
+      list.push({
+        id: String(row.id),
+        name: String(row.name),
+        size: Number(row.size),
+        ...(row.mime ? { mime: String(row.mime) } : {}),
+        ...(row.kind === "image" || row.kind === "audio" || row.kind === "video"
+          ? { kind: row.kind }
+          : {}),
+        readable: Boolean(row.readable),
+      });
+      attachments.set(String(row.run), list);
+    }
     return {
       workspaces: this.db
         .prepare("SELECT id,root,kind FROM workspaces ORDER BY rowid DESC")
@@ -512,14 +633,17 @@ export class Store {
       sessions: this.db
         .prepare(
           `SELECT s.id,s.workspace,s.title,s.agentId,s.expertVersion,s.trial,s.projectId,s.execution,s.groupId,
+            s.pinnedAt,s.archivedAt,
             (SELECT MAX(e.at) FROM events e JOIN runs r ON r.id=e.run WHERE r.session=s.id) AS updatedAt
            FROM sessions s WHERE s.teamThread IS NULL ORDER BY s.rowid DESC`,
         )
         .all()
-        .map(({ execution, updatedAt, groupId, ...row }) => ({
+        .map(({ execution, updatedAt, groupId, pinnedAt, archivedAt, ...row }) => ({
           ...row,
           ...(updatedAt ? { updatedAt } : {}),
           ...(groupId ? { groupId } : {}),
+          ...(pinnedAt ? { pinnedAt: Number(pinnedAt) } : {}),
+          ...(archivedAt ? { archivedAt: Number(archivedAt) } : {}),
           ...(execution === "team" ? { execution } : {}),
           trial: Boolean(row.trial),
         })) as unknown as Session[],
@@ -559,6 +683,7 @@ export class Store {
           draftRevision: row.draftRevision ?? undefined,
           trial: Boolean(row.trial),
           unread: Boolean(row.unread),
+          ...(attachments.has(row.id) ? { attachments: attachments.get(row.id) } : {}),
         } as Run;
       }),
       events: includeEvents ? this.db

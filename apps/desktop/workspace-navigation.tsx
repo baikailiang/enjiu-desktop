@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationGroup, Session } from "../../packages/contracts";
 import { projectColors, projectIcons, type Project, type ProjectDetails, type ProjectIcon, type ProjectRootPick } from "../../packages/contracts/projects";
 import "./workspace-navigation.css";
-import { EmptyState, InlineMessage, friendlyError } from "./feedback";
+import { displayPath } from "./display-path";
+import { InlineMessage, friendlyError } from "./feedback";
 
 const icons: Record<ProjectIcon, { name: string; path: string }> = {
   folder: { name: "文件夹", path: "M3 19V5h6l2 2h10v12z" },
@@ -22,14 +23,16 @@ const icons: Record<ProjectIcon, { name: string; path: string }> = {
   bulb: { name: "灯泡", path: "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" },
 };
 
-export function WorkspaceGlyph({ icon = "folder", color }: { icon?: ProjectIcon; color?: string }) {
-  return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+export function WorkspaceGlyph({ icon = "folder", color, size = 18 }: { icon?: ProjectIcon; color?: string; size?: number }) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color }}>
     <path d={icons[icon].path} />
   </svg>;
 }
 
-type MenuItem = { label: string; action: () => void; disabled?: boolean; danger?: boolean };
+type GroupMenuItem =
+  | { label: string; action: () => void; disabled?: boolean; danger?: boolean }
+  | { divider: true };
 
 export type SidebarTaskState = { status?: string; unread?: boolean; terminal?: string };
 
@@ -96,8 +99,9 @@ function updatedText(at?: number) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
 }
 
-export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, onSelect }: {
-  task: Session; selected: boolean; detail?: string; indicator?: SidebarTaskState; updatedAt?: number; onSelect: () => void;
+export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, pinned, onSelect }: {
+  task: Session; selected: boolean; detail?: string; indicator?: SidebarTaskState; updatedAt?: number;
+  pinned?: boolean; onSelect: () => void;
 }) {
   const title = task.title || "未命名任务";
   const updated = updatedText(updatedAt);
@@ -108,6 +112,7 @@ export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt
       <b>{title}</b>
       {detail && <small>{detail}</small>}
     </span>
+    {pinned && <span className="sidebar-task-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span>}
     <TaskStateMark state={indicator} />
   </button>;
 }
@@ -141,6 +146,23 @@ function AnchoredPopover({ anchor, label, className, onClose, children }: {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const [pos, setPos] = useState(() => {
+    const rect = anchor.getBoundingClientRect();
+    return { top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) };
+  });
+  // 贴着触发按钮显示：下方放不下时翻到按钮上方，始终紧邻「···」。
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const rect = anchor.getBoundingClientRect();
+    const height = node.getBoundingClientRect().height;
+    const below = window.innerHeight - rect.bottom - 8;
+    const above = rect.top - 8;
+    const top = height <= below || below >= above
+      ? rect.bottom + 4
+      : Math.max(8, rect.top - height - 4);
+    setPos({ top, right: Math.max(8, window.innerWidth - rect.right) });
+  }, [anchor]);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     const sidebar = anchor.closest(".sidebar-history");
@@ -166,272 +188,217 @@ function AnchoredPopover({ anchor, label, className, onClose, children }: {
       window.removeEventListener("resize", hide);
     };
   }, [anchor]);
-  const rect = anchor.getBoundingClientRect();
   return createPortal(<div ref={ref} className={"workspace-popover" + (className ? " " + className : "")}
-    role="menu" aria-label={label}
-    style={{ top: Math.max(8, Math.min(rect.bottom + 4, innerHeight - 280)), right: Math.max(8, innerWidth - rect.right) }}>
+    role="menu" aria-label={label} style={pos}>
     {children}
   </div>, document.body);
 }
 
-export function SessionRow({ task, groups, selected, indicator, updatedAt, onSelect, onMove }: {
-  task: Session; groups: ConversationGroup[]; selected: boolean; indicator?: SidebarTaskState;
-  updatedAt?: number; onSelect: () => void; onMove: (groupId: string) => void;
+export function SessionRow({ task, selected, indicator, updatedAt, onSelect, onPin, onRename, onOpenFolder, onArchive, onDelete }: {
+  task: Session; selected: boolean; indicator?: SidebarTaskState; updatedAt?: number;
+  onSelect: () => void; onPin: () => void; onRename: () => void; onOpenFolder: () => void;
+  onArchive: () => void; onDelete: () => void;
 }) {
-  const [menu, setMenu] = useState<{ anchor: HTMLButtonElement; moving: boolean }>();
+  const [menu, setMenu] = useState<HTMLButtonElement>();
   const title = task.title || "未命名任务";
+  const items: { label: string; action: () => void; danger?: boolean }[] = [
+    { label: task.pinnedAt ? "取消置顶" : "置顶", action: onPin },
+    { label: "重命名", action: onRename },
+    { label: "查看产物文件夹", action: onOpenFolder },
+    { label: "归档", action: onArchive },
+    { label: "删除任务", action: onDelete, danger: true },
+  ];
   return <div className="sidebar-session-row">
     <SidebarTaskButton task={task} selected={selected} indicator={indicator} updatedAt={updatedAt}
-      onSelect={onSelect} />
-    {groups.length > 0 && <button type="button" className="sidebar-session-more" title="更多操作"
+      pinned={Boolean(task.pinnedAt)} onSelect={onSelect} />
+    <button type="button" className="sidebar-session-more" title="更多操作"
       aria-label={title + " 的更多操作"} aria-expanded={Boolean(menu)}
-      onClick={(event) => {
-        if (menu) { setMenu(undefined); return; }
-        setMenu({ anchor: event.currentTarget, moving: false });
-      }}>···</button>}
-    {menu && <AnchoredPopover key={menu.moving ? "move" : "root"} anchor={menu.anchor}
-      label={menu.moving ? "选择目标分组" : "记录操作"}
+      onClick={(event) => setMenu(menu ? undefined : event.currentTarget)}>···</button>
+    {menu && <AnchoredPopover anchor={menu} label={title + " 的任务操作"}
       className="groups-popover" onClose={() => setMenu(undefined)}>
-      {menu.moving ? <>
-        <button type="button" aria-current={!task.groupId ? "true" : undefined}
-          onClick={() => { setMenu(undefined); if (task.groupId) onMove(""); }}>未分组</button>
-        {groups.map(group => <button type="button" key={group.id}
-          aria-current={task.groupId === group.id ? "true" : undefined}
-          onClick={() => { setMenu(undefined); if (task.groupId !== group.id) onMove(group.id); }}>
-          {group.name}
-        </button>)}
-      </> : <button type="button" onClick={() => setMenu({ ...menu, moving: true })}>移动到分组</button>}
+      {items.map(item => <button key={item.label} type="button"
+        className={item.danger ? "danger" : undefined}
+        onClick={() => {
+          setMenu(undefined);
+          item.action();
+        }}>{item.label}</button>)}
     </AnchoredPopover>}
   </div>;
 }
 
-export function ConversationGroups(props: {
+/**
+ * 侧栏「分组」：普通分组与关联本地文件夹的分组共用一张列表，
+ * 普通分组保留置顶、改名等操作，文件夹分组保留打开目录、编辑和归档。
+ */
+export function GroupTree(props: {
   groups: ConversationGroup[];
-  sessions: Session[];
-  open: boolean;
-  expanded: string[];
-  activeId?: string;
-  states?: ReadonlyMap<string, SidebarTaskState>;
-  toggle: () => void;
-  toggleGroup: (id: string) => void;
-  create: () => void;
-  compose: (mode: "ask" | "do", groupId: string) => void;
-  edit: (group: ConversationGroup) => void;
-  pin: (group: ConversationGroup) => void;
-  remove: (group: ConversationGroup) => void;
-  moveSession: (session: Session, groupId: string) => void;
-  select: (session: Session) => void;
-}) {
-  const [menu, setMenu] = useState<{ group: ConversationGroup; anchor: HTMLButtonElement }>();
-  const grouped = props.sessions.filter(task => task.groupId);
-  return <nav className="groups-nav" aria-label="分组">
-    <div className="groups-heading">
-      <button type="button" className="groups-toggle" aria-expanded={props.open} onClick={props.toggle}>
-        <span>分组</span>
-        <Chevron open={props.open} />
-        {!props.open && <GroupStateMarks sessions={grouped} states={props.states} />}
-      </button>
-      <button type="button" className="groups-create" title="新建分组" aria-label="新建分组" onClick={props.create}>
-        <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-          <path d="M8 2.5v11M2.5 8h11" />
-        </svg>
-      </button>
-    </div>
-    {props.open && <div className="groups-list">
-      {!props.groups.length && <p className="groups-empty">还没有分组</p>}
-      {props.groups.map(group => {
-        const open = props.expanded.includes(group.id);
-        const rows = props.sessions.filter(task => task.groupId === group.id);
-        return <div className="group-branch" key={group.id}>
-          <div className="group-row">
-            <button type="button" className="group-label" aria-expanded={open} aria-controls={"group-" + group.id}
-              title={group.name} onClick={() => { setMenu(undefined); props.toggleGroup(group.id); }}>
-              <Chevron open={open} />
-              <WorkspaceGlyph icon="folder" />
-              <span className="group-name">{group.name}</span>
-              {!open && <GroupStateMarks sessions={rows} states={props.states} />}
-              {group.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
-            </button>
-            <button type="button" className="group-more" title="分组操作" aria-label={group.name + " 的分组操作"}
-              aria-expanded={Boolean(menu?.group.id === group.id)}
-              onClick={(event) => {
-                if (menu?.group.id === group.id) { setMenu(undefined); return; }
-                setMenu({ group, anchor: event.currentTarget });
-              }}>···</button>
-          </div>
-          {open && <div className="group-children" id={"group-" + group.id}>
-            {rows.length ? rows.map(task => <SessionRow key={task.id} task={task} groups={props.groups}
-              selected={props.activeId === task.id} indicator={props.states?.get(task.id)}
-              updatedAt={task.updatedAt} onSelect={() => props.select(task)}
-              onMove={groupId => props.moveSession(task, groupId)} />) :
-              <p className="group-empty">暂无会话或任务</p>}
-          </div>}
-        </div>;
-      })}
-    </div>}
-    {menu && <AnchoredPopover anchor={menu.anchor} label={menu.group.name + " 的分组操作"}
-      className="groups-popover" onClose={() => setMenu(undefined)}>
-      <button type="button" onClick={() => { setMenu(undefined); props.compose("ask", menu.group.id); }}>在此新建聊天</button>
-      <button type="button" onClick={() => { setMenu(undefined); props.compose("do", menu.group.id); }}>在此新建任务</button>
-      <hr className="popover-divider" />
-      <button type="button" onClick={() => { setMenu(undefined); props.edit(menu.group); }}>编辑名称</button>
-      <button type="button" onClick={() => { setMenu(undefined); props.pin(menu.group); }}>
-        {menu.group.pinnedAt ? "取消置顶" : "置顶分组"}
-      </button>
-      <button type="button" className="danger" onClick={() => { setMenu(undefined); props.remove(menu.group); }}>删除分组</button>
-    </AnchoredPopover>}
-  </nav>;
-}
-
-export function WorkspaceTree(props: {
   projects: Project[];
   sessions: Session[];
   open: boolean;
-  archivedOpen: boolean;
   compact: boolean;
-  expanded: string[];
+  expandedGroups: string[];
+  expandedProjects: string[];
   activeId?: string;
   busySessions: Set<string>;
-  executingSessions: ReadonlySet<string>;
   taskStatuses?: ReadonlyMap<string, string>;
   taskIndicators?: ReadonlyMap<string, SidebarTaskState>;
   toggle: () => void;
-  toggleArchived: () => void;
+  toggleGroup: (id: string) => void;
   toggleProject: (id: string) => void;
   create: () => void;
+  compose: (mode: "ask" | "do", kind: "group" | "project", id: string) => void;
+  editGroup: (group: ConversationGroup) => void;
+  pinGroup: (group: ConversationGroup) => void;
+  archiveGroup: (group: ConversationGroup) => void;
+  removeGroup: (group: ConversationGroup) => void;
+  select: (session: Session) => void;
+  pinTask: (task: Session) => void;
+  renameTask: (task: Session) => void;
+  archiveTask: (task: Session) => void;
+  deleteTask: (task: Session) => void;
+  openDefaultFolder: () => void;
   openProject: (id: string) => void;
   openTaskFolder: (id: string) => void;
   openSchedules: (id: string) => void;
   startTask: (id: string) => void;
-  select: (session: Session) => void;
-  edit: (project: Project) => void;
-  archive: (project: Project) => void;
-  restore: (project: Project) => void;
-  remove: (project: Project) => void;
+  editProject: (project: Project) => void;
+  pinProject: (project: Project) => void;
+  archiveProject: (project: Project) => void;
+  removeProject: (project: Project) => void;
   manageTask: (task: Session, action: "rename" | "delete") => void;
 }) {
-  const [menu, setMenu] = useState<{ id: string; top: number; right: number; items: MenuItem[]; label: string; anchor: HTMLButtonElement }>();
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
-    const sidebar = menu.anchor.closest(".sidebar-history");
-    function dismiss(event: PointerEvent) {
-      const node = event.target as Node;
-      if (!menuRef.current?.contains(node) && !menu?.anchor.contains(node)) setMenu(undefined);
-    }
-    function close(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setMenu(undefined);
-        menu?.anchor.focus();
-      }
-    }
-    const hide = () => setMenu(undefined);
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", close);
-    sidebar?.addEventListener("scroll", hide);
-    window.addEventListener("resize", hide);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", close);
-      sidebar?.removeEventListener("scroll", hide);
-      window.removeEventListener("resize", hide);
-    };
-  }, [menu]);
-  const tasks = new Map<string, Session[]>();
-  if (props.open) {
-    for (const session of props.sessions) {
-      if (!session.projectId || session.trial || session.scheduled || session.agentId === "expert-builder") continue;
-      const rows = tasks.get(session.projectId) ?? [];
-      rows.push(session);
-      tasks.set(session.projectId, rows);
-    }
-  }
-  function more(id: string, label: string, items: MenuItem[]) {
-    return <button type="button" className="workspace-action workspace-more" aria-label={label} title={label}
+  const [menu, setMenu] = useState<{ id: string; label: string; items: GroupMenuItem[]; anchor: HTMLButtonElement }>();
+  const active = props.projects.filter(project => project.status === "active");
+  const projectTasks = (project: string) => props.sessions.filter(task =>
+    task.projectId === project && !task.trial && !task.scheduled && task.agentId !== "expert-builder");
+  const grouped = props.sessions.filter(task => task.groupId);
+
+  // 置顶项浮到最前，其余仍保持「分组在前、文件夹分组在后」的既有顺序。
+  const ordered = [
+    ...props.groups.map(group => ({ pinned: group.pinnedAt ?? 0, rank: 0, order: group.createdAt, node: () => groupBranch(group) })),
+    ...active.map(project => ({ pinned: project.pinnedAt ?? 0, rank: 1, order: project.updated, node: () => projectBranch(project) })),
+  ].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.pinned - a.pinned || a.rank - b.rank || b.order - a.order);
+
+  function more(id: string, label: string, items: GroupMenuItem[], className = "group-more") {
+    return <button type="button" className={className} title={label} aria-label={label}
       aria-expanded={menu?.id === id} onClick={(event) => {
-        if (menu?.anchor === event.currentTarget) { setMenu(undefined); return; }
-        const r = event.currentTarget.getBoundingClientRect();
-        setMenu({ id, label, items, anchor: event.currentTarget, top: Math.max(8, Math.min(r.bottom + 4, innerHeight - items.length * 32 - 22)),
-          right: Math.max(8, innerWidth - r.right) });
+        if (menu?.id === id) { setMenu(undefined); return; }
+        setMenu({ id, label, items, anchor: event.currentTarget });
       }}>···</button>;
   }
-  const projects = props.projects.filter(project => project.status === "active");
-  const archived = props.projects.filter(project => project.status === "archived");
-  function branch(project: Project) {
-    const open = props.expanded.includes(project.id);
-    const rows = tasks.get(project.id) ?? [];
-    const busy = props.sessions.some(task => task.projectId === project.id && props.executingSessions.has(task.id));
-    const history = project.status === "archived";
-    const items: MenuItem[] = history ? [
-      { label: "打开源文件夹", action: () => props.openProject(project.id) },
-      { label: "恢复工作区", action: () => props.restore(project) },
-    ] : [
-      { label: "在此新建任务", action: () => props.startTask(project.id) },
-      { label: "打开源文件夹", action: () => props.openProject(project.id) },
-      { label: "编辑工作区", action: () => props.edit(project), disabled: busy },
-      { label: "查看定时工作", action: () => props.openSchedules(project.id) },
-      { label: "归档", action: () => props.archive(project), disabled: busy },
-      { label: "删除", action: () => props.remove(project), disabled: busy, danger: true },
+
+  function groupBranch(group: ConversationGroup) {
+    const id = "g:" + group.id;
+    const open = props.expandedGroups.includes(group.id);
+    const rows = props.sessions.filter(task => task.groupId === group.id);
+    const items: GroupMenuItem[] = [
+      { label: "在此新建聊天", action: () => props.compose("ask", "group", group.id) },
+      { label: "在此新建任务", action: () => props.compose("do", "group", group.id) },
+      { label: "打开目录", action: () => props.openDefaultFolder() },
+      { label: "编辑分组", action: () => props.editGroup(group) },
+      { label: "查看定时工作", action: () => props.openSchedules("") },
+      { label: group.pinnedAt ? "取消置顶" : "置顶", action: () => props.pinGroup(group) },
+      { label: "归档", action: () => props.archiveGroup(group) },
+      { label: "删除", action: () => props.removeGroup(group), danger: true },
     ];
-    return <div className="workspace-branch" key={project.id}>
-      <div className="workspace-row">
-        <button type="button" className="workspace-label" title={project.name} aria-expanded={open}
-          aria-controls={"workspace-" + project.id} onClick={() => { setMenu(undefined); props.toggleProject(project.id); }}>
-          <WorkspaceGlyph icon={project.icon} color={project.color} /><span>{project.name}</span>
+    return <div className="group-branch" key={id}>
+      <div className="group-row">
+        <button type="button" className="group-label" aria-expanded={open} aria-controls={"group-" + group.id}
+          title={group.name} onClick={() => { setMenu(undefined); props.toggleGroup(group.id); }}>
+          <WorkspaceGlyph icon={group.icon} color={group.color} />
+          <span className="group-name">{group.name}</span>
+          {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
+          {group.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
         </button>
-        {more(project.id, project.name + "的操作", items)}
+        {more(id, group.name + " 的分组操作", items)}
       </div>
-      <div className="workspace-tasks" id={"workspace-" + project.id} hidden={!open}>
-        {!rows.length && <EmptyState compact>暂无任务</EmptyState>}
-        {open && rows.map(task => {
+      {open && <div className="group-children" id={"group-" + group.id}>
+        {rows.length ? rows.map(task => <SessionRow key={task.id} task={task}
+          selected={props.activeId === task.id} indicator={props.taskIndicators?.get(task.id)}
+          updatedAt={task.updatedAt} onSelect={() => props.select(task)}
+          onPin={() => props.pinTask(task)} onRename={() => props.renameTask(task)}
+          onOpenFolder={() => props.openTaskFolder(task.id)} onArchive={() => props.archiveTask(task)}
+          onDelete={() => props.deleteTask(task)} />) :
+          <p className="group-empty">暂无会话或任务</p>}
+      </div>}
+    </div>;
+  }
+
+  function projectBranch(project: Project) {
+    const id = "p:" + project.id;
+    const open = props.expandedProjects.includes(project.id);
+    const rows = projectTasks(project.id);
+    const busy = props.sessions.some(task => task.projectId === project.id && props.busySessions.has(task.id));
+    const items: GroupMenuItem[] = [
+      { label: "在此新建聊天", action: () => props.compose("ask", "project", project.id) },
+      { label: "在此新建任务", action: () => props.startTask(project.id) },
+      { label: "打开目录", action: () => props.openProject(project.id) },
+      { label: "编辑分组", action: () => props.editProject(project), disabled: busy },
+      { label: "查看定时工作", action: () => props.openSchedules(project.id) },
+      { label: project.pinnedAt ? "取消置顶" : "置顶", action: () => props.pinProject(project) },
+      { label: "归档", action: () => props.archiveProject(project), disabled: busy },
+      { label: "删除", action: () => props.removeProject(project), disabled: busy, danger: true },
+    ];
+    return <div className="group-branch" key={id}>
+      <div className="group-row">
+        <button type="button" className="group-label" title={project.root} aria-expanded={open}
+          aria-controls={"workspace-" + project.id} onClick={() => { setMenu(undefined); props.toggleProject(project.id); }}>
+          <WorkspaceGlyph icon={project.icon} color={project.color} />
+          <span className="group-name">{project.name}</span>
+          {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
+          {project.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
+        </button>
+        {more(id, project.name + " 的分组操作", items)}
+      </div>
+      {open && <div className="group-children" id={"workspace-" + project.id}>
+        {!rows.length && <p className="group-empty">暂无会话或任务</p>}
+        {rows.map(task => {
           const title = task.title || "未命名任务";
-          const openFolder = { label: "打开任务文件夹", action: () => props.openTaskFolder(task.id) };
-          return <div className="workspace-row workspace-task" key={task.id}>
+          const openFolder: GroupMenuItem = { label: "打开任务文件夹", action: () => props.openTaskFolder(task.id) };
+          return <div className="sidebar-session-row" key={task.id}>
             <SidebarTaskButton task={task} selected={props.activeId === task.id}
               detail={props.taskStatuses?.get(task.id)} indicator={props.taskIndicators?.get(task.id)}
-              onSelect={() => props.select(task)} />
-            {more(task.id, title + "的任务操作", history ? [openFolder] : [
+              updatedAt={task.updatedAt} onSelect={() => props.select(task)} />
+            {more("t:" + task.id, title + " 的任务操作", [
               openFolder,
               { label: "重命名", action: () => props.manageTask(task, "rename"), disabled: props.busySessions.has(task.id) },
               { label: "删除", action: () => props.manageTask(task, "delete"), disabled: props.busySessions.has(task.id), danger: true },
-            ])}
+            ], "sidebar-session-more")}
           </div>;
         })}
-      </div>
+      </div>}
     </div>;
   }
-  return <nav className="workspace-nav" aria-label="工作区">
-    <div className="workspace-heading">
-      <button type="button" className="workspace-group-toggle" aria-label="工作区"
-        aria-expanded={!props.compact && props.open} aria-controls="workspace-tree-list" title="工作区"
-        onClick={() => { setMenu(undefined); props.toggle(); }}>
-        {props.compact ? <WorkspaceGlyph /> : <><span>工作区</span><Chevron open={props.open} /></>}
+
+  return <nav className="groups-nav" aria-label="分组">
+    <div className="groups-heading">
+      <button type="button" className="groups-toggle" aria-expanded={props.open}
+        aria-label="分组" title="分组" onClick={props.toggle}>
+        {props.compact ? <WorkspaceGlyph /> : <><span>分组</span><Chevron open={props.open} /></>}
+        {!props.open && !props.compact && <GroupStateMarks sessions={grouped} states={props.taskIndicators} />}
       </button>
-      <button type="button" className="workspace-action workspace-create" title="新建工作区" aria-label="新建工作区"
-        onClick={props.create}><svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11" /></svg></button>
+      {!props.compact &&
+        <button type="button" className="groups-create" title="新建分组" aria-label="新建分组" onClick={props.create}>
+          <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <path d="M8 2.5v11M2.5 8h11" />
+          </svg>
+        </button>}
     </div>
-    <div id="workspace-tree-list" className="workspace-list" hidden={!props.open || props.compact}>
-      {!projects.length && <EmptyState compact>暂无使用中的工作区</EmptyState>}
-      {props.open && !props.compact && projects.map(branch)}
-      {!!archived.length && <div className="workspace-archive">
-        <button type="button" className="workspace-label" aria-expanded={props.archivedOpen}
-          aria-controls="workspace-archive-list" onClick={() => { setMenu(undefined); props.toggleArchived(); }}>
-          <span>已归档</span>
-        </button>
-        <div id="workspace-archive-list" hidden={!props.archivedOpen}>
-          {props.open && !props.compact && props.archivedOpen && archived.map(branch)}
-        </div>
-      </div>}
-    </div>
-    {menu && createPortal(<div ref={menuRef} className="workspace-popover" aria-label={menu.label}
-      style={{ top: menu.top, right: menu.right }}>
-      {menu.items.map(item => <button key={item.label} type="button" disabled={item.disabled} className={item.danger ? "danger" : undefined}
-        title={item.disabled ? "请等待任务结束" : undefined} onClick={() => {
-        setMenu(undefined);
-        item.action();
-      }}>{item.label}</button>)}
-    </div>, document.body)}
+    {props.open && !props.compact && <div className="groups-list">
+      {!props.groups.length && !active.length && <p className="groups-empty">还没有分组</p>}
+      {ordered.map(item => item.node())}
+    </div>}
+    {menu && <AnchoredPopover anchor={menu.anchor} label={menu.label} className="groups-popover"
+      onClose={() => setMenu(undefined)}>
+      {menu.items.map((item, index) => "divider" in item
+        ? <hr key={"divider:" + index} className="popover-divider" />
+        : <button key={item.label} type="button" disabled={item.disabled}
+            className={item.danger ? "danger" : undefined} title={item.disabled ? "请等待任务结束" : undefined}
+            onClick={() => {
+              setMenu(undefined);
+              item.action();
+            }}>{item.label}</button>)}
+    </AnchoredPopover>}
   </nav>;
 }
 
@@ -454,100 +421,173 @@ function WorkspaceModal({ title, onClose, busy, children }: {
   </dialog>;
 }
 
-export function WorkspaceEditor({ project, close, save }: {
-  project?: Project; close: () => void; save: (details: ProjectDetails, token?: string, folderTokens?: string[]) => Promise<void>;
+/** 选择本地文件夹后的知情确认：说明该目录会被如何访问。 */
+function TrustFolderDialog({ path, kind, confirm, cancel }: {
+  path: string; kind: "main" | "material"; confirm: () => void; cancel: () => void;
 }) {
-  const [name, setName] = useState(project?.name ?? "");
-  const [icon, setIcon] = useState(project?.icon ?? projectIcons[0]);
-  const [color, setColor] = useState(project?.color ?? projectColors[0]);
-  const [folders, setFolders] = useState<ProjectRootPick[]>([]);
+  const ref = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    // 授权类操作不默认聚焦主按钮，避免回车误信任。
+    cancelRef.current?.focus();
+  }, []);
+  return <dialog ref={ref} className="trust-dialog" aria-labelledby="trust-title" aria-describedby="trust-body"
+    onCancel={(event) => { event.preventDefault(); cancel(); }}
+    onPointerDown={(event) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const outside = event.clientX < rect.left || event.clientX > rect.right
+        || event.clientY < rect.top || event.clientY > rect.bottom;
+      if (outside) cancel();
+    }}>
+    <button type="button" className="trust-close" aria-label="关闭" onClick={cancel}>×</button>
+    <h2 id="trust-title" className="trust-title">信任此文件夹吗？</h2>
+    <p className="trust-path" title={displayPath(path)}>{displayPath(path)}</p>
+    <p id="trust-body" className="trust-body">
+      {kind === "main"
+        ? "Steplume 可以读取该文件夹中的文件，并把任务成果写入该文件夹。即使模型没有提出请求，文件访问也可能被自动触发。请只在你信任的文件夹上继续。"
+        : "Steplume 只会读取该文件夹中的文件作为参考资料，不会修改或写入其中的任何文件。即使模型没有提出请求，文件访问也可能被自动触发。请只在你信任的文件夹上继续。"}
+    </p>
+    <div className="trust-actions">
+      <button type="button" className="primary" onClick={confirm}>信任文件夹</button>
+      <button type="button" ref={cancelRef} onClick={cancel}>取消</button>
+    </div>
+  </dialog>;
+}
+
+/** 编辑分组时列表里的一个源文件夹：已存在的用 folderId 标识，新选的用 token。 */
+type EditorFolder = {
+  key: string;
+  name: string;
+  path: string;
+  token?: string;
+  folderId?: string;
+};
+
+function folderName(path: string) {
+  return path.split(/[\\/]+/).filter(Boolean).at(-1) || path;
+}
+
+export function WorkspaceEditor({ project, group, close, save }: {
+  project?: Project; group?: ConversationGroup; close: () => void;
+  save: (details: ProjectDetails, token?: string, folderTokens?: string[], removedFolderIds?: string[]) => Promise<void>;
+}) {
+  const [name, setName] = useState(project?.name ?? group?.name ?? "");
+  const [icon, setIcon] = useState(project?.icon ?? group?.icon ?? projectIcons[0]);
+  const [color, setColor] = useState(project?.color ?? group?.color ?? projectColors[0]);
+  // 编辑已有文件夹分组时，列表初始为「主文件夹 + 已授权的资料文件夹」。
+  const [folders, setFolders] = useState<EditorFolder[]>(() => project ? [
+    { key: "root", name: folderName(project.root), path: project.root },
+    ...project.folders.map(item => ({ key: item.id, folderId: item.id, name: folderName(item.path), path: item.path })),
+  ] : []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const location = folders[0]?.path || project?.root;
-  async function pickFolder() {
+  // 未选择源文件夹时创建普通分组（分组名称限 30 字），选择后创建关联目录的分组。
+  const groupOnly = !project && (Boolean(group) || folders.length === 0);
+  // 源文件夹默认收起，点击「关联本地文件夹」后再展开；编辑已有文件夹分组时始终展示。
+  const [folderOpen, setFolderOpen] = useState(Boolean(project));
+  // 选完目录先确认再入列：{ token, name, path, replaceRoot }
+  const [pending, setPending] = useState<{ token: string; name: string; path: string; replaceRoot: boolean }>();
+  const originalFolderIds = project ? project.folders.map(item => item.id) : [];
+  async function pickFolder(replaceRoot = false) {
     setBusy(true); setError("");
     try {
       const selected = await window.desk.projects.pickRoot();
       if (!selected) return;
-      setFolders(list => {
-        if (project) return [selected];
-        if (list.some(item => item.path.toLowerCase() === selected.path.toLowerCase())) {
-          setError("该文件夹已添加");
-          return list;
-        }
-        if (list.length >= 20) {
-          setError("最多添加 20 个源文件夹");
-          return list;
-        }
-        return [...list, selected];
-      });
-      if (!name.trim()) setName(selected.name.slice(0, 80));
+      if (folders.some(item => item.path.toLowerCase() === selected.path.toLowerCase())) {
+        setError("该文件夹已添加");
+        return;
+      }
+      if (folders.length >= 20) {
+        setError("最多添加 20 个源文件夹");
+        return;
+      }
+      setPending({ token: selected.token, name: selected.name, path: selected.path, replaceRoot });
     } catch (e) { setError(friendlyError(e)); }
     finally { setBusy(false); }
+  }
+  function confirmFolder() {
+    const item = pending;
+    if (!item) return;
+    setPending(undefined);
+    // 信任后才用文件夹名补全空的分组名称。
+    setName(current => current.trim() ? current : item.name.slice(0, 80));
+    setFolders(list => {
+      const picked: EditorFolder = { key: item.token, token: item.token, name: item.name, path: item.path };
+      return item.replaceRoot && list.length ? [picked, ...list.slice(1)] : [...list, picked];
+    });
   }
   function removeFolder(index: number) {
     setError("");
     setFolders(list => list.filter((_, i) => i !== index));
   }
   async function submit() {
-    if (!location || !name.trim() || busy) return;
+    if (!name.trim() || busy) return;
     setBusy(true); setError("");
-    const tokens = folders.map(item => item.token);
-    try { await save({ name: name.trim(), icon, color }, tokens[0], project ? undefined : tokens.slice(1)); }
+    const root = folders[0];
+    const added = folders.slice(1).map(item => item.token).filter((token): token is string => Boolean(token));
+    const removed = originalFolderIds.filter(id => !folders.some(item => item.folderId === id));
+    try { await save({ name: name.trim(), icon, color }, root?.token, added, removed); }
     catch (e) { setError(friendlyError(e)); }
     finally { setBusy(false); }
   }
-  return <WorkspaceModal title={project ? "编辑工作区" : "新建工作区"} onClose={close} busy={busy}>
+  return <WorkspaceModal title={project || group ? "编辑分组" : "新建分组"} onClose={close} busy={busy}>
     <form className="workspace-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <fieldset disabled={busy} className="workspace-fields">
-        <div className="workspace-field">
-          <label htmlFor="workspace-pick">源文件夹</label>
-          {project ? (
-            <button type="button" id="workspace-pick" className="workspace-folder" onClick={() => void pickFolder()}>
-              <WorkspaceGlyph icon="folder" />
-              {location ? <span><strong>{folders[0]?.name || location.split(/[\\/]+/).filter(Boolean).at(-1) || location}</strong><small>{location}</small></span> : "点击选择可读写文件夹"}
-            </button>
-          ) : (
-            <>
-              {folders.length > 0 && (
-                <div className="workspace-folder-list">
-                  {folders.map((item, index) => (
-                    <div className="workspace-folder-item" key={item.token}>
-                      <WorkspaceGlyph icon="folder" />
-                      <span className="workspace-folder-copy">
-                        <strong>{item.name}</strong>
-                        <small>{item.path}</small>
-                      </span>
-                      <em>{index === 0 ? "主文件夹" : "只读资料"}</em>
+        <label className="workspace-field">分组名称
+          <input value={name} maxLength={groupOnly ? 30 : 80} required placeholder="输入名称…" onChange={event => setName(event.target.value)} />
+        </label>
+        {project || folderOpen ? (
+          <div className="workspace-field">
+            <label htmlFor="workspace-pick">源文件夹</label>
+            {folders.length > 0 && (
+              <div className="workspace-folder-list">
+                {folders.map((item, index) => (
+                  <div className="workspace-folder-item" key={item.key}>
+                    <WorkspaceGlyph icon="folder" />
+                    <span className="workspace-folder-copy">
+                      <strong>{item.name}</strong>
+                      <small>{displayPath(item.path)}</small>
+                    </span>
+                    <em>{index === 0 ? "主文件夹" : "只读资料"}</em>
+                    {index === 0 && project ? (
+                      <button type="button" className="workspace-folder-replace" title="更换主文件夹"
+                        onClick={() => void pickFolder(true)}>更换</button>
+                    ) : (
                       <button type="button" className="workspace-folder-remove" aria-label={"移除 " + item.name}
                         onClick={() => removeFolder(index)}>×</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <button type="button" id="workspace-pick" className={"workspace-folder-add" + (folders.length ? " has-list" : "")}
-                onClick={() => void pickFolder()}>
-                <WorkspaceGlyph icon="folder" />
-                {folders.length ? "添加文件夹" : "点击选择源文件夹"}
-              </button>
-            </>
-          )}
-          {project && folders[0] && folders[0].path !== project.root &&
-            <InlineMessage tone="warning">更换目录后，后续成果写入新目录。旧文件留在原目录，关联定时工作将暂停。</InlineMessage>}
-        </div>
-        <label className="workspace-field">工作区名称
-          <input value={name} maxLength={80} required placeholder="输入名称…" onChange={event => setName(event.target.value)} />
-        </label>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <button type="button" id="workspace-pick" className={"workspace-folder-add" + (folders.length ? " has-list" : "")}
+              onClick={() => void pickFolder()}>
+              <WorkspaceGlyph icon="folder" />
+              {folders.length ? "添加文件夹" : "点击选择源文件夹"}
+            </button>
+            {project && folders[0] && folders[0].path !== project.root &&
+              <InlineMessage tone="warning">更换目录后，后续成果写入新目录。旧文件留在原目录，关联定时工作将暂停。</InlineMessage>}
+          </div>
+        ) : (
+          <button type="button" className="workspace-folder-link" onClick={() => setFolderOpen(true)}>
+            <WorkspaceGlyph icon="folder" size={16} />
+            <span>关联本地文件夹（可选）</span>
+          </button>
+        )}
         <div className="workspace-field">
-          <span>工作区图标</span>
-          <div className="workspace-options" role="group" aria-label="工作区图标">
+          <span>分组图标</span>
+          <div className="workspace-options" role="group" aria-label="分组图标">
             {projectIcons.map(id => <button type="button" key={id} aria-pressed={icon === id} aria-label={icons[id].name}
               title={icons[id].name} onClick={() => setIcon(id)}><WorkspaceGlyph icon={id} color={icon === id ? color : undefined} /></button>)}
           </div>
         </div>
         <div className="workspace-field">
-          <span>工作区颜色</span>
-          <div className="workspace-options" role="group" aria-label="工作区颜色">
+          <span>分组颜色</span>
+          <div className="workspace-options" role="group" aria-label="分组颜色">
             {projectColors.map(value => <button type="button" key={value} aria-pressed={color === value}
               aria-label={"颜色 " + value} title={value} onClick={() => setColor(value)}><i style={{ backgroundColor: value }} /></button>)}
           </div>
@@ -556,9 +596,11 @@ export function WorkspaceEditor({ project, close, save }: {
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
       <div className="workspace-dialog-actions">
         <button type="button" disabled={busy} onClick={close}>取消</button>
-        <button className="primary" disabled={busy || !name.trim() || !location}>{project ? "保存" : "创建"}</button>
+        <button className="primary" disabled={busy || !name.trim()}>{project || group ? "保存" : "创建"}</button>
       </div>
     </form>
+    {pending && <TrustFolderDialog path={pending.path} kind={pending.replaceRoot || folders.length === 0 ? "main" : "material"}
+      confirm={confirmFolder} cancel={() => setPending(undefined)} />}
   </WorkspaceModal>;
 }
 

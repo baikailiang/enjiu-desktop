@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { realpath, readFile, stat } from "node:fs/promises";
 import type {
   ApprovalMode,
@@ -12,7 +13,7 @@ import type {
   SkillReference,
   Start,
 } from "../contracts";
-import { defaultTaskConcurrency, isApprovalMode } from "../contracts";
+import { defaultTaskConcurrency, isApprovalMode, skillActionLanguage } from "../contracts";
 import type { TaskReferenceSource } from "../contracts/task-references";
 import { mediaTime, type TaskMedia } from "../contracts/media";
 import { mediaRead, mediaSearch } from "./media";
@@ -23,7 +24,11 @@ import { hasContentRisk, hasInstructionOverride, modelFlagsSecurityRisk, securit
 import { defaultFileProtection, fullAccessRestricted, type SecurityAuditEntry } from "../contracts/security";
 import { memberReadTools, teamInstructions, teamProgress } from "./team";
 import { ProjectStorage } from "./projects";
-import { browseDirectory, material } from "./files";
+import { browseDirectory, material, openMaterial } from "./files";
+import { createFileBatches } from "./file-batches";
+import { convertFiles, jsonArgument, objectValue } from "./file-conversion";
+import { editOffice, editableFormat, inspectOffice } from "./artifact-edit";
+import { scheduleConversationSummary, workMatch, workQuery, type WorkContext, type WorkHit, type WorkToolServices } from "./work-tools";
 import {
   grantLocation,
   readDocxBlocks,
@@ -34,6 +39,7 @@ import {
 import {
   buildCsv,
   buildXlsx,
+  exportSheetCsv,
   readSheetTable,
   transformTable,
   type Table,
@@ -45,17 +51,23 @@ import type { AgentSpec } from "./agents";
 import { scheduledTimeText } from "./schedule-time";
 import { resolveTaskTools } from "../capabilities";
 import { formatSkillCatalog, loadSkill, type SkillEntry } from "../skills";
+import { describeSkillActions, generatedSkillActions, maxSkillActionJsonBytes, parseSkillActions, skillActionJson } from "../skills/actions";
+import { runSkillAction, testSkillAction } from "./skill-actions";
 import { providerReady } from "../model-providers";
 import { WebSession, type WebSessionOptions } from "./web";
 import { displayUrl, requestedWebOrigins, requestedWebUrls, validateWebUrl } from "../web-assistant";
 import { approvedPublicPage, readPageText, taskCommand, taskFile } from "./task-access";
 import { wordTemplateText, composeWordTemplate } from "./office";
-import { parsePdfReport, parsePptxReport, type PdfReport } from "./report-spec";
+import { normalizeReportBody, parsePdfReport, parsePptxReport, reportHeading, reportTitleDetail, specificReportTitle, type PdfReport } from "./report-spec";
 import type { ExpertService } from "../custom-experts";
-import { isSkillId, parseSkillKey, type LocalSkills } from "../local-skills";
+import { isSkillId, parseSkillKey, skillKey, type LocalSkills } from "../local-skills";
 import { assessCoverage, parseCapabilityAssessment, parseExpertQuestion } from "../custom-experts/review";
 import { learnedMemoryPrompt, memoryPrompt, type LongMemoryService } from "./memory";
 import { ScheduleAuthorizationError } from "./schedule";
+import { createPendingItems, type PendingItems } from "./pending";
+import type { PendingItem, PendingKind } from "../contracts/pending";
+import { approvalWaitMs, questionWaitMs } from "../contracts/pending";
+import { createRunDeadline, type RunDeadline } from "./run-deadline";
 import {
   findRules,
   originalRule,
@@ -176,12 +188,20 @@ type StartOptions = {
   request?: Start;
   taskReference?: TaskReferenceSource;
   mediaPreparation?: boolean;
+  /** 从原批次重新预览并确认，用于批量文件审批超时后的继续。 */
+  recoverBatch?: string;
   prepare?: (run: string, signal: AbortSignal, confirmNetwork: TaskNetworkApproval) => Promise<RunPreparation>;
 };
 export type TaskNetworkApproval = (message: string, required?: boolean,
   destination?: { tool: string; host?: string; files?: FileSecurityTarget[]; opaqueMedia?: boolean }) => Promise<void>;
 
+function artifactLink(id: string, title: string, format: string) {
+  const filename = title.endsWith(`.${format}`) ? title : `${title}.${format}`;
+  return `[${filename.replace(/[\\[\]]/g, "\\$&")}](artifact:${id})`;
+}
+
 type Active = {
+  liveText?: string;
   media?: TaskMedia[];
   mediaPreparation?: boolean;
   sharedTeam?: boolean;
@@ -214,6 +234,8 @@ type Active = {
   skillCatalog: string;
   connectorTools: Map<string, import("../contracts").ConnectorToolBinding>;
   grants: Map<string, { id: string; name: string; path: string }>;
+  workOwner?: string;
+  workRefs: Map<string, WorkHit>;
   readNames: Set<string>;
   artifactTitles: string[];
   tables: Map<string, Table>;
@@ -223,17 +245,35 @@ type Active = {
   resultRuleVersions?: Map<string, number>;
   deletions?: { count: number; recent: string[]; pending: Set<{ path: string }> };
   browserOrigins: Set<string>;
+  /** 任务执行计时；进入长等待交互时暂停。 */
+  deadline?: RunDeadline;
+  /** 当前正在审批的批量文件预览编号，用于超时后重新预览。 */
+  batchId?: string;
+  /** 超时审批的批量文件重新预览：本轮不调用模型，只重新校验并执行。 */
+  recoverBatch?: string;
+  /** 当前在等待回复的长等待交互（追问、选项、能力核对）。 */
+  parking?: boolean;
+  /** 恢复执行时重新取得并发名额的等待函数。 */
+  resumeGate?: () => void;
 };
 export class Engine {
   readonly store: Store;
   readonly projects?: ProjectStorage;
   readonly fileProtection: FileProtection;
   readonly security: SecurityPolicy;
+  /** 待处理事项登记表；只由主进程登记和结算。 */
+  readonly pendingItems: PendingItems;
   private sessionApprovals = new Map<string, Set<string>>();
   private running = new Map<string, Active>();
   private queued = new Map<string, { task: Active; launch: () => Promise<void> }>();
+  /** 停在追问处、已释放并发名额的任务。 */
+  private parked = new Map<string, Active>();
+  /** 已收到回复、等待重新取得并发名额的任务。 */
+  private resuming = new Map<string, { task: Active; done: () => void }>();
   private sessions = new Set<string>();
   private closing?: Promise<void>;
+  private warmup?: { abort: AbortController; done: Promise<void> };
+  private fileBatches: ReturnType<typeof createFileBatches>;
   private pending = new Map<
     string,
     { run: string; resolve: (value: string) => void }
@@ -253,7 +293,14 @@ export class Engine {
       legacyConnectors?: boolean;
       changed?: () => void;
       finished?: (task: FinishedTask) => void;
+      /** 登记了新的待处理事项；用于在窗口失焦时发系统通知。 */
+      onPending?: (item: PendingItem) => void;
+      /** 待处理事项状态变化；用于让通知器和渲染进程刷新。 */
+      pendingChanged?: () => void;
+      /** 交互等待时限；默认审批 110 秒、追问与普通选择 15 分钟。 */
+      interactionTimeouts?: { approval?: number; question?: number };
       drafts?: ExpertService;
+      workTools?: WorkToolServices;
       localSkills?: LocalSkills;
       skills?: (context?: { workspace?: string }) => SkillEntry[];
       skillConfig?: () => { maxDescription?: number; maxTotal?: number };
@@ -262,6 +309,7 @@ export class Engine {
         binding: import("../contracts").ConnectorToolBinding,
         args: Record<string, unknown>,
         signal: AbortSignal,
+        beforeCall: () => Promise<void>,
       ) => Promise<string>;
       connectorReconnect?: (run: string, slug: string, signal: AbortSignal) => Promise<string>;
       memory?: () => MemoryState;
@@ -280,6 +328,14 @@ export class Engine {
       join(options.data, "desktop.sqlite"),
       options.changed,
     );
+    this.pendingItems = createPendingItems(this.store.db, () => {
+      options.pendingChanged?.();
+      options.changed?.();
+    });
+    // 上次退出或异常重启后，等待回复的交互已经不可能再回答。
+    this.pendingItems.interruptAll();
+    this.pendingItems.prune();
+    this.fileBatches = createFileBatches(this.store.db);
     this.security = new SecurityPolicy(this.store.db, options.changed, options.managedSecurity);
     this.fileProtection = new FileProtection(this.store.db, join(options.data, "file-overwrite-backups"), options.changed,
       () => this.security.rules().fileProtection ?? defaultFileProtection);
@@ -288,20 +344,59 @@ export class Engine {
   async workspace(path: string, kind: "files" | "ask" = "files") {
     return this.store.workspace(await realpath(path), kind);
   }
-  get activeRuns() { return [...this.running.values()]; }
-  get active() { return this.running.values().next().value; }
-  get hasWork() { return !!(this.running.size || this.queued.size); }
+  get activeRuns() { return [...this.running.values(), ...this.parked.values(), ...[...this.resuming.values()].map(entry => entry.task)]; }
+  liveAnswer(runId: string) { return this.running.get(runId)?.liveText; }
+  get active() { return this.running.values().next().value ?? this.parked.values().next().value; }
+  get hasWork() { return !!(this.running.size || this.parked.size || this.resuming.size || this.queued.size); }
+  warmRuntime() {
+    if (this.warmup || this.closing || this.hasWork) return;
+    const settings = this.options.settings();
+    if (!providerReady(settings)) return;
+    const abort = new AbortController();
+    const home = join(this.options.data, "dsh-warmup");
+    const done = (async () => {
+      const runtime = await harness({
+        home, root: home, compileCache: join(this.options.data, "dsh-compile-cache"),
+        settings, session: randomUUID(), kb: false, signal: abort.signal,
+        spec: { id: "warmup", name: "运行时预热", prompt: "", tools: [], limits: { timeoutSeconds: 45, maxToolCalls: 0 } },
+        ask: async () => "deny",
+      });
+      const close = () => { void runtime.close().catch(() => {}); };
+      abort.signal.addEventListener("abort", close, { once: true });
+      try {
+        if (!abort.signal.aborted) await runtime.start();
+      } finally {
+        abort.signal.removeEventListener("abort", close);
+        await runtime.close();
+      }
+    })().catch(() => {});
+    this.warmup = { abort, done };
+  }
   hasCapacity() {
     return !this.closing && this.options.canDispatch?.() !== false &&
       this.running.size < (this.options.concurrency?.() ?? defaultTaskConcurrency);
   }
+  /** 恢复等待中的任务只占用并发的数量，不再受「暂不开始新任务」限制。 */
+  private canRunMore() {
+    return !this.closing && this.running.size < (this.options.concurrency?.() ?? defaultTaskConcurrency);
+  }
   dispatch() {
     while (this.queued.size && this.hasCapacity()) {
+      this.warmup?.abort.abort();
       const entry = this.queued.entries().next().value!;
       const [id, job] = entry;
       this.queued.delete(id);
       this.running.set(id, job.task);
       job.task.done = job.launch();
+    }
+    while (this.resuming.size && this.canRunMore()) {
+      const [id, entry] = this.resuming.entries().next().value!;
+      this.resuming.delete(id);
+      this.running.set(id, entry.task);
+      entry.task.resumeGate = undefined;
+      // 真正重新开始执行时才恢复计时，排队等待不计入任务执行时间。
+      entry.task.deadline?.resume();
+      entry.done();
     }
   }
   private addConnectorTools(task: Pick<Active, "tools" | "connectorTools">, bindings: ConnectorToolBinding[] = []) {
@@ -314,7 +409,7 @@ export class Engine {
     }
   }
   start(input: Start, expert?: ExpertContext, options: StartOptions = {}) {
-    const { scheduled, knowledge, connectorOwner } = options;
+    const { scheduled, knowledge, connectorOwner, recoverBatch } = options;
     if (
       !input ||
       typeof input.prompt !== "string" ||
@@ -349,7 +444,8 @@ export class Engine {
     }
     if (!input.workspace) throw Error("缺少工作区");
     const settings = this.options.settings();
-    if (!providerReady(settings)) throw Error("请先在设置中填写模型 API Key");
+    // 重新预览批次不调用模型，不需要模型凭据。
+    if (!recoverBatch && !providerReady(settings)) throw Error("请先在设置中填写模型 API Key");
     const priorExpert = expert?.selection && this.store.sessionExpertState(input);
     const switchingExpert = priorExpert && expert.selection?.previous?.id === priorExpert.agentId;
     const sessionAgentId = switchingExpert ? expert.spec.id : this.store.sessionAgent({
@@ -397,6 +493,17 @@ export class Engine {
       tools.push("task_file", "task_command");
       if (!tools.includes("web_fetch")) tools.push("web_fetch");
     }
+    if (this.options.workTools && !options.teamThread && !expert?.builder && !expert?.trial &&
+        !input.trial && !input.trialDraftId && !input.trialSkillDraftId) {
+      if (this.projects && (!scheduled || fileAccess)) tools.push("convert_files");
+      if (!scheduled) {
+        if (fileAccess && (input.projectId || this.store.workspaceKind(input.workspace) === "files"))
+          tools.push("preview_file_operations", "apply_file_operations", "undo_file_operations");
+        tools.push("draft_schedule", "search_work", "open_work_reference", "inspect_artifact");
+        if (this.projects) tools.push("edit_artifact");
+        for (const reader of ["read_text", "read_excel"]) if (!tools.includes(reader)) tools.push(reader);
+      }
+    }
     if (options.teamThread) tools.splice(0, tools.length, ...tools.filter(name => memberReadTools.includes(name)));
     for (const name of ["create_pdf_report", "create_pptx_report"]) {
       if (this.projects && !expert?.trial && !input.trialDraftId && !input.trialSkillDraftId &&
@@ -416,35 +523,36 @@ export class Engine {
     if (selectionTruncated) tools.push("read_expert_prompt");
     const library = this.options.localSkills;
     const methods = new Map<string, RunSkill>();
-    const fallbackEntries: SkillEntry[] = [];
+    const catalogEntries = [...(this.options.skills?.({ workspace: input.workspace }) ?? [])];
     if (!this.options.skills && library) {
       for (const { manifest, version } of library.listEnabled()) {
         if (!library.isInstalled(manifest.id)) continue;
-        try {
-          const resolved = library.resolveExpert(manifest.id, version);
-          fallbackEntries.push({
-            key: manifest.id + "@" + version,
-            name: manifest.name,
-            description: manifest.description,
-            source: "user",
-            version,
-            dir: resolved.dir,
-            instructions: resolved.instructions,
-            resources: manifest.resources.map((resource) => ({
-              name: resource.name,
-              path: resource.path,
-              kind: resource.kind,
-            })),
-            allowedTools: manifest.tools,
-            userInvocable: true,
-            disableModelInvocation: false,
-          });
-        } catch {}
+        try { catalogEntries.push(library.entry(manifest.id, version)); } catch {}
       }
     }
-    const catalogEntries: SkillEntry[] = [
-      ...(this.options.skills?.({ workspace: input.workspace }) ?? fallbackEntries),
-    ];
+    const references = (expert?.skillRefs ?? []).filter(({ id }) => library?.isInstalled(id));
+    for (const { id, version } of references) {
+      const key = skillKey(id, version);
+      if (catalogEntries.some((entry) => entry.key === key)) continue;
+      try { catalogEntries.unshift(library!.entry(id, version)); } catch {}
+    }
+    const expertPrefix = spec.id + "/";
+    const bundledVersion = expert?.trial ? "draft-" + expert.draftRevision : expert?.version ?? "1";
+    const bundledSkills: SkillEntry[] = Object.values(expert?.skillDocs ?? {}).map((skill) => ({
+      key: expertPrefix + skill.id + "@" + bundledVersion,
+      name: skill.name,
+      description: skill.instructions.slice(0, 200),
+      source: "expert",
+      sourceId: spec.id,
+      version: bundledVersion,
+      dir: "",
+      instructions: skill.instructions,
+      resources: [],
+      actions: skill.actions,
+      allowedTools: skill.tools,
+      userInvocable: true,
+      disableModelInvocation: false,
+    }));
     for (const id of skills ?? []) {
       if (parseSkillKey(id) && !catalogEntries.some((entry) => entry.key === id || entry.name === id))
         throw Error("技能未安装或已停用：" + id);
@@ -468,13 +576,23 @@ export class Engine {
           path: resource.path,
           kind: resource.kind,
         })),
+        actions: draft.actions,
         allowedTools: draft.tools,
         userInvocable: true,
         disableModelInvocation: false,
       });
     }
-    for (const entry of catalogEntries) methods.set(entry.key, entry);
-    if (methods.size) tools.push("read_skill_resource", "find_skills", "load_skill");
+    for (const entry of bundledSkills) methods.set(entry.key, entry);
+    for (const entry of catalogEntries) {
+      if (!methods.has(entry.key) && !(bundledSkills.length && entry.key.startsWith(expertPrefix))) {
+        // Actions bundled with another expert are scoped to that expert.
+        const foreignBundled = entry.key.includes("/") && !entry.key.startsWith(expertPrefix);
+        methods.set(entry.key, foreignBundled ? { ...entry, actions: undefined } : entry);
+      }
+    }
+    if (!expert?.builder && methods.size) tools.push("read_skill_resource", "find_skills", "load_skill");
+    if (!expert?.builder && !options.teamThread && !team && [...methods.values()].some((entry) => entry.actions?.length))
+      tools.push("run_skill_action");
     const catalog = formatSkillCatalog([...methods.values()], {
       maxDescription: this.options.skillConfig?.().maxDescription,
       maxTotal: this.options.skillConfig?.().maxTotal,
@@ -512,6 +630,12 @@ export class Engine {
     if (!scheduled && !options.teamThread && !expert?.builder && !expert?.trial && !input.trial) {
       sections.push("任务需要多步处理或等待时，在有实质进展的阶段，向用户发一两句简短的进度正文，例如要核对什么、已发现什么或下一步是什么。可以在同一条消息里先说明进展，再调用工具。仅陈述可核实的进展，避免逐次播报工具调用，也不要展示内部推理。简单问答直接回答，结束时给出最终结果。");
     }
+    if (tools.includes("preview_file_operations")) sections.push(
+      "批量建文件夹、改名、复制和移动时，先使用 preview_file_operations，再用 apply_file_operations 提交同一个预览编号，由用户在界面批准。确认返回前不能执行文件整理，用户拒绝后不要重试或换其他工具执行。");
+    if (tools.includes("edit_artifact")) sections.push(
+      "用户要继续修改已有 Word、Excel 或 PowerPoint 成果时，先使用 inspect_artifact 核对准确位置，并把返回的 revision 交给 edit_artifact 保存新版本。最近成果不明确时先用 search_work 查找。");
+    if (tools.includes("draft_schedule")) sections.push(
+      "用户要求未来定时执行或创建周期计划时，用 draft_schedule 展示可编辑的草稿，并说明由用户确认后才创建计划。不能把草稿说成已启用的计划。");
     const grants = new Map<string, { id: string; name: string; path: string }>();
     for (const grant of input.materialFiles ?? []) {
       if (!grant || typeof grant.id !== "string" || typeof grant.path !== "string" || typeof grant.name !== "string")
@@ -519,6 +643,10 @@ export class Engine {
       grants.set(grant.id, { id: grant.id, name: grant.name, path: grant.path });
     }
     if (grants.size && !fileAccess) throw Error("文件授权需要开启资料访问");
+    if (references.length)
+      sections.push("## 专家引用的技能版本\n" + references.map((ref) =>
+        skillKey(ref.id, ref.version) + "（" + (ref.loading === "required" ? "必用" : "按需") + "）",
+      ).join("\n"));
     if (mentioned.length)
       sections.push("## 本轮点名技能\n" + mentioned.map((entry) => "@skill:" + entry.name + "（" + entry.key + "）").join("\n"));
     if (catalog.commands.length)
@@ -593,11 +721,14 @@ export class Engine {
       scheduled,
       knowledge,
       grants,
+      workOwner: this.options.workTools?.owner(),
+      workRefs: new Map(),
       readNames: new Set(),
       artifactTitles: [],
       tables: new Map(),
       webOrigins: new Set(),
       browserOrigins,
+      recoverBatch,
     };
     this.sessions.add(state.session);
     this.queued.set(state.id, { task: active, launch: () => this.run(active, input, sections, mentioned, options.prepare) });
@@ -699,7 +830,7 @@ export class Engine {
     if (record.decision === "ask") {
       const message = redactSecurityText(operation.message ?? "允许执行此操作？\n\n目标：" + operation.target) +
         "\n\n规则：" + record.reason + match + "（版本 " + record.version + "）";
-      const answer = await this.ask(a, message, "approval", callId, key ? "session-approval" : "");
+      const answer = await this.ask(a, message, "approval", callId, key ? "session-approval" : "", operation.batchId ?? "");
       if (answer !== "allow" && !(key && answer === "allow-session")) {
         record.update("denied");
         throw Error("操作未获批准，或等待审批超时");
@@ -770,21 +901,108 @@ export class Engine {
     }, callId, audits);
   }
 
-  private async ask(a: Active, text: string, kind: "approval" | "question" | "expert-options" | "expert-scope", callId = "", detail = "") {
+  private pendingTitle(a: Active) {
+    const saved = String(this.store.sessionTitle(a.session) ?? "").trim();
+    if (saved) return saved;
+    const row = this.store.db.prepare("SELECT prompt FROM runs WHERE id=?").get(a.id) as { prompt?: string } | undefined;
+    return String(row?.prompt ?? "未命名任务").replace(/\s+/g, " ").trim().slice(0, 56);
+  }
+  private pendingPrompt(text: string, kind: PendingKind) {
+    let source = text;
+    if (kind === "expert-options") {
+      try {
+        const info = JSON.parse(text) as { question?: unknown };
+        if (typeof info.question === "string" && info.question.trim()) source = info.question;
+      } catch { /* 保留原文 */ }
+    }
+    // 完整保留问题正文，补充后继续时带进新一轮；列表与通知只展示任务名和类型。
+    const value = source.replace(/\s+\n/g, "\n").trim();
+    return value.length > 1200 ? value.slice(0, 1199) + "…" : value;
+  }
+  private park(a: Active) {
+    if (!this.running.delete(a.id)) return false;
+    a.parking = true;
+    this.parked.set(a.id, a);
+    return true;
+  }
+  /**
+   * 已收到回复：有空闲名额就立即接续，否则按队列等待重新取得名额。
+   * 继续已开始的任务不占用「暂不开始新任务」的限制，避免更新等待时卡住。
+   */
+  private async reacquireSlot(a: Active, answered: boolean) {
+    a.parking = false;
+    this.parked.delete(a.id);
+    if (a.abort.signal.aborted) return;
+    if (this.canRunMore()) {
+      this.running.set(a.id, a);
+      this.store.status(a.id, "running");
+      this.store.emit(a.id, "task.resumed", answered ? "已收到回复，继续执行" : "等待已结束，继续执行");
+      a.deadline?.resume();
+      return;
+    }
+    this.store.emit(a.id, "task.resume-waiting", answered ? "已收到回复，等待继续执行" : "等待已结束，等待继续执行");
+    this.store.status(a.id, "queued");
+    await new Promise<void>(resolve => {
+      a.resumeGate = resolve;
+      this.resuming.set(a.id, { task: a, done: resolve });
+    });
+    if (!a.abort.signal.aborted) this.store.status(a.id, "running");
+  }
+  private async ask(a: Active, text: string, kind: "approval" | "question" | "expert-options" | "expert-scope", callId = "", detail = "", batchId = "") {
     a.abort.signal.throwIfAborted();
     const id = randomUUID();
     let reply!: (value: string) => void;
     const wait = new Promise<string>((resolve) => (reply = resolve));
     this.pending.set(id, { run: a.id, resolve: reply });
     a.waits++;
+    const timeout = kind === "approval"
+      ? (this.options.interactionTimeouts?.approval ?? approvalWaitMs)
+      : (this.options.interactionTimeouts?.question ?? questionWaitMs);
+    const item = this.pendingItems.register({
+      interactionId: id, run: a.id, session: a.session, kind,
+      title: this.pendingTitle(a), prompt: this.pendingPrompt(text, kind),
+      expiresAt: Date.now() + timeout, batchId: batchId || a.batchId || undefined,
+    });
     let receipt = "已中断";
-    const end = () => reply("");
+    let settled: "answer" | "timeout" | "abort" | undefined;
+    const close = (reason: "timeout" | "abort") => {
+      if (settled) return;
+      settled = reason;
+      reply("");
+    };
+    const end = () => close("abort");
     a.abort.signal.addEventListener("abort", end, { once: true });
-    const timer = setTimeout(() => { receipt = "等待超时"; end(); }, 110000);
+    const timer = setTimeout(() => close("timeout"), timeout);
+    // 追问、普通选择与能力核对默认等 15 分钟：暂停执行计时并释放并发名额。
+    const parkable = kind !== "approval" && a.waits === 1 && !a.webCallId && !a.scheduled && !a.sharedTeam;
+    if (parkable) {
+      a.deadline?.pause();
+      if (this.park(a)) this.dispatch();
+    }
+    // 结算只生效一次：回答、超时与取消竞争时，先到者决定状态。
+    let finalized = false;
+    const settleInteraction = () => {
+      if (finalized) return;
+      finalized = true;
+      clearTimeout(timer);
+      a.abort.signal.removeEventListener("abort", end);
+      this.pending.delete(id);
+      a.waits--;
+      const state = settled === "timeout" ? "timed-out"
+        : settled === "abort" ? (a.interrupted ? "interrupted" : "cancelled") : "answered";
+      this.pendingItems.settle(id, state, state === "interrupted" ? "执行已中断" : receipt);
+      this.store.emit(a.id, "interaction.closed", receipt, id, callId);
+      // 最后一个阻塞交互结算后恢复执行计时。
+      if (!a.waits && !a.parking) a.deadline?.resume();
+      if (!a.abort.signal.aborted && !a.waits && !a.parking && !this.resuming.has(a.id))
+        this.store.status(a.id, "running");
+    };
     try {
       this.store.status(a.id, "waiting");
       this.store.emit(a.id, "interaction." + kind, text, id, callId, detail);
+      try { this.options.onPending?.(item); } catch { /* 通知失败不影响交互 */ }
       const value = await wait;
+      if (!settled) settled = "answer";
       if (value) {
         if (kind === "approval") receipt = value === "allow" ? "已允许本次操作"
           : value === "allow-session" && detail === "session-approval" ? "本会话已授权" : "已拒绝";
@@ -794,34 +1012,52 @@ export class Engine {
           const choice = /^option:([0-4])$/.exec(value);
           receipt = "已回答 · " + (choice ? options[Number(choice[1])] : value.replace(/^text:/, ""));
         } else receipt = "已回答";
+      } else if (settled === "timeout") {
+        receipt = kind === "approval" ? "审批已超时" : "等待超时";
+      }
+      // 回答、超时或取消一到达就结算并关闭卡片；等待并发名额不影响事项状态。
+      settleInteraction();
+      if (a.parking) {
+        // 超时后任务仍要继续执行，同样需要重新取得名额；只有取消才不恢复。
+        if (settled !== "abort" && !a.abort.signal.aborted) await this.reacquireSlot(a, Boolean(value));
+        else this.parked.delete(a.id);
       }
       return value;
     } finally {
-      clearTimeout(timer);
-      a.abort.signal.removeEventListener("abort", end);
-      this.pending.delete(id);
-      a.waits--;
-      this.store.emit(a.id, "interaction.closed", receipt, id, callId);
-      if (!a.abort.signal.aborted && !a.waits)
-        this.store.status(a.id, "running");
+      settleInteraction();
     }
   }
   answer(run: string, id: string, value: string) {
     const p = this.pending.get(id);
     if (!p || p.run !== run || typeof value !== "string" || value.length > 8000)
       throw Error("交互已过期");
+    if (!this.pendingItems.isWaiting(id)) throw Error("交互已失效，请查看当前结果");
     this.pending.delete(id);
     p.resolve(value);
   }
-  private async waitForWebPrompt<T>(a: Active, prompt: () => Promise<T>) {
+  private async waitForWebPrompt<T>(a: Active, kind: "web-credentials" | "web-takeover", prompt: () => Promise<T>) {
     a.abort.signal.throwIfAborted();
     a.waits++;
+    const id = randomUUID();
+    // 网页人工操作沿用任务剩余执行时限；它走独立的等待逻辑，不释放并发名额，
+    // 界面上也没有可定位的交互卡片，只能从待处理列表或通知回到网页操作窗口。
+    const item = this.pendingItems.register({
+      interactionId: id, run: a.id, session: a.session, kind,
+      title: this.pendingTitle(a),
+      prompt: kind === "web-credentials" ? "需要在网页中登录" : "需要在网页中完成人工验证",
+      expiresAt: Date.now() + (a.deadline?.remaining() ?? questionWaitMs),
+    });
     this.store.status(a.id, "waiting");
+    try { this.options.onPending?.(item); } catch { /* 通知失败不影响交互 */ }
     try {
       return await prompt();
     } finally {
       a.waits--;
-      if (!a.abort.signal.aborted && !a.waits) this.store.status(a.id, "running");
+      const interrupted = a.abort.signal.aborted;
+      this.pendingItems.settle(id, interrupted
+        ? (a.interrupted ? "interrupted" : "cancelled") : "answered",
+        interrupted ? (a.interrupted ? "执行已中断" : "已取消") : "已完成网页操作");
+      if (!interrupted && !a.waits) this.store.status(a.id, "running");
     }
   }
   private async tool(
@@ -869,7 +1105,9 @@ export class Engine {
     this.store.emit(a.id, "tool.started", name, materialKey, id, detail);
     const root = this.store.root(a.workspace);
     const audits: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
-    const review = (operation: SecurityOperation) => this.reviewOperation(a, operation, id, audits);
+    const connector = a.connectorTools.get(name);
+    const review = (operation: SecurityOperation) => this.reviewOperation(a,
+      connector && operation.tool === name ? { ...operation, connector } : operation, id, audits);
     const readOperation = (path: string): SecurityOperation => ({
       tool: name, target: path, files: [{ path, action: "read" }],
       defaultDecision: "allow", reason: "读取任务已授权的资料",
@@ -882,11 +1120,15 @@ export class Engine {
       if (!visible(path)) throw Error("资料需要单独审批或已被安全规则拦截");
     };
     try {
-    if (this.security.toolBlocked(name))
-      await review({ tool: name, target: name, defaultDecision: "allow", reason: "执行工具" });
+    const verifyToolAllowed = async () => {
+      if (this.security.toolBlocked(name, connector)) await review({ tool: name,
+        target: connector ? connector.connectorSlug + " / " + connector.toolName : name,
+        defaultDecision: "allow", reason: "执行工具" });
+    };
+    await verifyToolAllowed();
     if (name === "task_command" || name === "task_file" || name.startsWith("web_") || a.connectorTools.has(name))
       await this.reviewContent(a, s, JSON.stringify(args), name, "工具请求", id, audits);
-    const materials = input.projectId && ["list_materials","read_text","read_excel","search_materials","transform_table"].includes(name)
+    const materials = input.projectId && ["list_materials","read_text","read_excel","search_materials","transform_table","convert_files","search_work"].includes(name)
       ? this.projects?.materialFolders(input.projectId,this.store.workspaceKind(a.workspace) === "files" ? root : undefined)
       : undefined;
     const locate = (path: string): [string,string] => {
@@ -896,7 +1138,11 @@ export class Engine {
         const target = grantLocation(grant.path);
         return [target.root, target.relative];
       }
-      if (!materials) return [root,path];
+      if (!materials) {
+        if ((name === "convert_files" || input.fileAccess === false) && this.store.workspaceKind(a.workspace) === "ask")
+          throw Error("请先引用资料或选择本地工作区");
+        return [root,path];
+      }
       const [key,...parts] = path.split("/");
       const folder = materials.find(f=>f.id === key);
       if (!folder || !parts.length) throw Error("请使用 list_materials 返回的带目录标识的文件名");
@@ -907,8 +1153,181 @@ export class Engine {
       const name = grant?.name ?? basename(path.replaceAll("\\", "/"));
       if (name) a.readNames.add(name);
     };
+      const work = this.options.workTools;
+      const workContext: WorkContext = { run: a.id, session: a.session, owner: a.workOwner ?? "", projectId: input.projectId, workspace: a.workspace };
+      const assertWorkOwner = () => {
+        signal.throwIfAborted();
+        if (work && work.owner() !== workContext.owner) throw Error("当前账号已变化，请重新发起任务");
+        if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，请重新核对");
+      };
+      const protectWorkSession = () => {
+        assertWorkOwner();
+        const existingOwner = this.store.connectorOwner(a.session);
+        if (existingOwner && existingOwner !== workContext.owner) throw Error("当前账号无权访问此会话");
+        if (workContext.owner && !existingOwner)
+          db.prepare("INSERT INTO connector_session_owners(session,owner) VALUES (?,?)").run(a.session, workContext.owner);
+      };
+      const scopedReview = async (operation: SecurityOperation) => {
+        await review(operation);
+        assertWorkOwner();
+      };
+      const requiredString = (value: unknown, label: string) => {
+        if (typeof value !== "string" || !value.trim() || value.length > 2000) throw Error("请提供" + label);
+        return value.trim();
+      };
       let result: string;
-      if ((name === "task_command" || name === "task_file") && a.approvalMode) {
+      let workEvent: { type: string; text: string; ref: string } | undefined;
+      if (["preview_file_operations", "apply_file_operations", "undo_file_operations"].includes(name)) {
+        assertWorkOwner();
+        const batchRoot = input.projectId ? this.projects?.ready(input.projectId).root : root;
+        if (!batchRoot) throw Error("请先选择有权操作的工作区");
+        const scope = {
+          ...workContext, root: batchRoot, signal, guard: assertWorkOwner,
+          protectedRoots: [this.options.data, this.options.installation].filter(path => path !== undefined),
+          canPreview: (operation: SecurityOperation) => this.security.evaluate(operation).decision === "allow",
+          review: scopedReview,
+        };
+        if (name === "preview_file_operations") {
+          const preview = await this.fileBatches.preview(scope, jsonArgument(args.operations, "批量操作"));
+          result = JSON.stringify(preview);
+          workEvent = { type: "file.batch-preview", text: result, ref: preview.batchId };
+        } else {
+          const receipt = await this.fileBatches.apply(scope, requiredString(args.batchId, "预览编号"), name === "undo_file_operations");
+          result = JSON.stringify(receipt);
+          workEvent = { type: "file.batch-result", text: result, ref: receipt.batchId };
+        }
+      } else if ((name === "inspect_artifact" || name === "edit_artifact") && work) {
+        protectWorkSession();
+        const artifactId = requiredString(args.artifactId, "成果编号").replace(/^artifact:/, "");
+        const source = await work.artifact(workContext, artifactId, reviewRead);
+        assertWorkOwner();
+        if (!editableFormat(source.format)) throw Error("结构化编辑支持 Word、Excel 和 PowerPoint");
+        const revisionOf = (value: { bytes: Buffer; location: string }) =>
+          createHash("sha256").update(value.location).update("\0").update(value.bytes).digest("hex");
+        const revision = revisionOf(source);
+        if (name === "inspect_artifact") {
+          const selection = args.selection ? objectValue(jsonArgument(args.selection, "成果位置"), "成果位置") : {};
+          result = JSON.stringify({ artifactId, revision, name: source.name, format: source.format, ...await inspectOffice(source.bytes, source.format, selection) });
+        } else {
+          if (args.revision !== revision) throw Error("原成果已变化，请重新读取并核对修改位置");
+          const revised = await editOffice(source.bytes, source.format, jsonArgument(args.operations, "成果修改"));
+          const title = typeof args.title === "string" && args.title.trim()
+            ? args.title.trim().slice(0, 120) : source.name.replace(/\.[^.]+$/, "") + "（修订版）";
+          const destination = this.projects!.artifactDestination(a.session);
+          await scopedReview({
+            tool: name, target: destination, files: [{ path: destination, action: "create" }],
+            defaultDecision: "ask", reason: "保存新的成果版本",
+            message: "保存新的成果版本？\n\n原成果：" + source.name + "\n新版本：" + title + "\n保存目录：" + destination,
+          });
+          const current = await work.artifact(workContext, artifactId, path => {
+            if (path !== source.location && this.security.evaluate(readOperation(path)).decision !== "allow")
+              throw Error("原成果的读取权限已变化");
+            assertWorkOwner();
+            return Promise.resolve();
+          });
+          if (revision !== revisionOf(current)) throw Error("原成果在确认期间发生变化，请重新读取");
+          result = await this.saveArtifact(a, input, { format: source.format, title, label: "成果修订版", callId: id,
+            summary: title, content: revised.toString("base64"), binary: true, sourceArtifactId: artifactId, confirmed: true });
+        }
+      } else if (name === "search_work" && work) {
+        protectWorkSession();
+        const filter = workQuery(jsonArgument(args.filters, "查找条件"));
+        const hits: WorkHit[] = [];
+        const sources = materials?.map(folder => ({ label: folder.id, name: basename(folder.path), root: folder.path }))
+          ?? (this.store.workspaceKind(a.workspace) === "files" ? [{ label: "", name: "工作区", root }] : []);
+        if (filter.sources.includes("materials")) {
+          const found = await searchFiles(sources, [...a.grants.values()], filter.query, 1, true, visible,
+            (name, at) => workMatch({ name, at }, filter), 120);
+          hits.push(...found.hits.map(hit => ({
+            source: "materials" as const, ref: hit.ref, name: hit.name, context: hit.folder, at: hit.at, snippet: hit.snippet,
+          })));
+        }
+        if (filter.sources.includes("team")) {
+          const host = work.networkHost();
+          if (host) await scopedReview({
+            tool: name, target: host, host, defaultDecision: "ask", reason: "在已连接的团队资料库查找",
+            message: "在团队资料库查找？\n\n接收方：" + host + "\n关键词：" + filter.query,
+          });
+        }
+        hits.push(...await work.search(workContext, filter, visible));
+        assertWorkOwner();
+        const refs = new Set<string>();
+        const found = hits.filter(hit => {
+          if (refs.has(hit.ref) || !workMatch(hit, filter)) return false;
+          refs.add(hit.ref);
+          return true;
+        }).sort((left, right) => Number(Boolean(right.snippet)) - Number(Boolean(left.snippet)) || (right.at ?? 0) - (left.at ?? 0));
+        const pageSize = 30;
+        const page = Math.min(filter.page, Math.max(1, Math.ceil(found.length / pageSize)));
+        const pageHits = found.slice((page - 1) * pageSize, page * pageSize);
+        for (const hit of pageHits) a.workRefs.set(hit.ref, hit);
+        result = JSON.stringify({ hits: pageHits, page, total: found.length, hasMore: page * pageSize < found.length });
+        workEvent = { type: "work.search", text: result, ref: "" };
+      } else if (name === "open_work_reference" && work) {
+        protectWorkSession();
+        const ref = requiredString(args.ref, "来源引用");
+        const hit = a.workRefs.get(ref);
+        if (!hit || hit.source === "materials") throw Error("请使用本轮查找返回的资料库或历史成果引用");
+        const source = await work.reference(workContext, ref, (target, host) => scopedReview({
+          tool: name, target, host, files: host ? undefined : [{ path: target, action: "read" }],
+          defaultDecision: "ask", reason: "将查找结果引用到当前对话",
+          message: "将此资料引用到当前对话？\n\n" + hit.name + "\n来源：" + target,
+        }));
+        assertWorkOwner();
+        if (source.grant) a.grants.set(source.grant.id, source.grant);
+        result = JSON.stringify({ name: source.title, ref: source.grant ? "file:" + source.grant.id : undefined, text: source.text });
+      } else if (name === "convert_files") {
+        assertWorkOwner();
+        const plan = jsonArgument(args.plan, "转换参数");
+        const outputs = await convertFiles(plan, {
+          signal,
+          bytes: async (ref, ext) => {
+            const [folderRoot, relative] = locate(ref);
+            const handle = await openMaterial(folderRoot, relative, ext, reviewRead);
+            try {
+              if ((await handle.stat()).size > 32 * 1024 * 1024) throw Error("单个输入文件超过 32 MiB");
+              assertWorkOwner();
+              const bytes = await handle.readFile();
+              assertWorkOwner();
+              rememberRead(ref);
+              return bytes;
+            } finally { await handle.close(); }
+          },
+          sheetCsv: async (ref, sheet) => {
+            const [folderRoot, relative] = locate(ref);
+            const csv = await exportSheetCsv(folderRoot, relative, sheet, reviewRead);
+            assertWorkOwner();
+            rememberRead(ref);
+            return csv;
+          },
+        });
+        const destination = this.projects!.artifactDestination(a.session);
+        await scopedReview({
+          tool: name, target: destination, files: [{ path: destination, action: "create" }],
+          defaultDecision: a.scheduled ? "allow" : "ask", reason: "保存文件转换结果",
+          message: "保存转换结果？\n\n" + outputs.map(file => file.title + "." + file.format).join("\n") + "\n\n保存目录：" + destination,
+        });
+        const saved = [];
+        for (const file of outputs) {
+          assertWorkOwner();
+          saved.push(JSON.parse(await this.saveArtifact(a, input, { ...file, label: "文件转换结果", callId: id,
+            summary: file.title, content: file.bytes.toString("base64"), binary: true, confirmed: true })));
+        }
+        result = JSON.stringify({ artifacts: saved });
+      } else if (name === "draft_schedule" && work) {
+        protectWorkSession();
+        const description = requiredString(args.description, "定时工作要求");
+        const recognized = await work.draftSchedule(workContext, description);
+        assertWorkOwner();
+        const draftId = randomUUID();
+        db.prepare("INSERT INTO schedule_conversation_drafts(id,run,owner,body) VALUES (?,?,?,?)")
+          .run(draftId, a.id, workContext.owner, JSON.stringify(recognized));
+        const { draft, notes } = recognized;
+        const summary = scheduleConversationSummary(draft, notes, draft.projectId ? this.projects?.get(draft.projectId).name : undefined,
+          draft.workspace ? basename(this.store.root(draft.workspace)) : undefined);
+        workEvent = { type: "schedule.draft", text: JSON.stringify(summary), ref: draftId };
+        result = JSON.stringify({ draftId, state: "draft", ...summary });
+      } else if ((name === "task_command" || name === "task_file") && a.approvalMode) {
         const base = input.projectId ? this.projects?.ready(input.projectId).root
           : this.store.workspaceKind(a.workspace) === "files" ? root : this.projects?.taskDir(a.session);
         const access = {
@@ -962,8 +1381,8 @@ export class Engine {
         await review({ tool: name, target: slug, defaultDecision: "ask", reason: "连接器重新授权需要确认",
           message: "允许重新授权连接器「" + slug + "」？" });
         result = await this.options.connectorReconnect(a.id, slug, signal);
-      } else if (a.connectorTools.has(name)) {
-        const binding = a.connectorTools.get(name)!;
+      } else if (connector) {
+        const binding = connector;
         const needsApproval = !a.scheduled && (a.approvalMode === "always" || (binding.requiresApproval !== false && a.approvalMode !== "full"));
         const blocked = a.scheduled && binding.requiresApproval !== false;
         await review({ tool: name, target: binding.connectorSlug + " / " + binding.toolName, host: binding.host,
@@ -973,7 +1392,8 @@ export class Engine {
         if (!this.options.connectorTool)
           throw Error("连接器运行时不可用");
         await this.reviewOutbound(a, JSON.stringify(args), "连接器参数 / " + binding.connectorSlug, id, audits);
-        result = await this.options.connectorTool(a.id, binding, args, signal);
+        await verifyToolAllowed();
+        result = await this.options.connectorTool(a.id, binding, args, signal, verifyToolAllowed);
       } else if (name === "list_materials") {
         const page = Math.max(1, Math.trunc(Number(args.page ?? 1)) || 1);
         const dir = typeof args.dir === "string" ? args.dir.replaceAll("\\", "/") : "";
@@ -1196,6 +1616,24 @@ export class Engine {
         result = JSON.stringify([...a.localMethods].filter(([key, skill]) =>
           [key, skill.name, skill.description].some((value) => value.toLowerCase().includes(query)),
         ).slice(0, 20).map(([key, skill]) => ({ key, name: skill.name, description: skill.description.slice(0, 160) })));
+      } else if (name === "run_skill_action") {
+        const key = String(args.key ?? "");
+        const method = a.localMethods.get(key);
+        const action = method?.actions?.find((item) => item.id === args.action);
+        if (!method || !action || !a.loadedMethods.has(key)) throw Error("请先加载本轮授权的技能动作");
+        const local = parseSkillKey(key);
+        if (local && !this.options.localSkills?.isInstalled(local[1]))
+          throw Error("技能未安装或已停用：" + method.name);
+        if (method.marketSlug && !this.options.skills?.({ workspace: a.workspace }).some((entry) => entry.key === key))
+          throw Error("技能未安装或已停用：" + method.name);
+        if (typeof args.input !== "string" || Buffer.byteLength(args.input) > maxSkillActionJsonBytes)
+          throw Error("技能动作输入必须是 JSON，且不超过 64 KiB");
+        const actionInput: unknown = JSON.parse(args.input);
+        await review({
+          tool: name, target: method.name + " / " + action.id, defaultDecision: "allow",
+          reason: "执行已加载的技能动作（" + skillActionLanguage(action) + "），仅在隔离环境内处理 JSON",
+        });
+        result = skillActionJson(await runSkillAction(action, actionInput, signal));
       } else if (name === "load_skill" || name === "read_skill_resource") {
         const key = String(args.key ?? "");
         const method = a.localMethods.get(key);
@@ -1228,6 +1666,9 @@ export class Engine {
               key,
               baseDirectory: loaded.baseDirectory,
               instructions: loaded.instructions,
+              actions: describeSkillActions(method.actions)?.map(action => ({ ...action,
+                available: action.language === "javascript" || process.platform === "win32",
+              })),
               resources: method.resources.map(({ name, kind }) =>
                 kind === "docx" ? { name, kind, template: key + "/" + name } : { name, kind }),
             });
@@ -1245,7 +1686,11 @@ export class Engine {
         if (!["create", "delete"].includes(action))
           throw Error("已安装技能不可编辑；技能操作只能是 create 或 delete");
         if (a.scheduled) throw Error("定时任务不允许修改技能");
-        const reply = await this.ask(a, "允许" + action + "技能？", "approval");
+        const actions = action === "create" && args.actions !== undefined
+          ? generatedSkillActions(parseSkillActions(jsonArgument(args.actions, "技能动作"))) : [];
+        const summary = describeSkillActions(actions)?.map(item => item.id + " · " + item.language) ?? [];
+        const headline = action === "create" ? "允许创建技能？" : "允许删除技能？";
+        const reply = await this.ask(a, summary.length ? headline + "\n\n" + summary.join("\n") : headline, "approval", id);
         signal.throwIfAborted();
         if (reply !== "allow") throw Error("技能修改未获批准");
         const skills = this.options.localSkills;
@@ -1262,12 +1707,20 @@ export class Engine {
           ({ manifest }) => manifest.id === idOrName || manifest.name === idOrName,
         );
         if (action === "create") {
+          if (actions.length) {
+            await review({ tool: "run_skill_action", target: idOrName || "新建技能", defaultDecision: "allow",
+              reason: "在隔离环境中验证新技能的脚本样例", message: "允许验证新技能的脚本样例？" });
+            for (const action of actions) await testSkillAction(action, signal);
+            signal.throwIfAborted();
+            if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，请重新创建技能");
+          }
           const draft = skills.createDraft({
             patch: {
               name: String(args.name ?? "").trim(),
               description: String(args.description ?? "").trim(),
               instructions: String(args.instructions ?? ""),
               ...(toolList ? { tools: toolList } : {}),
+              ...(actions.length ? { actions } : {}),
             },
             resources: [],
           });
@@ -1334,7 +1787,16 @@ export class Engine {
           throw Error("请提供有效的逐项能力评估");
         const draftId = a.expert.draftId;
         const changes = patch as ExpertDraftPatch;
+        const before = draftService.getOpenDraft(draftId);
         const proposed = draftService.previewPatch(draftId, baseRevision, changes);
+        if (changes.actions !== undefined)
+          changes.actions = proposed.actions = generatedSkillActions(proposed.actions ?? [], before.actions);
+        if (changes.skills !== undefined) {
+          changes.skills = proposed.skills = proposed.skills.map(skill => {
+            if (!skill.actions) return skill;
+            return { ...skill, actions: generatedSkillActions(skill.actions, before.skills.find(item => item.id === skill.id)?.actions) };
+          });
+        }
         if (isSkillId(draftId) && (proposed.skillRefs?.length || proposed.skills.length))
           throw Error("独立技能不能包含其他技能");
         for (const ref of proposed.skillRefs ?? []) {
@@ -1377,7 +1839,26 @@ export class Engine {
         } else {
           this.store.emit(a.id, "expert.scope", scope);
         }
-        result = JSON.stringify(draftService.patchDraft(draftId, baseRevision, changes));
+        const changedActions = [
+          ...(proposed.actions ?? []).filter((action) =>
+            !isDeepStrictEqual(action, before.actions?.find((item) => item.id === action.id))),
+          ...proposed.skills.flatMap((skill) => (skill.actions ?? []).filter((action) =>
+            !isDeepStrictEqual(action, before.skills.find((item) => item.id === skill.id)?.actions
+              ?.find((item) => item.id === action.id)))),
+        ];
+        if (changedActions.length) {
+          await review({ tool: "run_skill_action", target: draftId, defaultDecision: "allow",
+            reason: "在隔离环境中验证草稿的脚本样例", message: "允许验证草稿的脚本样例？" });
+          for (const action of changedActions) await testSkillAction(action, signal);
+        }
+        signal.throwIfAborted();
+        if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，请重新提交草稿");
+        const saved = draftService.patchDraft(draftId, baseRevision, changes);
+        if (changedActions.length) {
+          const samples = changedActions.reduce((total, action) => total + action.cases.length, 0);
+          this.store.emit(a.id, "expert.actions-tested", "脚本动作样例已通过 · " + samples + " 项", saved.id);
+        }
+        result = JSON.stringify(saved);
         if (coverage === "partial")
           this.store.emit(a.id, "expert.scope-result", "已按确认的可行范围保存草稿。");
       } else if (
@@ -1408,7 +1889,12 @@ export class Engine {
         });
         if (word && input.bases.length && !sources.length)
           throw Error("请先检索并读取所选知识库的规则原文，再生成审核报告");
-        let body = args.content;
+        let body = normalizeReportBody(args.content).trim();
+        const heading = reportHeading(body);
+        const title = heading || (word ? specificReportTitle(args.title) : undefined);
+        if (word && !title) throw Error("请提供能说明主题的 Word 文档标题，填写 title 或在正文开头写 # 标题");
+        if (title && !heading) body = `# ${title}\n\n${body}`;
+        const artifactTitle = title || label;
         if (word && typeof args.template === "string") {
           const [key, resourceName] = args.template.split("/");
           let template: string;
@@ -1427,7 +1913,7 @@ export class Engine {
           }
           body = composeWordTemplate(await wordTemplateText(template), body);
         }
-        const content = word
+        const content = word && (sources.length || a.tools.includes("read_rule"))
           ? body +
             "\n\n## 规则依据\n" +
             (sources.join("\n\n") || "本次未选择知识库，规则合规性待人工核实。")
@@ -1438,26 +1924,28 @@ export class Engine {
             "保存" + label + "？\n\n" + content,
             "approval",
             id,
+            title ? reportTitleDetail + title : undefined,
           )) !== "allow"
         )
           throw Error("用户未批准保存");
         signal.throwIfAborted();
         const ref = randomUUID();
-        result = "报告编号 " + ref;
-        this.store.tx(() => {
+        const format = word ? "docx" : "md";
+        result = this.store.tx(() => {
           db.prepare(
             "INSERT INTO artifacts(id,run,content,format) VALUES (?,?,?,?)",
-          ).run(ref, a.id, content, word ? "docx" : "md");
+          ).run(ref, a.id, content, format);
+          const filename = this.projects && !a.expert?.builder && !input.trialDraftId && !input.trialSkillDraftId
+            ? this.projects.record(ref, artifactTitle, format) : artifactTitle;
+          const receipt = `报告编号 ${ref}\n在答复中引用文件时，使用 ${artifactLink(ref, filename, format)}`;
           db.prepare("UPDATE calls SET result=? WHERE run=? AND id=?").run(
-            result,
+            receipt,
             a.id,
             id,
           );
-          if (this.projects && !a.expert?.builder && !input.trialDraftId && !input.trialSkillDraftId)
-            this.projects.record(ref,/^#{1,3}\s+(.{1,120})$/m.exec(body)?.[1]?.trim() || label,word ? "docx" : "md");
-          this.store.log(a.id, "artifact.created", label, ref, id,
-            /^#{1,3}\s+(.{1,120})$/m.exec(body)?.[1]?.trim() ?? "");
+          this.store.log(a.id, "artifact.created", label, ref, id, title ?? "");
           a.artifactTitles.push(label);
+          return receipt;
         });
         if (this.projects && !a.expert?.builder && !a.scheduled && !input.trialDraftId && !input.trialSkillDraftId) {
           try { await this.projects.publish(ref); }
@@ -1668,8 +2156,8 @@ export class Engine {
             }, a.webCallId, a.webAudits);
             return true;
           },
-          credentials: (request) => this.waitForWebPrompt(a, () => web.credentials(request)),
-          takeover: (request) => this.waitForWebPrompt(a, () => web.takeover(request)),
+          credentials: (request) => this.waitForWebPrompt(a, "web-credentials", () => web.credentials(request)),
+          takeover: (request) => this.waitForWebPrompt(a, "web-takeover", () => web.takeover(request)),
         });
         if (name === "web_type")
           await this.reviewOutbound(a, JSON.stringify(args), "网页填写", id, audits);
@@ -1692,7 +2180,7 @@ export class Engine {
       } else throw Error("工具或参数不受支持");
       for (const audit of audits.splice(0)) audit("completed");
       await this.reviewOutbound(a, result, "工具返回给模型 / " + name, id, audits);
-      if (untrustedToolOutput(name) || a.connectorTools.has(name))
+      if (["search_work", "open_work_reference", "inspect_artifact"].includes(name) || name === "run_skill_action" || untrustedToolOutput(name) || a.connectorTools.has(name))
         await this.reviewContent(a, s, result, name, "工具返回", id, audits);
       signal.throwIfAborted();
       if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，本次结果须重新核对");
@@ -1702,6 +2190,7 @@ export class Engine {
         id,
       );
       (a.resultRuleVersions ??= new Map()).set(id, ruleVersion);
+      if (workEvent) this.store.emit(a.id, workEvent.type, workEvent.text, workEvent.ref, id);
       this.store.emit(a.id, "tool.finished", name, "", id);
       for (const audit of audits) audit("completed");
       return result;
@@ -1720,7 +2209,10 @@ export class Engine {
     a: Active,
     input: Start,
     opts: {
-      format: "xlsx" | "csv" | "pdf" | "pptx";
+      format: "xlsx" | "csv" | "pdf" | "pptx" | "docx" | "png" | "jpeg" | "webp";
+      binary?: boolean;
+      sourceArtifactId?: string;
+      confirmed?: boolean;
       content: string;
       title: string;
       label: string;
@@ -1729,7 +2221,7 @@ export class Engine {
     },
   ) {
     if (
-      !a.scheduled && !a.approvalMode &&
+      !opts.confirmed && !a.scheduled && !a.approvalMode &&
       (await this.ask(a, "保存" + opts.label + "？\n\n" + opts.summary, "approval", opts.callId)) !== "allow"
     )
       throw Error("用户未批准保存");
@@ -1738,8 +2230,8 @@ export class Engine {
     const ref = randomUUID();
     this.store.tx(() => {
       db.prepare(
-        "INSERT INTO artifacts(id,run,content,format) VALUES (?,?,?,?)",
-      ).run(ref, a.id, opts.content, opts.format);
+        "INSERT INTO artifacts(id,run,content,format,binary,sourceArtifactId) VALUES (?,?,?,?,?,?)",
+      ).run(ref, a.id, opts.content, opts.format, Number(opts.binary ?? false), opts.sourceArtifactId ?? null);
       db.prepare("UPDATE calls SET result=? WHERE run=? AND id=?").run(
         "成果编号 " + ref,
         a.id,
@@ -1748,6 +2240,7 @@ export class Engine {
       if (this.projects && !a.expert?.builder && !input.trialDraftId && !input.trialSkillDraftId)
         this.projects.record(ref, opts.title, opts.format);
       this.store.log(a.id, "artifact.created", opts.label, ref, opts.callId, opts.title);
+      if (opts.sourceArtifactId) this.store.log(a.id, "artifact.revision", opts.sourceArtifactId, ref, opts.callId);
     });
     let state = "pending",
       message = "待确认保存";
@@ -1775,8 +2268,10 @@ export class Engine {
       artifactId: ref,
       name: opts.title,
       format: opts.format,
+      previewLink: artifactLink(ref, opts.title, opts.format),
       state,
       message,
+      sourceArtifactId: opts.sourceArtifactId,
     });
   }
   private limit(a: Active, message: string) {
@@ -1784,6 +2279,60 @@ export class Engine {
     a.limit = message;
     a.abort.abort();
     void a.stop?.().catch(() => {});
+  }
+  /**
+   * 审批超时后的批量文件重新预览：读取原批次的操作计划，在新一轮重新校验
+   * 目录、文件和权限，生成新的预览编号，用户再次确认后才执行。
+   * 本轮不调用模型，也不复用原批次的预览编号，保证写入只发生一次。
+   */
+  private async recoverBatchRun(a: Active, input: Start, batchId: string) {
+    const plan = this.fileBatches.plan(batchId, a.session);
+    if (plan.state !== "preview") throw Error("该批次已执行或正在执行，请查看现有结果");
+    const work = this.options.workTools;
+    const owner = work?.owner?.() ?? "";
+    if (plan.owner && plan.owner !== owner) throw Error("当前账号已变化，请重新发起任务");
+    const batchRoot = input.projectId ? this.projects?.ready(input.projectId).root : this.store.root(a.workspace);
+    if (!batchRoot) throw Error("请先选择有权操作的工作区");
+    const same = (left: string, right: string) => process.platform === "win32"
+      ? left.toLowerCase() === right.toLowerCase() : left === right;
+    if (!same(plan.root, batchRoot)) throw Error("工作区目录已变化，请重新发起任务");
+    const ruleVersion = this.security.rules().version;
+    const signal = a.abort.signal;
+    const guard = () => {
+      signal.throwIfAborted();
+      if (work && owner !== work.owner()) throw Error("当前账号已变化，请重新发起任务");
+      if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，请重新核对");
+    };
+    const audits: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
+    const scope = {
+      run: a.id, session: a.session, owner, root: batchRoot, signal, guard,
+      protectedRoots: [this.options.data, this.options.installation].filter(path => path !== undefined),
+      canPreview: (operation: SecurityOperation) => this.security.evaluate(operation).decision === "allow",
+      review: async (operation: SecurityOperation) => {
+        await this.reviewOperation(a, operation, "", audits);
+        guard();
+      },
+    };
+    try {
+      this.store.emit(a.id, "runtime.phase", "正在重新核对文件操作…");
+      const preview = await this.fileBatches.preview(scope, plan.operations);
+      this.store.emit(a.id, "file.batch-preview", JSON.stringify(preview), preview.batchId);
+      if (!preview.operations.some(item => item.status === "ready"))
+        throw Error("源文件或目录已变化，操作计划需要重新核对");
+      const receipt = await this.fileBatches.apply(scope, preview.batchId);
+      for (const audit of audits) audit("completed");
+      this.store.emit(a.id, "file.batch-result", JSON.stringify(receipt), receipt.batchId);
+      const done = receipt.operations.filter(item => item.status === "done").length;
+      const failed = receipt.operations.filter(item => item.status === "failed");
+      const skipped = receipt.operations.filter(item => item.status === "conflict").length;
+      const note = skipped ? "，跳过 " + skipped + " 项冲突项" : "";
+      if (failed.length)
+        return { status: "failed", result: "已完成 " + done + " 项文件操作，" + failed.length +
+          " 项失败：" + failed.slice(0, 5).map(item => item.to + " · " + (item.reason || "失败")).join("；") + note };
+      return { status: "completed", result: "已按新的预览完成 " + done + " 项文件操作" + note };
+    } finally {
+      for (const audit of audits.splice(0)) audit("failed");
+    }
   }
   private async run(
     a: Active, input: Start, sections: string[], selectedSkills: SkillEntry[], prepare?: StartOptions["prepare"],
@@ -1798,12 +2347,22 @@ export class Engine {
       status = "failed",
       result = "";
     let preparation: RunPreparation | undefined;
-    let timer = setTimeout(
-      () => this.limit(a, a.mediaPreparation ? "媒体准备超时，请减少附件数量或缩短媒体时长" : "已达到助手任务时限"),
+    let liveRevision = 0;
+    let settledStep: { turn: number; step: number } | undefined;
+    // 进入长等待交互时暂停计时，最后一个交互结算后按剩余时间恢复。
+    const deadline = createRunDeadline(
       (a.mediaPreparation ? 1800 : a.spec.limits.timeoutSeconds) * 1000,
+      () => this.limit(a, a.mediaPreparation ? "媒体准备超时，请减少附件数量或缩短媒体时长" : "已达到助手任务时限"),
     );
+    a.deadline = deadline;
     try {
       this.store.status(a.id, "preparing");
+      if (a.recoverBatch) {
+        const outcome = await this.recoverBatchRun(a, input, a.recoverBatch);
+        status = outcome.status;
+        result = outcome.result;
+        return;
+      }
       const settings = s = this.options.settings();
       if (!providerReady(settings)) throw Error("模型配置已失效，请检查设置后重试");
       const reviews: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
@@ -1857,8 +2416,7 @@ export class Engine {
         if (preparation.connectorStatus) sections.push(preparation.connectorStatus);
       }
       if (a.mediaPreparation) {
-        clearTimeout(timer);
-        timer = setTimeout(() => this.limit(a, "已达到助手任务时限"), a.spec.limits.timeoutSeconds * 1000);
+        deadline.extend(a.spec.limits.timeoutSeconds * 1000);
       }
       const contextAudits: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
       a.systemPrompt = this.systemPrompt(a.spec, a.expert, sections, a.scheduled);
@@ -1872,21 +2430,46 @@ export class Engine {
         .filter(Boolean).join("\n"), "任务上下文发送给模型", "", contextAudits);
       for (const audit of contextAudits) audit("completed");
       this.store.status(a.id, "running", ["run.started", "开始任务"]);
+      const startup = performance.now();
+      const timing = (stage: string, from: number) => this.store.emit(a.id, "runtime.timing", stage, "", "", String(Math.round(performance.now() - from)));
+      this.store.emit(a.id, "runtime.phase", "正在启动执行环境…");
       for (const [key, method] of a.localMethods)
         this.store.emit(a.id, "skill.available", method.name + " · v" + method.version, key);
       broker = await listenTools((id, name, args, caller) => {
+        if (name === ".assistant-text") {
+          const { revision, text, turn, step } = args;
+          if (caller === a.session && !a.abort.signal.aborted && typeof revision === "number" &&
+              Number.isSafeInteger(revision) && revision > liveRevision &&
+              typeof turn === "number" && typeof step === "number" &&
+              (!settledStep || turn > settledStep.turn || turn === settledStep.turn && step > settledStep.step) &&
+              typeof text === "string") {
+            liveRevision = revision;
+            if ((a.liveText ?? "") !== text) {
+              a.liveText = text || undefined;
+              this.options.changed?.();
+            }
+          }
+          return Promise.resolve("");
+        }
         if (input.execution === "team" && caller !== a.session) {
           if (!caller || !memberReadTools.includes(name)) throw Error("Team 成员无权调用 " + name);
           return this.tool(a, input, settings, `${caller}:${id}`, name, args);
         }
         return this.tool(a, input, settings, id, name, args);
+      }, {
+        // 工具可能停在追问处等待用户补充信息，通道空闲时间要覆盖这段等待。
+        idleTimeoutMs: (this.options.interactionTimeouts?.question ?? questionWaitMs) + 120_000,
       });
+      timing("tool_bridge", startup);
       a.abort.signal.throwIfAborted();
+      const launching = performance.now();
       h = await harness({
         spec: { ...a.spec, prompt: a.systemPrompt },
         root: (input.projectId ? this.projects?.ready(input.projectId).root
           : this.projects?.taskDir(a.session,false)) || this.store.root(a.workspace),
         home: join(this.options.data, "dsh", a.workspace, a.session),
+        compileCache: join(this.options.data, "dsh-compile-cache"),
+        signal: a.abort.signal,
         plugin: this.options.plugin,
         settings,
         session: a.session,
@@ -1910,13 +2493,19 @@ export class Engine {
       a.stop = () => h!.close();
       a.abort.signal.throwIfAborted();
       await h.start();
+      timing("runtime_initialize", launching);
+      const resuming = performance.now();
       if (
         this.store.db
           .prepare("SELECT restored FROM sessions WHERE id=?")
           .get(a.session)?.restored
-      )
+      ) {
+        this.store.emit(a.id, "runtime.phase", "正在恢复会话…");
         await h.resumeSession(a.session);
+        timing("session_resume", resuming);
+      }
       a.abort.signal.throwIfAborted();
+      this.store.emit(a.id, "runtime.phase", "正在生成内容…");
       const teamNames = new Map<string, string>();
       const userInput = [
         input.prompt,
@@ -1935,6 +2524,8 @@ export class Engine {
           const ev = n.params.event as {
             type: string;
             data?: {
+              turn?: number;
+              step?: number;
               message?: {
                 content?: { type: string; text?: string }[];
                 usage?: unknown;
@@ -1952,6 +2543,10 @@ export class Engine {
               .prepare("UPDATE sessions SET restored=1 WHERE id=?")
               .run(a.session);
           if (ev.type === "assistant/message") {
+            const { turn, step } = ev.data ?? {};
+            if (typeof turn === "number" && typeof step === "number") settledStep = { turn, step };
+            const hadLiveText = Boolean(a.liveText);
+            a.liveText = undefined;
             const msg = ev.data?.message;
             const text = msg?.content
               ?.filter((p) => p.type === "text")
@@ -1961,6 +2556,7 @@ export class Engine {
               const progress = msg?.content?.some(block => block.type === "tool-call");
               this.store.emit(a.id, progress ? "message.progress" : "message.delta", text);
             }
+            else if (hadLiveText) this.options.changed?.();
             if (msg?.usage) {
               const source = msg.source;
               const attribution = source?.kind === "model" && source.provider && source.model
@@ -1992,7 +2588,12 @@ export class Engine {
       if (a.scheduled && e instanceof ScheduleAuthorizationError)
         this.store.emit(a.id, "run.authorization_failed", result);
     } finally {
-      clearTimeout(timer);
+      deadline.stop();
+      a.liveText = undefined;
+      // 任务结束时清掉停放标记，避免已经结束的任务仍被当作等待中。
+      this.parked.delete(a.id);
+      this.resuming.delete(a.id);
+      a.parking = false;
       const cancelled = a.abort.signal.aborted;
       a.abort.abort();
       const resources = [a.web?.close(), h?.close(), broker?.close(), preparation?.close?.()];
@@ -2042,7 +2643,9 @@ export class Engine {
   private validateSelectedSkills(a: Active, selected: SkillEntry[]) {
     const catalog = this.options.skills;
     const library = this.options.localSkills;
-    const external = selected.filter(entry => entry.source !== "user");
+    const bundled = new Set(Object.keys(a.expert?.skillDocs ?? {}).map((id) =>
+      a.spec.id + "/" + id + "@" + (a.expert?.trial ? "draft-" + a.expert.draftRevision : a.expert?.version)));
+    const external = selected.filter((entry) => entry.source !== "user" && !bundled.has(entry.key));
     const liveKeys = external.length && catalog
       ? new Set(catalog({ workspace: a.workspace }).map(entry => entry.key)) : undefined;
     const unavailable = external.find(entry => liveKeys && !liveKeys.has(entry.key));
@@ -2073,6 +2676,28 @@ export class Engine {
       this.dispatch();
       return;
     }
+    // 已收到回复、等待重新取得名额：先放行等待，再按取消结算。
+    const resuming = this.resuming.get(id);
+    if (resuming) {
+      this.resuming.delete(id);
+      this.store.status(id, "cancelling");
+      resuming.task.abort.abort();
+      resuming.done();
+      await resuming.task.stop?.().catch(() => {});
+      await resuming.task.done;
+      return;
+    }
+    // 停在追问处并释放了并发名额：取消后不再恢复执行。
+    const parked = this.parked.get(id);
+    if (parked) {
+      this.parked.delete(id);
+      this.store.status(id, "cancelling");
+      parked.abort.abort();
+      await parked.stop?.().catch(() => {});
+      await parked.done;
+      this.dispatch();
+      return;
+    }
     const a = this.running.get(id);
     if (!a) return;
     this.store.status(id, "cancelling");
@@ -2082,6 +2707,7 @@ export class Engine {
   }
   shutdown() {
     this.closing ??= Promise.resolve().then(async () => {
+      this.warmup?.abort.abort();
       for (const [id, { task }] of this.queued) {
         this.sessions.delete(task.session);
         this.store.finish(id, "interrupted", "应用已退出，请核对输入与授权后重试");
@@ -2092,6 +2718,7 @@ export class Engine {
         return this.cancel(task.id);
       }));
       await this.projects?.flush();
+      await this.warmup?.done;
       this.store.db.close();
     });
     return this.closing;

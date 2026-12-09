@@ -295,7 +295,11 @@ export function createScheduleService(options: {
     return (db.prepare(`SELECT r.*, p.state='deleted' AS deleted FROM schedule_runs r JOIN schedule_plans p ON p.id=r.plan_id
       WHERE ${scope.where} ORDER BY r.planned_at DESC, r.id DESC`).all(...scope.params) as unknown as RunRow[]).map(toRun);
   }
-  function save(input: ScheduleDraft, id?: string, revision?: number, paused = false) {
+  function save(input: ScheduleDraft, id?: string, revision?: number, paused = false, fromConversation?: string) {
+    if (fromConversation) {
+      const previous = conversationDraft(fromConversation);
+      if (previous.plan_id) return String(previous.plan_id);
+    }
     const draft = validateDraft(input);
     options.validate(draft);
     const stamp = now(), current = owner();
@@ -318,10 +322,21 @@ export function createScheduleService(options: {
       const planId = randomUUID();
       db.prepare("INSERT INTO schedule_plans(id,owner,revision,body,state,next_at,created_at) VALUES (?,?,1,?,?,?,?)")
         .run(planId, current, JSON.stringify(draft), state, state === "active" ? at : null, stamp);
+      if (fromConversation) db.prepare("UPDATE schedule_conversation_drafts SET plan_id=?,body=? WHERE id=? AND owner=?")
+        .run(planId, JSON.stringify({ draft, notes: [] }), fromConversation, current);
       return planId;
     });
     changed();
     return saved;
+  }
+  function conversationDraft(id: string) {
+    const row = db.prepare("SELECT d.*,r.session FROM schedule_conversation_drafts d JOIN runs r ON r.id=d.run WHERE d.id=? AND d.owner=?")
+      .get(id, owner());
+    if (!row) throw Error("计划草稿已移除或当前账号无权访问");
+    return row;
+  }
+  function saveConversation(input: ScheduleDraft, draftId: string) {
+    return save(input, undefined, undefined, false, draftId);
   }
   function stopQueued(id: string, reason: string) {
     db.prepare("UPDATE schedule_runs SET status='cancelled',result=?,finished_at=? WHERE plan_id=? AND status='queued'")
@@ -664,7 +679,7 @@ export function createScheduleService(options: {
     return Boolean(db.prepare("SELECT 1 FROM schedule_plans WHERE state='active' LIMIT 1").get() ||
       db.prepare("SELECT 1 FROM schedule_runs WHERE status IN ('queued','starting','running') LIMIT 1").get());
   }
-  return { snapshot, view, runsForPlan, runById, exportRuns, save, pause, end, remove, runNow, retry, review, markRead, saveDefaults, saveTemplate, tick, hasWork, isScheduled, canExport, artifactRuns,
+  return { snapshot, view, runsForPlan, runById, exportRuns, save, conversationDraft, saveConversation, pause, end, remove, runNow, retry, review, markRead, saveDefaults, saveTemplate, tick, hasWork, isScheduled, canExport, artifactRuns,
     dispose: () => { disposed = true; } };
 }
 

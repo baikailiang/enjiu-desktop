@@ -7,6 +7,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 const root = pathToFileURL(process.cwd() + sep).href;
 registerHooks({
@@ -25,6 +26,21 @@ const browserHelp = execFileSync(process.execPath,
   { encoding: "utf8", windowsHide: true, timeout: 15000 });
 assert.match(browserHelp, /--browser/);
 console.log("安装版网页助手组件和登录窗口资源加载通过");
+const skillWorker = new Worker(resolve("build/skill-action-worker.mjs"), {
+  execArgv: [], env: {},
+  workerData: { script: "function run(input) { return {total: input * 2}; }", input: "21" },
+});
+try {
+  const message = await new Promise((resolve, reject) => {
+    skillWorker.once("message", resolve);
+    skillWorker.once("error", reject);
+    skillWorker.once("exit", () => reject(Error("安装版技能动作执行器提前退出")));
+  });
+  assert.deepEqual(message, { json: '{"total":42}' });
+  console.log("安装版 JavaScript 技能动作运行时加载并验证通过");
+} finally {
+  await skillWorker.terminate();
+}
 const core = resolve("..", "memorycore");
 for (const path of ["runtime.json", "LICENSE", "tdai-gateway.standalone.yaml", "src/gateway/server.ts"])
   await access(join(core, path));

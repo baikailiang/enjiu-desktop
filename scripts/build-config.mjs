@@ -18,6 +18,7 @@ export const builds = [
         "electron",
         "electron-updater",
         "koffi",
+        "sharp",
         "@modelcontextprotocol/*",
         "pdfjs-dist/*",
       ],
@@ -31,8 +32,19 @@ export const builds = [
         ),
       },
       banner: {
-        js: "import { createRequire } from 'node:module'; const require=createRequire(import.meta.url);",
+        js: "import { createRequire as createBundleRequire } from 'node:module'; const require=createBundleRequire(import.meta.url);",
       },
+      platform: "node",
+      format: "esm",
+    },
+  },
+  {
+    name: "skill-action-worker",
+    config: {
+      entryPoints: ["packages/agent-engine/skill-action-worker.mjs"],
+      outfile: "build/skill-action-worker.mjs",
+      bundle: true,
+      packages: "external",
       platform: "node",
       format: "esm",
     },

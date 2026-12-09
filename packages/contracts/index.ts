@@ -3,6 +3,17 @@ import type { CollabApi } from "./collab";
 import type { LibraryApi } from "./library";
 import type { ScheduleDraft, ScheduleOptions, ScheduleRecognition, ScheduleRun, ScheduleRunQuery, ScheduleView } from "./schedule";
 import type { TaskReference, TaskReferenceChoices, TaskReferenceQuery, TaskReferenceSource } from "./task-references";
+import type { TaskAttachment } from "./attachments";
+import type { PendingItem } from "./pending";
+
+export type { PendingItem, PendingKind, PendingRecovery, PendingState } from "./pending";
+export {
+  approvalWaitMs,
+  isPendingRecoverable,
+  isPendingWaiting,
+  pendingKindLabels,
+  questionWaitMs,
+} from "./pending";
 
 export type TaskMode = "ask" | "do";
 export type ApprovalMode = "always" | "auto" | "full";
@@ -34,11 +45,20 @@ export interface ConversationGroup {
   name: string;
   createdAt: number;
   pinnedAt?: number;
+  /** 归档时间，归档后从分组列表移到「已归档」。 */
+  archivedAt?: number;
+  /** 分组图标与颜色，未设置时按默认文件夹样式展示。 */
+  icon?: import("./projects").ProjectIcon;
+  color?: import("./projects").ProjectColor;
 }
 export interface Session {
   execution?: "team";
   projectId?: string;
   groupId?: string;
+  /** 在「最近」中置顶的时间。 */
+  pinnedAt?: number;
+  /** 归档时间，归档后从「最近」移到「设置 → 已归档」。 */
+  archivedAt?: number;
   agentId: string;
   id: string;
   workspace: string;
@@ -55,6 +75,7 @@ export interface Run {
   prompt: string;
   status: string;
   result: string;
+  liveText?: string;
   mode: TaskMode;
   skills?: string[];
   connectors?: string[];
@@ -68,6 +89,8 @@ export interface Run {
   draftRevision?: number;
   trial?: boolean;
   unread?: boolean;
+  /** 本轮用户消息附带的附件；字节保存在主进程的副本里。 */
+  attachments?: TaskAttachment[];
 }
 export interface Entry {
   at?: number | null;
@@ -137,8 +160,10 @@ export interface UsageSummary {
   pricedModels: ModelPrice[];
 }
 export interface Snapshot {
-  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review"; message: string}>;
+  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review"; message: string; name?: string; title?: string}>;
   projects?: import('./projects').Project[];
+  /** 当前账号可见、仍可从侧栏找到的待处理事项（等待中、超时、执行已中断）。 */
+  pending?: PendingItem[];
   groups: ConversationGroup[];
   workspaces: Workspace[];
   sessions: Session[];
@@ -202,6 +227,8 @@ export interface Start {
   fileRefs?: string[];
   taskReference?: TaskReference;
   materialFiles?: MaterialGrant[];
+  /** 已导入的通用附件 ID，由主进程绑定到本轮任务。 */
+  attachments?: string[];
 }
 export interface ExpertMarketAccess {
   bundle: string;
@@ -403,12 +430,34 @@ export interface ExpertInfo {
   tools: string[];
   hired: boolean;
 }
+export const skillActionLanguages = ["javascript", "powershell"] as const;
+export type SkillActionLanguage = (typeof skillActionLanguages)[number];
+export const defaultSkillActionLanguage: SkillActionLanguage = "javascript";
+export const skillActionLanguageLabels: Record<SkillActionLanguage, string> = {
+  javascript: "JavaScript", powershell: "PowerShell",
+};
+
+export interface SkillAction {
+  language?: SkillActionLanguage;
+  id: string;
+  description: string;
+  input: string;
+  output: string;
+  script: string;
+  cases: { input: unknown; expected: unknown }[];
+}
+
+export function skillActionLanguage(action: Pick<SkillAction, "language">): SkillActionLanguage {
+  return action.language ?? "powershell";
+}
+
 export interface ExpertDraftSkill {
   id: string;
   name: string;
   version: string;
   instructions: string;
   tools: string[];
+  actions?: SkillAction[];
 }
 export interface ExpertResource {
   name: string;
@@ -445,6 +494,7 @@ export interface ExpertDraft {
   limits: { timeoutSeconds: number; maxToolCalls: number };
   skills: ExpertDraftSkill[];
   resources: ExpertResource[];
+  actions?: SkillAction[];
   skillRefs?: SkillReference[];
 }
 export interface ExpertDraftPatch {
@@ -460,12 +510,14 @@ export interface ExpertDraftPatch {
   connectors?: string[];
   limits?: { timeoutSeconds?: number; maxToolCalls?: number };
   skillRefs?: SkillReference[];
+  actions?: SkillAction[];
   skills?: {
     id: string;
     name: string;
     version?: string;
     instructions: string;
     tools?: string[];
+    actions?: SkillAction[];
   }[];
 }
 export interface ExpertDraftSummary {
@@ -601,9 +653,11 @@ export interface UiSelection {
   expandedGroupIds?: string[];
 }
 export interface GroupApi {
-  create(name: string): Promise<ConversationGroup>;
+  create(name: string, appearance?: { icon?: import("./projects").ProjectIcon; color?: string }): Promise<ConversationGroup>;
   rename(id: string, name: string): Promise<ConversationGroup>;
+  update(id: string, details: { name: string; icon?: import("./projects").ProjectIcon; color?: string }): Promise<ConversationGroup>;
   pin(id: string, pinned: boolean): Promise<void>;
+  archive(id: string, archived: boolean): Promise<void>;
   remove(id: string): Promise<void>;
   move(session: string, groupId?: string): Promise<void>;
 }
@@ -616,12 +670,40 @@ export interface Api {
   groups: GroupApi;
   projects: import('./projects').ProjectApi;
   library: LibraryApi;
+  /** 同步 Windows 标题栏（最小化/最大化/关闭）的底色与图标色，随深浅色主题切换。 */
+  setWindowTheme?(theme: "dark" | "light"): Promise<void>;
+  /** 直接读取任务产物的字节（用于右侧预览，不依赖磁盘文件）。 */
+  artifactBytes?(id: string): Promise<{ name: string; buffer: Uint8Array }>;
   agents(): Promise<AgentSummary[]>;
   state(cursor?: { session: string; draftId?: string; after: number }): Promise<Snapshot>;
   workspace(): Promise<string | undefined>;
   pickScheduleFiles(): Promise<Array<{ name: string; path: string }>>;
   pickMaterialFiles(): Promise<MaterialPick[]>;
+  /** 粘贴/选择文件后走通用附件入口：快照复制到应用目录，返回每个文件的结果。 */
+  attachFiles(paths: string[]): Promise<import("./attachments").AttachmentImportResult[]>;
+  /** 浏览器没有给出文件项时，由主进程读取剪贴板里的 CF_HDROP。 */
+  attachFromClipboard(): Promise<import("./attachments").AttachmentImportResult[]>;
+  /** 「＋ 添加文件」与粘贴共用：打开系统选择框并导入附件。 */
+  pickAttachments(): Promise<import("./attachments").AttachmentImportResult[]>;
+  /** 浏览器只给了字节、没有磁盘路径时，按块传回主进程。 */
+  attachmentUploadBegin(input: { name: string; size: number; mime?: string }): Promise<{ id: string; chunkSize: number }>;
+  attachmentUploadChunk(id: string, offset: number, bytes: Uint8Array): Promise<void>;
+  attachmentUploadFinish(id: string): Promise<import("./attachments").TaskAttachment>;
+  attachmentUploadAbort(id: string): Promise<void>;
+  removeAttachment(id: string): Promise<void>;
+  /** 从已保存的副本另存；历史上的附件需要带 runId 做权限校验。 */
+  saveAttachment(id: string, runId?: string): Promise<boolean>;
+  /** 浏览器 File 对应的本地路径；拿不到时返回空串，改走分块传输。 */
+  filePathOf(file: File): string;
   taskMediaSource(request: import("./media").MediaPreviewRequest): Promise<import("./media").MediaPreviewSource>;
+  /** 系统麦克风授权状态；听写前用它区分「系统拒绝」和「没有设备」。 */
+  dictationStatus(): Promise<import("./dictation").DictationEnvironment>;
+  /** 用户在输入框点了麦克风：主窗口只在这次点击后的短时间内放行音频采集。 */
+  dictationArm(): Promise<import("./dictation").DictationEnvironment>;
+  /** 把录好的音频交给主进程，经 Steplume 登录会话提交转写，只换回纯文本。 */
+  dictationTranscribe(request: import("./dictation").DictationRequest): Promise<import("./dictation").DictationResult>;
+  /** 取消正在转写的录音；迟到的结果不会写回草稿。 */
+  dictationCancel(id: string): Promise<void>;
   start(input: Start): Promise<string>;
   requestFullAccess(session?: string): Promise<string | null>;
   revokeFullAccess(token: string): Promise<void>;
@@ -629,6 +711,7 @@ export interface Api {
   restoreProtectedFile(id: string): Promise<boolean>;
   exportProtectedFile(id: string): Promise<boolean>;
   securityRules(): Promise<import("./security").SecurityRules>;
+  securityToolOptions(): Promise<import("./security").SecurityToolOption[]>;
   saveSecurityRules(value: import("./security").SecurityRuleInput): Promise<import("./security").SecurityRules>;
   securityAudit(query?: string): Promise<import("./security").SecurityAuditEntry[]>;
   securityAuditPage(query: import("./security").SecurityAuditQuery): Promise<import("./security").SecurityAuditPage>;
@@ -639,6 +722,12 @@ export interface Api {
   setTaskConcurrency(value: number): Promise<number>;
   cancel(id: string): Promise<void>;
   answer(run: string, id: string, value: string): Promise<void>;
+  /** 超时或中断的追问、选择：在原会话发起新一轮，带上原问题、补充与已完成步骤。 */
+  resumePending(id: string, supplement: string): Promise<{ runId: string }>;
+  /** 超时的批量文件审批：从原批次重新校验并生成新预览，再次确认后执行。 */
+  retryBatchApproval(id: string): Promise<{ runId: string }>;
+  /** 定位网页人工操作时，把已打开的网页操作窗口恢复到前台。 */
+  revealWebPrompt(): Promise<boolean>;
   settings(): Promise<Settings>;
   configure(values: Settings): Promise<void>;
   usageSummary(): Promise<UsageSummary>;
@@ -665,6 +754,8 @@ export interface Api {
   schedulePlanRuns(id: string, limit?: number): Promise<{ runs: ScheduleRun[]; total: number }>;
   scheduleRun(id: string): Promise<ScheduleRun>;
   recognizeSchedule(description: string, projectId?: string): Promise<ScheduleRecognition>;
+  conversationSchedule(id: string): Promise<ScheduleRecognition & { planId?: string }>;
+  confirmConversationSchedule(id: string, draft: ScheduleDraft): Promise<string>;
   saveSchedule(input: ScheduleDraft, id?: string, revision?: number, paused?: boolean): Promise<string>;
   pauseSchedule(id: string, paused: boolean): Promise<void>;
   endSchedule(id: string): Promise<void>;
@@ -747,7 +838,7 @@ export interface Api {
   discardExpertCreation(input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">): Promise<void>;
   sessionDraft(id: string, session: string): Promise<ExpertDraft | undefined>;
   createSkillDraft(): Promise<ExpertDraft>;
-  skillPackage(action: "import" | "import-directory" | "export" | "install" | "disable" | "enable" | "uninstall", id?: string): Promise<CapabilityCatalog | null>;
+  skillPackage(action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall", id?: string): Promise<CapabilityCatalog | null>;
   skillDependents(id: string): Promise<{ experts: string[]; schedules: string[] }>;
   expertDraft(id: string): Promise<ExpertDraft>;
   saveExpertDraft(input: {
@@ -775,6 +866,8 @@ export interface Api {
   markRead(session: string, run: string): Promise<void>;
   onOpenSchedules(fn: () => void): () => void;
   onOpenSession(fn: (session: string) => void): () => void;
+  /** 点击系统通知或待处理列表：先加载会话，等卡片渲染后定位到具体交互。 */
+  onOpenInteraction(fn: (target: { session: string; run: string; interactionId: string }) => void): () => void;
 }
 declare global {
   interface Window {

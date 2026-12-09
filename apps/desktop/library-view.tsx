@@ -244,6 +244,8 @@ export function LibraryView(props: {
   const [preview, setPreview] = useState<LibraryFileBytes | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
+  // 资料来源树的宽度，支持拖动右侧分隔线调整
+  const [treeWidth, setTreeWidth] = useState(266);
   const [menu, setMenu] = useState<{ entry: LibraryEntry; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<{ kind: DialogKind; entry?: LibraryEntry } | null>(null);
   const [dialogName, setDialogName] = useState("");
@@ -1101,7 +1103,7 @@ export function LibraryView(props: {
                   onClick={() => openPersonalFolder(folder)}
                 >
                   <span className="lib-ftype folder" aria-hidden="true"><FileGlyph kind="folder" /></span>
-                  <span>{folder.name}</span>
+                  <span title={folder.name}>{folder.name}</span>
                 </button>
               </div>
               {open && renderFolderTree(folder.id, depth + 1)}
@@ -1181,6 +1183,25 @@ export function LibraryView(props: {
     const view = preview.buffer instanceof Uint8Array ? preview.buffer : new Uint8Array(preview.buffer);
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }, [preview]);
+  // 拖动资料来源树右侧的分隔线，向右拖动可看全被省略的任务名
+  function beginTreeResize(event: React.PointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = treeWidth;
+    const move = (e: PointerEvent) => {
+      setTreeWidth(Math.min(560, Math.max(200, Math.round(startWidth + e.clientX - startX))));
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      document.body.classList.remove("resizing-lib-tree");
+    };
+    document.body.classList.add("resizing-lib-tree");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
   const moveEntry =
     dialog?.kind === "move" || dialog?.kind === "teamMove" ? dialog.entry : undefined;
   const moveIsTeam = dialog?.kind === "teamMove";
@@ -1417,7 +1438,8 @@ export function LibraryView(props: {
       </header>
 
       <div className="lib-workspace">
-        <aside className="lib-tree" aria-label="资料来源">
+        <aside className="lib-tree" aria-label="资料来源"
+          style={{ width: treeWidth, flex: `0 0 ${treeWidth}px` }}>
           <button
             type="button"
             className={"lib-tree-shortcut" + (source === "recent" ? " active" : "")}
@@ -1465,7 +1487,7 @@ export function LibraryView(props: {
                   onClick={() => openArtifactFolder(entry)}
                 >
                   <span className="lib-ftype folder" aria-hidden="true"><FileGlyph kind="folder" /></span>
-                  <span>{entry.name}</span>
+                  <span title={entry.name}>{entry.name}</span>
                 </button>
               </div>
             ))}
@@ -1561,6 +1583,21 @@ export function LibraryView(props: {
             </>
           )}
         </aside>
+        <div
+          className="lib-tree-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整资料来源宽度"
+          title="拖动调整宽度，双击恢复默认"
+          tabIndex={0}
+          onPointerDown={beginTreeResize}
+          onDoubleClick={() => setTreeWidth(266)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            setTreeWidth(value => Math.min(560, Math.max(200, value + (event.key === "ArrowRight" ? 16 : -16))));
+          }}
+        />
 
         <main className={"lib-content" + (!searching && selected ? " previewing" : "")}>
           <div className="lib-crumbbar">

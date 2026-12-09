@@ -16,6 +16,43 @@ interface DynamicTool {
   inputSchema: Record<string, unknown>;
 }
 
+function forwardAssistantText(ctx: Context) {
+  const rootSession = process.env.STEPLUME_SESSION;
+  if (!rootSession || !process.env.STEPLUME_PIPE) return;
+  let attempt: { id: string; turn: number; step: number; text: string } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let revision = 0;
+  const send = (text: string) => {
+    timer = undefined;
+    if (!attempt) return;
+    const { turn, step } = attempt;
+    void callBridge(".assistant-text", { turn, step, revision: ++revision, text }, {
+      callId: `assistant-text-${revision}`, signal: AbortSignal.timeout(2000), agent: { id: rootSession },
+    }).catch(() => {});
+  };
+  ctx.on("agent/assistant-stream", ({ agent, frame }) => {
+    if (agent.session.id !== rootSession) return;
+    if (frame.type === "start") {
+      clearTimeout(timer);
+      timer = undefined;
+      attempt = { id: frame.attemptId, turn: frame.turn, step: frame.step, text: "" };
+      if (revision) send("");
+    } else if (attempt?.id === frame.attemptId) {
+      if (frame.type === "end") {
+        clearTimeout(timer);
+        if (attempt.text) send("");
+        timer = undefined;
+        attempt = undefined;
+      } else if (frame.chunk.type === "text-delta" && frame.chunk.text && attempt.text.length < 64000) {
+        const first = attempt.text.length === 0;
+        attempt.text = (attempt.text + frame.chunk.text).slice(0, 64000);
+        if (first) send(attempt.text);
+        else if (!timer) timer = setTimeout(() => { if (attempt) send(attempt.text); }, 80);
+      }
+    }
+  }, { global: true });
+}
+
 function safeText(value: unknown, max = 4000) {
   return typeof value === "string" ? value.slice(0, max) : "";
 }
@@ -108,6 +145,7 @@ function dynamicTools(): DynamicTool[] {
 }
 
 export function apply(ctx: Context) {
+  forwardAssistantText(ctx);
   const allowed: unknown = JSON.parse(process.env.STEPLUME_TOOLS ?? "[]");
   if (!Array.isArray(allowed) || !allowed.every((name) => typeof name === "string"))
     throw Error("助手工具授权无效");
@@ -121,7 +159,7 @@ export function apply(ctx: Context) {
     ]),
   ];
   for (const tool of staticTools) {
-    const optional = "optionalFields" in tool ? tool.optionalFields : [];
+    const optional = "optionalFields" in tool ? tool.optionalFields ?? [] : [];
     const parameters: ParameterSchemaSpec = Object.fromEntries([
       ...tool.fields.map((f) => [f, { type: "string", required: true }]),
       ...optional.map((f) => [f, { type: "string" }]),

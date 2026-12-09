@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FileOverwriteEntry } from "../../packages/contracts/file-protection";
 import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
 import { SettingsRow, SettingsSection } from "./settings-ui";
-import { SecurityAudit, SecurityRuleSettings } from "./security-policy-view";
+import { SecurityRuleSettings } from "./security-policy-view";
 
 const status: Record<FileOverwriteEntry["state"], string> = {
   pending: "处理中",
@@ -72,8 +72,7 @@ export function SecurityCenter() {
   }
 
   return (
-    <>
-    <SecurityRuleSettings />
+    <SecurityRuleSettings>
     <SettingsSection title="文件保护" description="文件覆盖与删除的备份记录">
       <SettingsRow
         title="文件覆盖与删除记录"
@@ -111,7 +110,6 @@ export function SecurityCenter() {
         />
       ))}
     </SettingsSection>
-    <SecurityAudit />
-    </>
+    </SecurityRuleSettings>
   );
 }

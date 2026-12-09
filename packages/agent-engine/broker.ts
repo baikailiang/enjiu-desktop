@@ -7,9 +7,14 @@ export async function listenTools(
     args: Record<string, unknown>,
     session?: string,
   ) => Promise<string>,
+  options: {
+    /** 工具在等待用户回复时的最长空闲时间；超时后丢弃该通道。 */
+    idleTimeoutMs?: number;
+  } = {},
 ) {
   const key = randomBytes(32).toString("hex"),
-    pipe = "\\\\.\\pipe\\steplume-" + randomUUID();
+    pipe = "\\\\.\\pipe\\steplume-" + randomUUID(),
+    idleTimeoutMs = Math.max(125_000, options.idleTimeoutMs ?? 0);
   const sockets = new Set<Socket>(),
     work = new Set<Promise<void>>();
   const server = createServer((socket) => {
@@ -21,7 +26,7 @@ export async function listenTools(
       return;
     }
     socket.setEncoding("utf8");
-    socket.setTimeout(125000, () => socket.destroy());
+    socket.setTimeout(idleTimeoutMs, () => socket.destroy());
     let data = "",
       received = false;
     socket.on("data", (chunk) => {

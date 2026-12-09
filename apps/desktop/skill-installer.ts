@@ -1,20 +1,40 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import JSZip from "jszip";
 import { parseSkillDirectory, type SkillEntry } from "../../packages/skills";
+import { maxSkillActionsManifestBytes, skillActionJson, skillActionsFile } from "../../packages/skills/actions";
+import type { LocalSkills } from "../../packages/local-skills";
 
 const MAX_PACKAGE = 24 * 1024 * 1024;
 const MAX_FILE = 10 * 1024 * 1024;
 const MAX_FILES = 200;
+
+export async function exportSkillZip(id: string, bundle: ReturnType<LocalSkills["packageContents"]>) {
+  const zip = new JSZip();
+  const { name, description, category, tools } = bundle.configuration;
+  const oneLine = (value?: string) => (value ?? "").replace(/\s+/g, " ").trim();
+  zip.file("SKILL.md", [
+    "---", "slug: " + id, "name: " + oneLine(name), "description: " + oneLine(description),
+    "version: " + bundle.version + ".0.0", "category: " + oneLine(category),
+    "allowed-tools: " + tools.join(", "), "---", "", bundle["SKILL.md"], "",
+  ].join("\n"));
+  if (bundle.actions?.length) zip.file(skillActionsFile, skillActionJson(bundle.actions, maxSkillActionsManifestBytes));
+  for (const resource of bundle.resources)
+    zip.file("resources/" + resource.name, Buffer.from(resource.content, "base64"));
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
 
 export async function installSkillZip(options: {
   bytes: Uint8Array;
   root: string;
   slug: string;
   version: string;
+  expectedSha256?: string;
 }): Promise<SkillEntry> {
   if (options.bytes.length > MAX_PACKAGE) throw Error("技能包超过 24 MiB");
+  if (options.expectedSha256 && createHash("sha256").update(options.bytes).digest("hex") !== options.expectedSha256)
+    throw Error("技能包校验失败，请重新下载");
   const zip = await JSZip.loadAsync(options.bytes);
   const files = Object.values(zip.files).filter((file) => !file.dir);
   if (!files.length || files.length > MAX_FILES) throw Error("技能包文件数无效");

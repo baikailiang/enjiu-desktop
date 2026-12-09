@@ -113,7 +113,7 @@ try {
         uninstallerIcon: "apps/desktop/assets/brand.ico",
         perMachine: false,
         allowToChangeInstallationDirectory: true,
-        shortcutName: brand.productName,
+        shortcutName: brand.appName,
         uninstallDisplayName: brand.productName,
         artifactName: brand.installerName.replace(".exe", ".${ext}"),
       },

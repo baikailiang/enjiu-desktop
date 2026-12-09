@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { LearnedMemoryState, MemoryEntry } from "../../packages/contracts";
+import { useEffect, useState } from "react";
+import type { LearnedMemoryState } from "../../packages/contracts";
 import type { Project } from "../../packages/contracts/projects";
 import { SettingsRow } from "./settings-ui";
 
@@ -21,22 +21,17 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
   const api = window.desk;
   const [projectId, setProjectId] = useState("");
   const [state, setState] = useState<LearnedMemoryState>();
-  const [sources, setSources] = useState<MemoryEntry[]>();
   const [edit, setEdit] = useState<{ id: string; value: string }>();
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [clearConfirmation, setClearConfirmation] = useState(false);
   const scope = projects.some(project => project.id === projectId) ? projectId : undefined;
-  const activeScope = useRef("");
-  const sourceScope = JSON.stringify([account, scope, enabled]);
-  activeScope.current = sourceScope;
 
   useEffect(() => {
     let cancelled = false;
     let retry: ReturnType<typeof setTimeout>;
     setState(undefined);
-    setSources(undefined);
     setEdit(undefined);
     setError("");
     const load = () => {
@@ -134,23 +129,11 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
               <ul>{state.scenes.map(scene => <li key={scene.path}>{scene.summary || scene.path}</li>)}</ul>
             </details>
           )}
-          {sources && (sources.length ? <div className="memory-list">
-            {sources.map(source => <div className="memory-row" key={source.id}>
-              <div><b>{source.text}</b><small>{source.createdAt} · {source.source}</small></div>
-            </div>)}
-          </div> : <p className="memory-empty">这个范围没有原始对话。</p>)}
         </>
       )}
       {error && <p role="alert" className="settings-note">{error}</p>}
       <div className="memory-actions">
-        {state?.status === "ready" ? <button type="button" className="quiet memory-source" disabled={busy} onClick={() => {
-          if (sources) setSources(undefined);
-          else void api.learnedMemorySources(scope).then(next => {
-            if (activeScope.current === sourceScope) setSources(next);
-          }).catch(() => {
-            if (activeScope.current === sourceScope) setError("暂时无法读取记忆来源。");
-          });
-        }}>{sources ? "收起原始对话" : "查看最近原始对话"}</button> : <span />}
+        <span />
         {clearConfirmation ? (
           <div className="memory-confirm">
             <span>清空当前账号的自动记忆？手动偏好和任务历史会保留。</span>

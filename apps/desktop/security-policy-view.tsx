@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  controlledCommands, defaultFileProtection, directorySecurityRules, fileSecurityActions, fullAccessRestricted,
+  connectorToolRuleId, controlledCommands, defaultFileProtection, directorySecurityRules, fileSecurityActions, fullAccessRestricted,
+  matchesConnectorTool, type ConnectorToolIdentity, type SecurityToolOption,
   type CommandSecurityRule, type DirectorySecurityRule, type UrlSecurityRule,
   type FileProtectionSettings, type FileRuleDecision, type SecurityAuditPage, type SecurityAuditQuery, type SecurityRules,
   type SecurityRuleInput, type SensitiveDataPolicy,
@@ -8,13 +9,16 @@ import {
 import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
 import { SettingsRow, SettingsSection } from "./settings-ui";
 import { SecuritySelect } from "./security-select";
+import { builtinSecurityTools, connectorSecurityTools } from "./security-tool-catalog";
+import { AdvancedSecurityTools, SecurityToolInfo, SecurityToolPicker } from "./security-tool-picker";
 
 const ruleFields = {
-  blockedSites: ["禁止站点", "每行填写一个主机名，子域名一并拦截。应用于网页工具和任务连接器的 MCP 访问。"],
-  blockedTools: ["禁止工具", "每行填写一个工具标识，例如 task_command。可以从操作审计中查看实际使用的标识。"],
+  blockedSites: ["禁止站点", "每行填写一个主机名，省略协议、端口和路径。该主机和子域名一并拦截，适用于网页工具和任务连接器的 MCP 访问。"],
 } as const;
 type RuleField = keyof typeof ruleFields;
 type Draft = Record<RuleField, string> & {
+  blockedTools: string[];
+  blockedConnectorTools: ConnectorToolIdentity[];
   directoryRules: DirectorySecurityRule[];
   fileProtection: FileProtectionSettings;
   commandRules: CommandSecurityRule[];
@@ -48,7 +52,8 @@ function draftOf(value: SecurityRules): Draft {
     commandRules: value.commandRules ?? [],
     urlRules: value.urlRules ?? [],
     blockedSites: value.blockedSites.join("\n"),
-    blockedTools: value.blockedTools.join("\n"),
+    blockedTools: value.blockedTools,
+    blockedConnectorTools: value.blockedConnectorTools ?? [],
     disableFullAccess: value.disableFullAccess,
     modelReview: value.modelReview === true,
     operationReview: value.operationReview !== false,
@@ -75,17 +80,21 @@ function SecurityCheck({ checked, disabled, label, onChange }: {
 function SaveStateText({ state }: { state?: SaveState }) {
   if (!state) return null;
   return (
-    <span className={"security-save-state " + state.kind}>
+    <span role="status" className={"security-save-state " + state.kind}>
       {state.kind === "saving" ? "正在保存…" : state.kind === "saved" ? "已保存" : "保存失败：" + state.message}
     </span>
   );
 }
 
-export function SecurityRuleSettings() {
+export function SecurityRuleSettings({ children }: { children: ReactNode }) {
   const [rules, setRules] = useState<SecurityRules>();
   const [draft, setDraft] = useState<Draft>();
   const [states, setStates] = useState<Record<string, SaveState>>({});
   const [loadError, setLoadError] = useState("");
+  const [toolOptions, setToolOptions] = useState(builtinSecurityTools);
+  const [toolLoadError, setToolLoadError] = useState("");
+  const [toolDialog, setToolDialog] = useState<{ kind: "picker" | "advanced"; seed?: SecurityToolOption }>();
+  const { notify } = useFeedback();
   const api = window.desk;
   const rulesRef = useRef<SecurityRules | undefined>(undefined);
   const draftRef = useRef<Draft | undefined>(undefined);
@@ -153,7 +162,8 @@ export function SecurityRuleSettings() {
       commandRules: value.commandRules,
       urlRules: value.urlRules.filter(rule => rule.url.trim()),
       blockedSites: lines(value.blockedSites),
-      blockedTools: lines(value.blockedTools),
+      blockedTools: value.blockedTools,
+      blockedConnectorTools: value.blockedConnectorTools,
       disableFullAccess: value.disableFullAccess,
       modelReview: value.modelReview,
       operationReview: value.operationReview,
@@ -176,9 +186,15 @@ export function SecurityRuleSettings() {
         rulesRef.current = saved;
         setRules(saved);
         flash(status, { kind: "saved" }, true);
+        if (field === "blockedTools" && status === "auditTools") notify("已保存禁止工具规则");
       } catch (error) {
         if (fieldSeq.current[field] !== current) return;
         const base = draftOf(rulesRef.current!);
+        if (field === "blockedTools") {
+          apply({ blockedTools: base.blockedTools, blockedConnectorTools: base.blockedConnectorTools });
+          flash(status, { kind: "error", message: friendlyError(error) });
+          return;
+        }
         // 失败时界面回到最后一次实际生效的值；正在填写的那一条保留为空行，方便就地修正
         let restored: unknown;
         if (field === "urlRules" && at !== undefined && draftRef.current!.urlRules[at]) {
@@ -200,6 +216,33 @@ export function SecurityRuleSettings() {
         flash(status, { kind: "error", message: friendlyError(error) });
       }
     }, () => undefined);
+  }
+
+  useEffect(() => {
+    let active = true;
+    void api.securityToolOptions().then(options => {
+      if (active) { setToolOptions(options); setToolLoadError(""); }
+    }).catch(error => { if (active) setToolLoadError(friendlyError(error)); });
+    return () => { active = false; };
+  }, [api, toolDialog]);
+
+  function commitTools(ids: string[] | ((current: string[]) => string[]), fromAudit = false) {
+    if (rulesRef.current?.managed || !intentRef.current) return;
+    const intended = intentRef.current;
+    const previous = [...intended.blockedTools, ...intended.blockedConnectorTools.map(connectorToolRuleId)];
+    const next = typeof ids === "function" ? ids(previous) : ids;
+    const identities = new Map(intended.blockedConnectorTools.map(identity => [connectorToolRuleId(identity), identity]));
+    for (const tool of [...toolOptions, ...(toolDialog?.seed ? [toolDialog.seed] : [])])
+      if (tool.connector) identities.set(tool.id, tool.connector);
+    const blockedTools: string[] = [], blockedConnectorTools: ConnectorToolIdentity[] = [];
+    for (const id of new Set(next)) {
+      const identity = identities.get(id);
+      if (identity) blockedConnectorTools.push(identity);
+      else blockedTools.push(id);
+    }
+    apply({ blockedTools, blockedConnectorTools });
+    schedule("blockedTools", fromAudit ? "auditTools" : "blockedTools");
+    setToolDialog(undefined);
   }
 
   function commitText(key: RuleField) {
@@ -236,7 +279,7 @@ export function SecurityRuleSettings() {
   }
 
   if (!draft || !rules) {
-    return <SettingsSection title="规则管理" description="设备安全规则的当前版本与托管状态">
+    return <SettingsSection title="安全规则">
       {loadError
         ? <SettingsRow title="规则读取失败" detail={<InlineMessage tone="error">{loadError}</InlineMessage>} />
         : <EmptyState compact>正在读取安全规则…</EmptyState>}
@@ -244,11 +287,16 @@ export function SecurityRuleSettings() {
   }
 
   const locked = Boolean(rules.managed);
+  const shownTools = new Map(toolOptions.map(tool => [tool.id, tool]));
+  if (toolDialog?.seed) shownTools.set(toolDialog.seed.id, toolDialog.seed);
+  const blockedIds = [...draft.blockedTools, ...draft.blockedConnectorTools.map(connectorToolRuleId)];
+  const blocked = new Set(blockedIds);
   const renderField = (key: RuleField) => {
     const [label, description] = ruleFields[key];
     return <SettingsRow title={label} description={description}
       detail={<>
         <textarea className="security-rule-field" aria-label={label} rows={2} value={draft[key]} disabled={locked}
+          placeholder={key === "blockedSites" ? "example.com" : undefined}
           onChange={event => sketch({ [key]: event.currentTarget.value })}
           onBlur={() => commitText(key)}
           onKeyDown={event => {
@@ -304,7 +352,24 @@ export function SecurityRuleSettings() {
             checked={rules.managed ? fullAccessRestricted(rules) : draft.disableFullAccess}
             onChange={checked => { apply({ disableFullAccess: checked }); schedule("disableFullAccess", "disableFullAccess"); }} />
         </>} />
-      {renderField("blockedTools")}
+      <SettingsRow title="禁止工具"
+        description={locked ? "设备策略管理此规则。可以浏览和搜索工具。" : "选择禁止在任务中调用的工具。"}
+        control={<>
+          <button type="button" disabled={locked} onClick={() => setToolDialog({ kind: "picker" })}>添加禁止工具</button>
+          {locked && <button type="button" onClick={() => setToolDialog({ kind: "picker" })}>浏览工具</button>}
+          <button type="button" disabled={locked} onClick={() => setToolDialog({ kind: "advanced" })}>高级编辑</button>
+        </>}
+        detail={<>
+          <section className="security-tool-list" aria-label="已禁止的工具">
+            {!blockedIds.length && <p>暂无禁止工具</p>}
+            {blockedIds.map(id => <div className="security-tool-row" key={id}>
+              <SecurityToolInfo id={id} tool={shownTools.get(id)} />
+              <button type="button" disabled={locked} aria-label={"解除禁止 " + (shownTools.get(id)?.name ?? id)}
+                onClick={() => commitTools(current => current.filter(item => item !== id))}>解除禁止</button>
+            </div>)}
+          </section>
+          <div className="security-save-line"><SaveStateText state={states.blockedTools} /></div>
+        </>} />
       <SettingsRow title="命令规则"
         description="对受限档的单条受控命令加设审批或禁止。存在禁止规则时，终端会拦截无法核验的复杂命令。"
         detail={<>
@@ -460,10 +525,14 @@ export function SecurityRuleSettings() {
             }} />
         </>} />
     </SettingsSection>
-    <SettingsSection title="规则管理" description="设备安全规则的当前版本与托管状态">
-      <SettingsRow title={"当前规则版本 " + rules.version}
-        description={rules.configurationError ?? (rules.managed ? "由 Windows 设备策略统一管理，规则为只读。" : undefined)} />
-    </SettingsSection>
+    {children}
+    <SecurityAudit tools={shownTools} rules={draft} locked={locked} saveState={states.auditTools}
+      select={seed => setToolDialog({ kind: "picker", seed })} />
+    {toolDialog?.kind === "picker" && <SecurityToolPicker options={[...shownTools.values()]} blocked={blocked}
+      seed={toolDialog.seed?.id} locked={locked} error={toolLoadError} close={() => setToolDialog(undefined)}
+      submit={ids => commitTools(current => [...current, ...ids], !!toolDialog.seed)} />}
+    {toolDialog?.kind === "advanced" && !locked && <AdvancedSecurityTools ids={blockedIds} options={[...shownTools.values()]}
+      close={() => setToolDialog(undefined)} submit={commitTools} />}
   </>;
 }
 
@@ -472,7 +541,10 @@ const outcomes = { pending: "处理中", confirmed: "已批准", completed: "已
 const decisionOptions = [{ value: "", label: "全部" }, ...Object.entries(decisions).map(([value, label]) => ({ value, label }))];
 const outcomeOptions = [{ value: "", label: "全部" }, ...Object.entries(outcomes).map(([value, label]) => ({ value, label }))];
 
-export function SecurityAudit() {
+function SecurityAudit({ tools, rules, locked, select, saveState }: {
+  tools: Map<string, SecurityToolOption>; rules: Pick<Draft, "blockedTools" | "blockedConnectorTools">; locked: boolean;
+  select: (tool: SecurityToolOption) => void; saveState?: SaveState;
+}) {
   const [text, setText] = useState("");
   const [decision, setDecision] = useState<SecurityAuditQuery["decision"]>();
   const [outcome, setOutcome] = useState<SecurityAuditQuery["outcome"]>();
@@ -551,13 +623,21 @@ export function SecurityAudit() {
         <label>日期<input type="date" value={day} onChange={event => { resetPage(); setDay(event.currentTarget.value); }} /></label>
       </div>} />
     {exportError && <SettingsRow title="导出未完成" detail={<InlineMessage tone="error">{exportError}</InlineMessage>} />}
+    {saveState && <div className="security-save-line"><SaveStateText state={saveState} /></div>}
     {error ? <SettingsRow title="审计读取失败" detail={<InlineMessage tone="error">{error}</InlineMessage>} />
       : !page?.items.length && <EmptyState compact>{page ? "没有匹配的审计记录" : "正在读取记录…"}</EmptyState>}
-    {page?.items.map(entry => <SettingsRow key={entry.id} title={entry.tool}
-      description={[entry.taskTitle, new Date(entry.at).toLocaleString(), decisions[entry.decision], outcomes[entry.outcome]].join(" · ")}
-      detail={<><code className="settings-row-path">{entry.target}</code>
-        <small>{entry.reason} · 规则版本 {entry.ruleVersion}</small>
-        {entry.matchedRule && <small>命中规则 {entry.matchedRule}</small>}</>} />)}
+    {page?.items.map(entry => {
+      const candidate = connectorSecurityTools([], [entry])[0] ?? tools.get(entry.tool);
+      const tool = candidate ? tools.get(candidate.id) ?? candidate : undefined;
+      const blocked = rules.blockedTools.includes(entry.tool) || matchesConnectorTool(rules, tool?.connector);
+      return <SettingsRow key={entry.id} title={entry.tool}
+        description={[entry.taskTitle, new Date(entry.at).toLocaleString(), decisions[entry.decision], outcomes[entry.outcome]].join(" · ")}
+        detail={<><code className="settings-row-path">{entry.target}</code>
+          <small>{entry.reason} · 规则版本 {entry.ruleVersion}</small>
+          {entry.matchedRule && <small>命中规则 {entry.matchedRule}</small>}</>}
+        control={blocked ? <small>已禁止</small> : tool && <button type="button" disabled={locked}
+          onClick={() => select(tool)}>禁止此工具</button>} />;
+    })}
     {(cursors.length > 0 || page?.next) && <SettingsRow title={`第 ${cursors.length + 1} 页`} control={<>
       <button type="button" disabled={!page || !cursors.length} onClick={() => { setPage(undefined); setCursors(cursors.slice(0, -1)); }}>上一页</button>
       <button type="button" disabled={!page?.next} onClick={() => {
