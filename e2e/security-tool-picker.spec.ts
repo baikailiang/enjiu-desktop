@@ -73,6 +73,7 @@ test("安全中心搜索与多选，真实任务拦截及解除，按审计预�
     delete env.NODE_OPTIONS;
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow({ timeout: 60_000 });
+    await page.locator(".app-body").waitFor();
     page.setDefaultTimeout(45_000);
     await page.evaluate(port => window.desk.configure({
       provider: "custom", model: "tool-picker-fixture", apiKey: "fixture", enterprise: "", token: "",

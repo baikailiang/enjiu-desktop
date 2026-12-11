@@ -76,6 +76,7 @@ test("任务覆盖前展示路径和备份原因，安全中心保留审批记�
     }]));
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow();
+    await page.locator(".app-body").waitFor();
     await page.evaluate(() => window.desk.configure({
       provider: "deepseek-official", model: "deepseek-v4-flash", apiKey: "fixture", enterprise: "", token: "",
     }));

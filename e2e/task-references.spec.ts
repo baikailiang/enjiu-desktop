@@ -80,6 +80,7 @@ test("Electron 任务输入框展示唯一引用、区分同名产物并拒绝�
     await Promise.all([single.session, multiple.session, format.session, gate.session].map(configureHarness));
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow();
+    await page.locator(".app-body").waitFor();
     await page.evaluate(async () => window.desk.configure({
       provider: "deepseek-official", model: "deepseek-v4-flash", apiKey: "fixture", enterprise: "", token: "",
     }));

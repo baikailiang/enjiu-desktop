@@ -158,11 +158,6 @@ export function createCapabilityState(
         available:
           connector.id === "enterprise-knowledge" ? enterprise : true,
       })),
-      skillDrafts: (localSkills?.listDrafts() ?? [])
-        .filter((draft) => !draft.sessionId)
-        .map((draft) => ({
-          ...draft, name: draft.name === "未命名专家" ? "未命名技能" : draft.name,
-        })),
     };
   };
   return {

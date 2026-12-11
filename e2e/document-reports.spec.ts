@@ -144,6 +144,7 @@ test("生成 PDF、PPTX 和 Word，验证保存、同页预览与跨任务读取
     app = await launch();
     let page = await app.firstWindow();
     page.setDefaultTimeout(55_000);
+    await page.locator(".app-body").waitFor();
     await page.evaluate(() => window.desk.configure({
       provider: "deepseek-official", model: "deepseek-v4-flash", apiKey: "fixture", enterprise: "", token: "",
     }));

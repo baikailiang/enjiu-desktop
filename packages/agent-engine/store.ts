@@ -88,6 +88,8 @@ export class Store {
       add("sessions", "expertVersion", "expertVersion TEXT NOT NULL DEFAULT ''");
       add("sessions", "previousExpertId", "previousExpertId TEXT NOT NULL DEFAULT ''");
       add("sessions", "previousExpertVersion", "previousExpertVersion TEXT NOT NULL DEFAULT ''");
+      add("sessions", "hostSessionId", "hostSessionId TEXT");
+      add("sessions", "hostDraftId", "hostDraftId TEXT");
       add("sessions", "projectId", "projectId TEXT");
       add("sessions", "execution", "execution TEXT");
       add("sessions", "teamThread", "teamThread TEXT");
@@ -286,6 +288,45 @@ export class Store {
   sessionTitle(id: string) {
     const row = this.db.prepare("SELECT title FROM sessions WHERE id=?").get(id);
     return row ? String(row.title) : "";
+  }
+  /** 先建一条空会话作为可见线程锚点；第一条任务开始前它没有 run。 */
+  createSession(workspace: string, title: string, agentId = "") {
+    this.root(workspace);
+    const id = randomUUID();
+    this.db.prepare(
+      "INSERT INTO sessions(id,workspace,title,agentId,expertVersion,trial) VALUES (?,?,?,?,?,0)",
+    ).run(id, workspace, title.slice(0, 56), agentId, "");
+    this.changed();
+    return id;
+  }
+  /** 把创建会话挂到宿主线程；宿主在侧栏只出现一次。 */
+  setSessionHost(session: string, host: string) {
+    if (!session || !host || session === host) return;
+    const info = this.db.prepare("UPDATE sessions SET hostSessionId=? WHERE id=?").run(host, session);
+    if (info.changes) this.changed();
+  }
+  /** 记住宿主线程当前内联的草稿，用于把创建回合的 run 带进时间线。 */
+  setSessionDraft(host: string, draft: string) {
+    if (!host || !draft) return;
+    const info = this.db.prepare("UPDATE sessions SET hostDraftId=? WHERE id=?").run(draft, host);
+    if (info.changes) this.changed();
+  }
+  clearSessionDraft(host: string) {
+    const info = this.db.prepare("UPDATE sessions SET hostDraftId=NULL WHERE id=?").run(host);
+    if (info.changes) this.changed();
+  }
+  renameSession(id: string, title: string) {
+    const clean = title.trim().slice(0, 56);
+    if (!clean) return;
+    const info = this.db.prepare("UPDATE sessions SET title=? WHERE id=?").run(clean, id);
+    if (info.changes) this.changed();
+  }
+  /** 放弃创建后清掉只为创建而建的空线程，已有任务的会话保留。 */
+  dropEmptySession(id: string) {
+    const info = this.db.prepare(
+      "DELETE FROM sessions WHERE id=? AND NOT EXISTS(SELECT 1 FROM runs WHERE session=?)",
+    ).run(id, id);
+    if (info.changes) this.changed();
   }
   sessionAgent(input: Start) {
     if (!input.session) return input.agentId ?? "";
@@ -633,17 +674,18 @@ export class Store {
       sessions: this.db
         .prepare(
           `SELECT s.id,s.workspace,s.title,s.agentId,s.expertVersion,s.trial,s.projectId,s.execution,s.groupId,
-            s.pinnedAt,s.archivedAt,
+            s.pinnedAt,s.archivedAt,s.hostSessionId,
             (SELECT MAX(e.at) FROM events e JOIN runs r ON r.id=e.run WHERE r.session=s.id) AS updatedAt
            FROM sessions s WHERE s.teamThread IS NULL ORDER BY s.rowid DESC`,
         )
         .all()
-        .map(({ execution, updatedAt, groupId, pinnedAt, archivedAt, ...row }) => ({
+        .map(({ execution, updatedAt, groupId, pinnedAt, archivedAt, hostSessionId, ...row }) => ({
           ...row,
           ...(updatedAt ? { updatedAt } : {}),
           ...(groupId ? { groupId } : {}),
           ...(pinnedAt ? { pinnedAt: Number(pinnedAt) } : {}),
           ...(archivedAt ? { archivedAt: Number(archivedAt) } : {}),
+          ...(hostSessionId ? { hostSessionId: String(hostSessionId) } : {}),
           ...(execution === "team" ? { execution } : {}),
           trial: Boolean(row.trial),
         })) as unknown as Session[],

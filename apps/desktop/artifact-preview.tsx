@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import FileViewer, { setDefaultFullAssetBaseUrl } from "@file-viewer/react-full";
+import FileViewer from "./file-viewer";
 import { friendlyError } from "./feedback";
-
-setDefaultFullAssetBaseUrl("./file-viewer/");
 
 /** 旧产物文件名带 uuid 后缀（如「Word 报告-02ce7280-….docx」），展示时去掉，保留扩展名。 */
 function cleanArtifactName(name: string) {

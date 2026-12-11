@@ -99,6 +99,7 @@ test("普通对话完成批量整理、历史查找、Word 修订、PDF 转换�
   try {
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow({ timeout: 60_000 });
+    await page.locator(".app-body").waitFor();
     page.setDefaultTimeout(55_000);
     await page.evaluate(port => window.desk.configure({
       provider: "custom", model: "work-fixture", apiKey: "fixture", enterprise: "", token: "",

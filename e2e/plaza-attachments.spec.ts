@@ -24,6 +24,7 @@ test("知识广场引用和本地文件在同一附件栏，移除引用同步�
   const ref = "fixture-plaza-reference";
   try {
     const page = await app.firstWindow();
+    await page.locator(".app-body").waitFor();
     await app.evaluate(({ ipcMain }, {item, ref}) => {
       const submissions: Start[] = [];
       Reflect.set(globalThis, "plazaAttachmentSubmissions", submissions);

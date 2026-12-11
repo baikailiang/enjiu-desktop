@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import FileViewer, { setDefaultFullAssetBaseUrl } from "@file-viewer/react-full";
+import FileViewer from "./file-viewer";
 import type { MaterialPick } from "../../packages/contracts";
 import { artifactLibraryRoot } from "../../packages/contracts/library";
 import type {
@@ -16,8 +16,6 @@ import type {
 } from "../../packages/contracts/library";
 import { friendlyError, useFeedback } from "./feedback";
 import "./library.css";
-
-setDefaultFullAssetBaseUrl("./file-viewer/");
 
 const api = window.desk.library;
 const personalPrefix = "library:personal:";

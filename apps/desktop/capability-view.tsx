@@ -421,8 +421,6 @@ export function CapabilityDirectory(props: {
     return list;
   }, [rows, scope, query, filter, sort, tab]);
 
-  const skillDrafts = tab === "技能" ? props.catalog.skillDrafts ?? [] : [];
-  const visibleDrafts = scope === "mine" ? skillDrafts : [];
   const skillMarketTotal = tab === "技能" ? props.skillMarket?.total ?? 0 : 0;
   const installedMarketCount = props.catalog.experts.filter((expert) => expert.kind === "market").length;
   const remoteMarketTotal = Math.max(0, (props.market?.total ?? 0) - installedMarketCount);
@@ -433,14 +431,13 @@ export function CapabilityDirectory(props: {
         ? props.catalog.experts.length + remoteMarketTotal
         : skillMarketTotal || rows.length,
     mine: rows.filter((row) => row.active || row.owned).length +
-      (tab === "连接器" ? props.connectorPlugins.length : skillDrafts.length),
+      (tab === "连接器" ? props.connectorPlugins.length : 0),
   };
   const shownRows = filtered;
   // 没有数据时整块留白；但只要用户主动搜过（关键词/分类），就必须给出"没找到"的反馈
   const searching = Boolean(query.trim()) || Boolean(filter);
   const expertNothing = tab === "专家" && !searching && filtered.length === 0;
-  const skillNothing = tab === "技能" && !searching && filtered.length === 0
-    && visibleDrafts.length === 0;
+  const skillNothing = tab === "技能" && !searching && filtered.length === 0;
   // 连接器的加载、空态和登录提示由 ConnectorMarketView 自己处理
   const scopeNothing = expertNothing || skillNothing;
   // 专家市场是服务端分页，已加载的条目全部展示；技能/连接器仍是本地分批展开
@@ -762,48 +759,6 @@ export function CapabilityDirectory(props: {
         />
       )}
 
-      {visibleDrafts.length > 0 && (
-        <div className="draft-list">
-          {visibleDrafts.map((draft) => (
-            <article className="cap-card draft-card" key={draft.id}>
-              <button
-                type="button"
-                className="cap-open"
-                onClick={() => props.onOpenDraft(draft.id)}
-              >
-                <span className="cap-glyph cap-glyph-draft" aria-hidden="true">
-                  草
-                </span>
-                <span className="cap-body">
-                  <b>{draft.name || "未命名" + tab}</b>
-                  <small>
-                    {draft.description || "尚未填写简介，继续创建后可试运行。"}
-                  </small>
-                  <span className="cap-meta">
-                    <span className="cap-tag">创建草稿</span>
-                    <span className="cap-uses">
-                      r{draft.revision}
-                      {draft.baseVersion ? " · 基于 v" + draft.baseVersion : ""}
-                    </span>
-                  </span>
-                </span>
-              </button>
-              <span className="cap-act">
-                <button
-                  type="button"
-                  className="cap-plus"
-                  title="继续创建"
-                  aria-label="继续创建"
-                  onClick={() => props.onOpenDraft(draft.id)}
-                >
-                  继续
-                </button>
-              </span>
-            </article>
-          ))}
-        </div>
-      )}
-
       {shownRows.length > 0 ? (
         <>
           <div className="cap-list">
@@ -914,7 +869,7 @@ export function CapabilityDirectory(props: {
             </div>
           ) : null}
         </>
-      ) : !scopeNothing && tab !== "连接器" && visibleDrafts.length === 0 ? (
+      ) : !scopeNothing && tab !== "连接器" ? (
         tab === "专家" && scope === "market" && props.marketError ? (
           <EmptyState tone="error" action={{ label: "重试", onClick: props.onMarketRetry }}>
             <b>专家市场加载失败</b>

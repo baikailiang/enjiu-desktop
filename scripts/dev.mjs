@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
-import { builds, copyStatic } from "./build-config.mjs";
+import { builds, copyStatic, prepareFileViewerAssets } from "./build-config.mjs";
 
 const require = createRequire(import.meta.url);
 const electron = require("electron");
@@ -124,12 +124,13 @@ for (const item of builds) {
 }
 
 await copyStatic();
+prepareFileViewerAssets();
 staticWatcher = watch(
   resolve("apps/desktop"),
   { recursive: true },
   (_event, file) => {
     const name = String(file ?? "");
-    if (!/\.(html|css|png|ico)$/i.test(name)) return;
+    if (name !== "startup.js" && !/\.(html|css|png|ico)$/i.test(name)) return;
     clearTimeout(staticTimer);
     staticTimer = setTimeout(() => {
       void copyStatic().catch((error) =>

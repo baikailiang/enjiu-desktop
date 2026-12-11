@@ -60,6 +60,7 @@ import type { ScheduleDraft, ScheduleRecognition, ScheduleRunQuery } from "../..
 import { completeScheduleRecognition, recognizeSchedule } from "./schedule-recognition";
 import { projectColors, projectIcons, type ProjectColor, type ProjectDetails, type ProjectIcon } from "../../packages/contracts/projects";
 import type {
+  CapabilityIntentDraft,
   ExpertDraftPatch,
   ExpertDraft,
   ProviderSettings,
@@ -79,6 +80,7 @@ import { toolGroup } from "../../packages/capabilities";
 import { createUpdateService, type UpdateService } from "./updater";
 import { readSelection, writeSelection } from "./ui-state";
 import { createCapabilityState } from "./capability-state";
+import { classifyCapabilityIntent } from "./capability-intent";
 import { createTaskNotifier } from "./task-notifier";
 import { createWebPrompts } from "./web-prompts";
 import { createMemoryState } from "./memory-state";
@@ -148,6 +150,7 @@ let win: BrowserWindow,
   experts: ExpertService,
   update: UpdateService | undefined,
   notifier: ReturnType<typeof createTaskNotifier> | undefined,
+  windowPainted = false,
   quitting = false,
   exiting = false;
 app.setAppUserModelId(appId);
@@ -199,7 +202,7 @@ else {
         win.webContents.send("expertShareCode", code);
       }
     }
-    if (win) {
+    if (win && !win.isDestroyed() && windowPainted) {
       win.show();
       win.focus();
     }
@@ -298,6 +301,7 @@ else {
         height: 820,
         minWidth: 800,
         minHeight: 560,
+        show: false,
         backgroundColor: "#ffffff",
         autoHideMenuBar: true,
         title: brand.appName,
@@ -374,6 +378,16 @@ else {
           );
         },
       );
+      const startup = Promise.withResolvers<void>();
+      handle("startup:wait", () => startup.promise);
+      win.once("ready-to-show", () => {
+        if (quitting || exiting || win.isDestroyed()) return;
+        windowPainted = true;
+        win.show();
+      });
+      // Start with static markup so the renderer can paint while the services are prepared.
+      await win.loadFile(page);
+      if (quitting || win.isDestroyed()) return;
       experts = createExpertService(join(data, "experts"));
       const localSkills = createLocalSkills(join(data, "skills"));
       const marketRegistry = createExpertMarketRegistry(join(data, "plugins"));
@@ -600,11 +614,13 @@ else {
       const projects = engine.projects!;
       const libraryRoot = join(data, "library");
       await mkdir(libraryRoot, { recursive: true });
+      if (quitting || win.isDestroyed()) return;
       const library = new LibraryStorage(engine.store.db, libraryRoot);
       const usage = await storageUsage(data);
       const askRoot = join(data, "ask-space");
       await mkdir(askRoot, { recursive: true });
       const askWorkspace = await engine.workspace(askRoot, "ask");
+      if (quitting || win.isDestroyed()) return;
       update = createUpdateService({
         isBusy: () => !!engine.activeRuns.length,
         shutdownEngine: () => engine.shutdown(),
@@ -752,14 +768,31 @@ else {
         const sessions = state.sessions.filter((item) => mayReadSession(item.id))
           .map((item) => ({ ...item, scheduled: scheduled.has(item.id) }));
         const sessionIds = new Set(sessions.map((item) => item.id));
+        // 创建回合跑在独立会话里；宿主线程按草稿把它们的 run 一并带出来。
+        const cursorDraft = cursor
+          ? (() => {
+              const row = engine.store.db
+                .prepare("SELECT hostDraftId,agentId FROM sessions WHERE id=?")
+                .get(cursor.session) as { hostDraftId?: string; agentId?: string } | undefined;
+              // 宿主线程用自己记录的草稿；旧创建会话用该会话最近一轮的草稿。
+              const linked = row?.hostDraftId ?? (row?.agentId === "expert-builder"
+                ? (engine.store.db
+                    .prepare("SELECT draftId FROM runs WHERE session=? AND draftId IS NOT NULL ORDER BY rowid DESC LIMIT 1")
+                    .get(cursor.session) as { draftId?: string } | undefined)?.draftId
+                : undefined);
+              return linked ? { id: linked } : undefined;
+            })()
+          : undefined;
+        const fromDraft = (run: { draftId?: string }) =>
+          Boolean(cursorDraft && run.draftId === cursorDraft.id);
         const runs = state.runs.filter((item) => sessionIds.has(item.session)).map(run => {
-          const liveText = !cursor || cursor.session === run.session || (run.trial && cursor.draftId === run.draftId)
+          const liveText = !cursor || cursor.session === run.session || fromDraft(run)
             ? engine.liveAnswer(run.id) : undefined;
           return liveText ? { ...run, liveText } : run;
         });
-        const first = cursor ? runs.findIndex((run) => run.session === cursor.session) : -1;
-        const visible = cursor ? runs.filter((run, index) => run.session === cursor.session ||
-          (run.trial && index > first && cursor.draftId && run.draftId === cursor.draftId)) : runs;
+        const visible = cursor
+          ? runs.filter((run) => run.session === cursor.session || fromDraft(run))
+          : runs;
         const artifactStates = Object.fromEntries(engine.store.db.prepare(`SELECT a.id,a.run,a.format,f.state,f.message,f.name,e.detail
            FROM artifacts a LEFT JOIN artifact_files f ON f.id=a.id
            LEFT JOIN events e ON e.run=a.run AND e.ref=a.id AND e.type='artifact.created'
@@ -2367,23 +2400,77 @@ else {
           repeated: result.repeated,
         };
       });
-      async function startCreation(message: string, service: typeof experts) {
+      async function startCreation(message: string, service: typeof experts, skill: boolean, hostSession?: string) {
         if (typeof message !== "string" || !message.trim()) throw Error("请输入创建需求");
+        const usable = hostSession && mayReadSession(hostSession) &&
+          Boolean(engine.store.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(hostSession));
+        if (usable) {
+          const openDraft = experts.hostDraft(String(hostSession)) ?? localSkills.hostDraft(String(hostSession));
+          if (openDraft && !(openDraft.enabledVersion && openDraft.enabledRevision === openDraft.revision))
+            throw Error("此会话已有进行中的创建，请先完成或放弃");
+        }
+        const host = usable
+          ? String(hostSession)
+          : engine.store.createSession(askWorkspace, skill ? "创建技能" : "创建专家");
         const draft = service.createDraft();
         try {
+          service.bindHostSession(draft.id, host);
+          engine.store.setSessionDraft(host, draft.id);
           await startTask({ requestId: randomUUID(), mode: "ask", agentId: builderId,
             builderDraftId: draft.id, prompt: message, bases: [] });
         } catch (error) {
-          if (!service.getDraft(draft.id).sessionId) service.discardCreation(draft);
+          if (!service.getDraft(draft.id).sessionId) {
+            service.discardCreation(draft);
+            engine.store.clearSessionDraft(host);
+          }
+          if (!usable) engine.store.dropEmptySession(host);
           throw error;
         }
         return service.getDraft(draft.id);
       }
-      handle("startExpertCreation", (message: string) => startCreation(message, experts));
-      handle("startSkillCreation", (message: string) => startCreation(message, localSkills));
+      handle("startExpertCreation", (message: string, hostSession?: string) => startCreation(message, experts, false, hostSession));
+      handle("startSkillCreation", (message: string, hostSession?: string) => startCreation(message, localSkills, true, hostSession));
+      // 每条自由输入先统一判断去向；入口类型不作为判断依据。
+      handle("classifyCapabilityIntent", async (input: { message: string; session?: string; draftId?: string }) => {
+        if (!input || typeof input.message !== "string" || !input.message.trim() || input.message.length > 8000)
+          throw Error("消息无效");
+        if (input.session && !mayReadSession(input.session)) throw Error("当前账号无权访问此会话");
+        let recent: Array<{ role: "user" | "assistant"; text: string }> = [];
+        if (input.session) {
+          // 只带用户原文，不带工具返回、附件正文或凭据。
+          const rows = engine.store.db.prepare(
+            "SELECT prompt FROM runs WHERE session=? AND status<>'queued' ORDER BY rowid DESC LIMIT 4",
+          ).all(input.session) as Array<{ prompt: string }>;
+          recent = rows.reverse().map(row => ({ role: "user" as const, text: String(row.prompt) }));
+        }
+        let draft: CapabilityIntentDraft | undefined;
+        if (input.draftId && /^(?:custom|skill)-[a-f0-9]{8}$/.test(input.draftId)) {
+          try {
+            const value = draftsFor(input.draftId).getDraft(input.draftId);
+            draft = {
+              id: value.id,
+              kind: isSkillId(value.id) ? "skill" : "expert",
+              name: value.name,
+              description: value.description,
+              instructions: value.instructions,
+              enabled: Boolean(value.enabledVersion && value.enabledRevision === value.revision),
+            };
+          } catch {}
+        }
+        return classifyCapabilityIntent({
+          message: input.message.trim(),
+          recent,
+          draft,
+          settings: settings(),
+        });
+      });
       handle("sessionDraft", (id: string, session: string) => {
         if (!session || !mayReadSession(session)) return undefined;
         return draftsFor(id).sessionDraft(id, session);
+      });
+      handle("expertDraftForSession", (session: string) => {
+        if (!session || !mayReadSession(session)) return undefined;
+        return experts.hostDraft(session) ?? localSkills.hostDraft(session);
       });
       handle("discardExpertCreation", (input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">) => {
         if (!input || !/^(?:custom|skill)-[a-f0-9]{8}$/.test(input.id) || !Number.isSafeInteger(input.revision))
@@ -2393,6 +2480,10 @@ else {
         const service = draftsFor(input.id);
         const draft = service.getDraft(input.id);
         service.discardCreation(input);
+        if (draft.hostSessionId) {
+          engine.store.clearSessionDraft(draft.hostSessionId);
+          engine.store.dropEmptySession(draft.hostSessionId);
+        }
         if (draft.sessionId) {
           const turn = engine.store.db.prepare(
             "SELECT id FROM runs WHERE session=? AND draftId=? AND trial=0 ORDER BY rowid DESC LIMIT 1",
@@ -2501,6 +2592,11 @@ else {
         const result = service.enableDraft(value.id, Number(value.revision));
         if (skill) localSkills.setInstalled(value.id, true);
         else capabilities.setHired(value.id, true);
+        const host = result.draft.hostSessionId;
+        if (host) {
+          const used = engine.store.db.prepare("SELECT 1 FROM runs WHERE session=? LIMIT 1").get(host);
+          if (!used) engine.store.renameSession(host, result.draft.name || (skill ? "创建技能" : "创建专家"));
+        }
         if (result.draft.sessionId) {
           const turn = engine.store.db.prepare(
             "SELECT id FROM runs WHERE session=? AND draftId=? AND trial=0 ORDER BY rowid DESC LIMIT 1",
@@ -2828,6 +2924,8 @@ else {
             .prepare("SELECT session FROM runs WHERE id=?")
             .get(run) as { session?: string } | undefined;
           if (row?.session) service.bindSession(draft.id, row.session);
+          if (row?.session && draft.hostSessionId)
+            engine.store.setSessionHost(row.session, draft.hostSessionId);
           return run;
         }
 
@@ -3199,6 +3297,7 @@ else {
           notice.on("close", () => scheduleNotifications.delete(notice));
           notice.on("click", () => {
             scheduleNotifications.delete(notice);
+            if (exiting || quitting) return;
             showWindow();
             if (title !== "产出待确认" && session && mayReadSession(session)) win.webContents.send("open-session", session);
             else win.webContents.send("open-schedules");
@@ -3654,18 +3753,17 @@ else {
         }
         win.hide();
       });
-      await win.loadFile(page);
+      startup.resolve();
       if (quitting || exiting || win.isDestroyed()) return;
       requestScheduleTick();
       engine.warmRuntime();
       if (!app.isPackaged) {
         let reloadTimer: NodeJS.Timeout | undefined;
-        const devWatcher = watch(dir, (_event, file) => {
+        const devWatcher = watch(dir, { recursive: true }, (_event, file) => {
           const name = String(file ?? "");
           if (
-            !/^(app\.js|app\.css|index\.html|brand\.png|web-prompt\.html|web-prompt\.css|web-prompt\.js)$/.test(
-              name,
-            )
+            !/^(app\.js|app\.css|index\.html|startup\.js|brand\.png|web-prompt\.html|web-prompt\.css|web-prompt\.js)$/.test(name) &&
+            !/^chunks[\\/][^\\/]+\.js$/.test(name)
           )
             return;
           clearTimeout(reloadTimer);

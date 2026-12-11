@@ -66,6 +66,7 @@ test("一句话创建通过模型识别时间和能力，确认之前不保存",
     delete env.NODE_OPTIONS;
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow();
+    await page.locator(".app-body").waitFor();
     await app.evaluate(({ app, safeStorage }, port) => {
       const fs = process.getBuiltinModule("fs");
       const path = process.getBuiltinModule("path");

@@ -43,6 +43,7 @@ interface DraftState {
   enabledVersion?: string;
   enabledRevision?: number;
   sessionId?: string;
+  hostSessionId?: string;
 }
 
 interface ManifestSkill {
@@ -427,6 +428,7 @@ function draftFromManifest(
     enabledVersion: state.enabledVersion,
     enabledRevision: state.enabledRevision,
     sessionId: state.sessionId,
+    hostSessionId: state.hostSessionId,
     name: manifest.name,
     description: manifest.description,
     category: manifest.category,
@@ -583,6 +585,7 @@ export function createExpertService(root: string, skillPackage = false) {
       enabledVersion: draft.enabledVersion,
       enabledRevision: draft.enabledRevision,
       sessionId: draft.sessionId,
+      hostSessionId: draft.hostSessionId ?? previous.hostSessionId,
     };
     return writeDraft(draft, state, resourceSources(draft.id));
   }
@@ -1007,6 +1010,20 @@ export function createExpertService(root: string, skillPackage = false) {
     writeState(id, { ...state, sessionId: session });
   }
 
+  /** 记录草稿挂载的可见会话；创建回合仍然跑在独立会话里。 */
+  function bindHostSession(id: string, session: string) {
+    const state = readState(id);
+    if (state.hostSessionId === session) return;
+    writeState(id, { ...state, hostSessionId: session });
+  }
+
+  /** 按可见会话找回内联在这里的草稿；优先未启用的那份，包含已启用的版本。 */
+  function hostDraft(session: string) {
+    const rows = draftRows().filter((draft) => draft.hostSessionId === session);
+    return rows.find((draft) =>
+      !(draft.enabledVersion && draft.enabledRevision === draft.revision)) ?? rows[0];
+  }
+
   function discardCreation(expected: Pick<ExpertDraft, "id" | "generation" | "revision" | "sessionId">) {
     const { id } = expected;
     const state = readState(id);
@@ -1057,6 +1074,8 @@ export function createExpertService(root: string, skillPackage = false) {
     readCurrent,
     versionManifest: (id: string, version: string) => readManifest(id, version).manifest,
     bindSession,
+    bindHostSession,
+    hostDraft,
     discardCreation,
     sessionDraft(id: string, session: string) {
       if (!existsSync(join(draftDir(id), "state.json")) || readState(id).sessionId !== session)

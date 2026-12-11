@@ -18,6 +18,29 @@ async function launch(profile: string) {
   });
 }
 
+test("关闭桌面窗口时通知器安全退出", async () => {
+  const profile = await mkdtemp(join(tmpdir(), "steplume-pending-close-"));
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    app = await launch(profile);
+    const page = await app.firstWindow();
+    await page.locator(".app-body").waitFor();
+    const child = app.process();
+    await app.evaluate(({ app }) => {
+      process.setUncaughtExceptionCaptureCallback(error => {
+        console.error(error);
+        app.exit(1);
+      });
+    });
+    const window = await app.browserWindow(page);
+    await window.evaluate(win => { setTimeout(() => win.close(), 0); });
+    await expect.poll(() => child.exitCode, { timeout: 15_000 }).toBe(0);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(profile, { recursive: true, force: true, maxRetries: 4 });
+  }
+});
+
 test("侧栏待处理可在没有通知时定位到原卡片", async () => {
   const profile = await mkdtemp(join(tmpdir(), "steplume-pending-e2e-"));
   const workspace = join(profile, "workspace");
@@ -91,7 +114,7 @@ test("新到的待处理在侧栏计数并给出一次应用内提示", async ()
   await mkdir(workspace, { recursive: true });
   const dbFile = join(profile, "desktop.sqlite");
   let app = await launch(profile);
-  await (await app.firstWindow()).waitForLoadState("domcontentloaded");
+  await (await app.firstWindow()).locator(".app-body").waitFor();
   await app.close().catch(() => undefined);
   const seed = new DatabaseSync(dbFile);
   try {

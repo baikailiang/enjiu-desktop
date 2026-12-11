@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -85,8 +86,11 @@ export const builds = [
   {
     name: "renderer",
     config: {
-      entryPoints: ["apps/desktop/renderer.tsx"],
-      outfile: "build/app.js",
+      entryPoints: { app: "apps/desktop/renderer.tsx" },
+      outdir: "build",
+      chunkNames: "chunks/[name]-[hash]",
+      format: "esm",
+      splitting: true,
       bundle: true,
       platform: "browser",
       jsx: "automatic",
@@ -107,6 +111,14 @@ export const builds = [
   },
 ];
 
+export function prepareFileViewerAssets() {
+  // Workers, WASM and fonts are resolved next to the renderer at runtime.
+  if (!existsSync("build/file-viewer/flyfish-viewer-assets.json")) {
+    console.log("[build] copying file-viewer runtime assets…");
+    execSync("npx --no-install file-viewer-copy-assets ./build/file-viewer", { stdio: "inherit" });
+  }
+}
+
 export async function copyStatic() {
   await mkdir("build", { recursive: true });
   const font = dirname(require.resolve("@fontsource/noto-sans-sc/400.css"));
@@ -125,6 +137,7 @@ export async function copyStatic() {
   }
   await Promise.all([
     copyFile("apps/desktop/index.html", "build/index.html"),
+    copyFile("apps/desktop/startup.js", "build/startup.js"),
     copyFile("apps/desktop/assets/brand.png", "build/brand.png"),
     copyFile("apps/desktop/assets/brand.ico", "build/brand.ico"),
     ...["1", "2", "3", "4", "5", "6", "7", "8", "9", "9plus"].map((value) =>

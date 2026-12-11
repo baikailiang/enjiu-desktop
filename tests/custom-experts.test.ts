@@ -266,3 +266,50 @@ test("Word 模板文字和占位符参与最终报告", async () => {
   assert.equal(xml?.includes("审核人"), true);
   assert.equal(xml?.includes("交期 32 天"), true);
 });
+
+test("宿主会话能找回内联草稿，模型保存后仍保留关联", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-host-"));
+  const service = createExpertService(join(root, "experts"));
+  const draft = service.createDraft();
+  service.bindHostSession(draft.id, "host-1");
+  assert.equal(service.hostDraft("host-1")?.id, draft.id);
+
+  const saved = service.saveDraft(draft.id, draft.revision, {
+    name: "内联专家",
+    description: "在普通会话里创建",
+    instructions: "按用户要求完成工作。",
+  });
+  assert.equal(saved.hostSessionId, "host-1");
+  assert.equal(service.hostDraft("host-1")?.name, "内联专家");
+
+  const enabled = service.enableDraft(saved.id, saved.revision);
+  assert.equal(enabled.version, "1");
+  const after = service.hostDraft("host-1");
+  assert.equal(after?.enabledVersion, "1");
+  assert.equal(after?.enabledRevision, saved.revision);
+});
+
+test("宿主会话记录创建子会话、草稿链接并在空会话时清理", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-thread-"));
+  const store = new Store(join(root, "state.sqlite"));
+  const workspace = store.workspace(root, "ask");
+  const host = store.createSession(workspace, "创建专家");
+  const child = store.createSession(workspace, "创建专家", "expert-builder");
+  store.setSessionHost(child, host);
+  store.setSessionDraft(host, "custom-1234abcd");
+
+  const snapshot = store.snapshot(false);
+  assert.equal(snapshot.sessions.find((item) => item.id === host)?.title, "创建专家");
+  assert.equal(snapshot.sessions.find((item) => item.id === child)?.hostSessionId, host);
+  assert.equal(
+    (store.db.prepare("SELECT hostDraftId FROM sessions WHERE id=?").get(host) as { hostDraftId?: string }).hostDraftId,
+    "custom-1234abcd",
+  );
+
+  store.renameSession(host, "设备采购审核");
+  assert.equal(store.sessionTitle(host), "设备采购审核");
+  store.dropEmptySession(host);
+  assert.equal(store.sessionTitle(host), "");
+  assert.notEqual(store.sessionTitle(child), "");
+  store.db.close();
+});

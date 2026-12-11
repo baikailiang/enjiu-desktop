@@ -1,17 +1,24 @@
-import { execSync, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { readdir, unlink } from "node:fs/promises";
+import { resolve } from "node:path";
 import { build } from "esbuild";
-import { builds, copyStatic } from "./build-config.mjs";
+import { builds, copyStatic, prepareFileViewerAssets } from "./build-config.mjs";
 
-await Promise.all(builds.map(({ config }) => build(config)));
+const results = await Promise.all(builds.map(({ name, config }) =>
+  build({ ...config, metafile: name === "renderer" })));
 await copyStatic();
 
-// File Viewer 的 Workers / WASM / 字体必须随应用一起部署，缺失会导致对应格式不可用。
-// 资产约 190MB，已存在时跳过，避免每次增量构建都重复复制。
-if (!existsSync("build/file-viewer/flyfish-viewer-assets.json")) {
-  console.log("[build] copying file-viewer runtime assets…");
-  execSync("npx --no-install file-viewer-copy-assets ./build/file-viewer", { stdio: "inherit" });
+// Keep chunks from the current build in the packaged build directory.
+const renderer = results[builds.findIndex(({ name }) => name === "renderer")];
+const outputs = new Set(Object.keys(renderer.metafile.outputs).map(path => resolve(path)));
+for (const entry of await readdir("build/chunks", { withFileTypes: true })) {
+  const path = resolve("build/chunks", entry.name);
+  if (entry.isFile() && /-[A-Z0-9]{8}\.js$/.test(entry.name) && !outputs.has(path)) {
+    await unlink(path);
+  }
 }
+prepareFileViewerAssets();
 
 // 开发模式下运行的是 node_modules/electron/dist/electron.exe。
 // 若该 exe 的版本资源仍是旧品牌，Windows 任务管理器会显示旧名称。

@@ -64,6 +64,8 @@ export interface Session {
   workspace: string;
   title: string;
   expertVersion?: string;
+  /** 创建会话挂载的宿主会话；有此字段的子会话不在侧栏单独出现。 */
+  hostSessionId?: string;
   trial?: boolean;
   scheduled?: boolean;
   updatedAt?: number;
@@ -481,6 +483,8 @@ export interface ExpertDraft {
   enabledVersion?: string;
   enabledRevision?: number;
   sessionId?: string;
+  /** 用户发起创建的那条可见会话；创建对话内联显示在这里。 */
+  hostSessionId?: string;
   name: string;
   description: string;
   category?: string;
@@ -530,6 +534,29 @@ export interface ExpertDraftSummary {
   enabledVersion?: string;
   sessionId?: string;
 }
+/** 每条自由输入的统一意图判断结果；入口类型不参与判断。 */
+export type CapabilityIntentAction =
+  | "normal"
+  | "create"
+  | "continue"
+  | "trial"
+  | "enable"
+  | "clarify";
+export type CapabilityIntentKind = "expert" | "skill" | "connector";
+export interface CapabilityIntent {
+  action: CapabilityIntentAction;
+  kind?: CapabilityIntentKind;
+  confidence: number;
+  question?: string;
+}
+export interface CapabilityIntentDraft {
+  id: string;
+  kind: "expert" | "skill";
+  name: string;
+  description: string;
+  instructions: string;
+  enabled: boolean;
+}
 export interface SkillInfo {
   id: string;
   name: string;
@@ -573,7 +600,6 @@ export interface CapabilityCatalog {
   experts: ExpertInfo[];
   skills: SkillInfo[];
   connectors: ConnectorInfo[];
-  skillDrafts?: ExpertDraftSummary[];
 }
 export interface ProviderSettings {
   apiKey: string;
@@ -675,6 +701,13 @@ export interface Api {
   /** 直接读取任务产物的字节（用于右侧预览，不依赖磁盘文件）。 */
   artifactBytes?(id: string): Promise<{ name: string; buffer: Uint8Array }>;
   agents(): Promise<AgentSummary[]>;
+  waitForStartup(): Promise<void>;
+  /** 统一判断这条自由输入该走普通任务、创建、继续草稿、试运行还是启用。 */
+  classifyCapabilityIntent(input: {
+    message: string;
+    session?: string;
+    draftId?: string;
+  }): Promise<CapabilityIntent>;
   state(cursor?: { session: string; draftId?: string; after: number }): Promise<Snapshot>;
   workspace(): Promise<string | undefined>;
   pickScheduleFiles(): Promise<Array<{ name: string; path: string }>>;
@@ -833,10 +866,11 @@ export interface Api {
   skillMarketStatus(): Promise<Array<{ slug: string; version: string }>>;
   skillMarketInstall(slug: string, version?: string, approved?: boolean): Promise<unknown>;
   skillMarketUninstall(slug: string, version: string): Promise<unknown>;
-  startExpertCreation(message: string): Promise<ExpertDraft>;
-  startSkillCreation(message: string): Promise<ExpertDraft>;
+  startExpertCreation(message: string, hostSession?: string): Promise<ExpertDraft>;
+  startSkillCreation(message: string, hostSession?: string): Promise<ExpertDraft>;
   discardExpertCreation(input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">): Promise<void>;
   sessionDraft(id: string, session: string): Promise<ExpertDraft | undefined>;
+  expertDraftForSession(session: string): Promise<ExpertDraft | undefined>;
   createSkillDraft(): Promise<ExpertDraft>;
   skillPackage(action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall", id?: string): Promise<CapabilityCatalog | null>;
   skillDependents(id: string): Promise<{ experts: string[]; schedules: string[] }>;

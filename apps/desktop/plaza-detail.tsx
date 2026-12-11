@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import FileViewer, { setDefaultFullAssetBaseUrl } from "@file-viewer/react-full";
+import FileViewer from "./file-viewer";
 import type { PlazaFile, PlazaFolder, PlazaItem, PlazaPublication, PlazaReference } from "../../packages/contracts/plaza";
 import { InlineMessage, friendlyError, useFeedback } from "./feedback";
-
-setDefaultFullAssetBaseUrl("./file-viewer/");
 
 const api = window.desk.plaza;
 export const typeName = { general: "知识分享", course: "课程知识", experience: "工作经验" };

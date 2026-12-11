@@ -31,20 +31,15 @@ export function createTaskNotifier(options: {
   const batched = new Set<string>();
   let batchTimer: NodeJS.Timeout | undefined;
   let activeSession = "";
+  let disposed = false;
+  const inactive = () => disposed || options.isQuitting();
 
   function badgeIcon(count: number) {
     const file = count > 9 ? "badge-9plus.png" : "badge-" + count + ".png";
     return nativeImage.createFromPath(join(options.dir, file));
   }
 
-  function badgeCount() {
-    return unread.size + (options.pendingCount?.() ?? 0);
-  }
-
-  function updateBadge() {
-    const win = options.window();
-    if (!win || win.isDestroyed()) return;
-    const count = badgeCount();
+  function setBadge(win: BrowserWindow, count: number) {
     if (process.platform !== "win32") {
       app.setBadgeCount(count);
       return;
@@ -55,6 +50,13 @@ export function createTaskNotifier(options: {
     }
     const image = badgeIcon(count);
     win.setOverlayIcon(image.isEmpty() ? null : image, count + " 项待处理");
+  }
+
+  function updateBadge() {
+    if (inactive()) return;
+    const win = options.window();
+    if (!win || win.isDestroyed()) return;
+    setBadge(win, unread.size + (options.pendingCount?.() ?? 0));
   }
 
   function readSession(session: string) {
@@ -87,7 +89,7 @@ export function createTaskNotifier(options: {
   }
 
   function notify(task: FinishedTask) {
-    if (task.status !== "completed" || options.isQuitting()) return;
+    if (task.status !== "completed" || inactive()) return;
     if (!taskVisible(task)) {
       unread.set(task.id, task.session);
       updateBadge();
@@ -103,6 +105,7 @@ export function createTaskNotifier(options: {
     notification.on("close", () => notifications.delete(notification));
     notification.on("click", () => {
       notifications.delete(notification);
+      if (inactive()) return;
       readSession(task.session);
       const win = options.window();
       if (!win || win.isDestroyed()) return;
@@ -140,7 +143,7 @@ export function createTaskNotifier(options: {
   function flushPending() {
     const ids = [...batched];
     batched.clear();
-    if (!ids.length || options.isQuitting() || !Notification.isSupported()) return;
+    if (!ids.length || inactive() || !Notification.isSupported()) return;
     const targets = ids
       .map(id => options.pending?.(id))
       .filter((target): target is PendingTarget => Boolean(target));
@@ -157,6 +160,7 @@ export function createTaskNotifier(options: {
     notification.on("close", () => notifications.delete(notification));
     notification.on("click", () => {
       notifications.delete(notification);
+      if (inactive()) return;
       // 逐项复核：已经答复、超时或无权访问的事项只展示原记录，不再单独弹窗。
       for (const id of ids) {
         const target = options.pending?.(id);
@@ -180,7 +184,7 @@ export function createTaskNotifier(options: {
    * 失焦、最小化或隐藏时才发系统通知；同一事项不重复提醒。
    */
   function notifyPending(item: PendingItem) {
-    if (options.isQuitting() || notified.has(item.id)) return;
+    if (inactive() || notified.has(item.id)) return;
     const win = options.window();
     if (!win || win.isDestroyed()) return;
     const foreground = win.isVisible() && !win.isMinimized() && win.isFocused();
@@ -214,12 +218,16 @@ export function createTaskNotifier(options: {
   }
 
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     if (batchTimer) clearTimeout(batchTimer);
     batchTimer = undefined;
     batched.clear();
+    for (const notification of notifications) notification.close();
     notifications.clear();
     unread.clear();
-    updateBadge();
+    const win = options.window();
+    if (win && !win.isDestroyed()) setBadge(win, 0);
   }
 
   return { notify, notifyPending, setActiveSession, onFocus, updateBadge, dispose };

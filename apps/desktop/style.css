@@ -10217,3 +10217,217 @@ html[data-theme="dark"] .pending-row-state.interrupted {
   border-color: #4a3f2c;
   background: #2a2419;
 }
+
+/* ===== 页面内草稿面板：会话页不切换，草稿在右侧完成 ===== */
+.session.conversation.with-draft-panel {
+  padding-right: 400px;
+}
+.draft-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--green-soft);
+  font-size: var(--fs-meta);
+}
+.draft-bar span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.draft-bar button {
+  padding: 4px 9px;
+  font-size: var(--fs-meta);
+}
+.in-page-draft {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 400px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  z-index: 6;
+}
+.in-page-draft header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.in-page-draft header b {
+  font-size: var(--fs-ui);
+}
+.draft-status {
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.draft-close {
+  margin-left: auto;
+  padding: 4px 9px;
+  font-size: var(--fs-meta);
+}
+.in-page-draft .draft-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.draft-summary {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.draft-summary b {
+  font-size: var(--fs-ui);
+}
+.draft-summary p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-note);
+}
+.draft-message {
+  font-size: var(--fs-note);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.draft-instructions {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: var(--fs-note);
+  line-height: 1.6;
+  color: var(--muted);
+  background: var(--green-soft);
+}
+.draft-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.draft-tools-row span {
+  font-size: var(--fs-meta);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--green-soft);
+  color: var(--muted);
+}
+.in-page-draft footer {
+  border-top: 1px solid var(--line);
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.draft-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.draft-done {
+  font-size: var(--fs-note);
+  color: var(--muted);
+}
+.draft-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 6px 6px 10px;
+}
+.draft-composer textarea {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  min-height: 22px;
+  max-height: 90px;
+  font-size: var(--fs-note);
+  line-height: 1.5;
+  color: var(--ink);
+}
+.draft-composer button {
+  padding: 5px 10px;
+  font-size: var(--fs-meta);
+}
+@media (max-width: 1100px) {
+  .session.conversation.with-draft-panel {
+    padding-right: 0;
+  }
+  .in-page-draft {
+    width: min(400px, 92vw);
+    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.12);
+  }
+}
+
+.in-page-request-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--green-soft);
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.in-page-request-card button {
+  margin-left: auto;
+  padding: 4px 9px;
+  font-size: var(--fs-meta);
+}
+
+.draft-question {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--green-soft);
+}
+.draft-question p {
+  margin: 0 0 8px;
+  font-size: var(--fs-note);
+  line-height: 1.55;
+}
+.draft-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.draft-question-options button {
+  padding: 5px 9px;
+  font-size: var(--fs-meta);
+}
+
+.entry.with-draft-panel {
+  padding-right: 400px;
+}
+.in-page-request-card span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1100px) {
+  .entry.with-draft-panel {
+    padding-right: 0;
+  }
+}

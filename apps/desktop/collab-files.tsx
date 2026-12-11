@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import FileViewer, { setDefaultFullAssetBaseUrl } from "@file-viewer/react-full";
+import FileViewer from "./file-viewer";
 import type { MaterialPick } from "../../packages/contracts";
 import type { CollabApi, CollabProjectDetails, CollabProjectFile, CollabProjectFiles } from "../../packages/contracts/collab";
 import type { LibraryFileBytes } from "../../packages/contracts/library";
 import { EmptyState, InlineMessage, friendlyError } from "./feedback";
-
-setDefaultFullAssetBaseUrl("./file-viewer/");
 
 function sizeLabel(size: number) {
   if (size < 1024) return size + " B";
