@@ -674,18 +674,19 @@ export class Store {
       sessions: this.db
         .prepare(
           `SELECT s.id,s.workspace,s.title,s.agentId,s.expertVersion,s.trial,s.projectId,s.execution,s.groupId,
-            s.pinnedAt,s.archivedAt,s.hostSessionId,
+            s.pinnedAt,s.archivedAt,s.hostSessionId,s.hostDraftId,
             (SELECT MAX(e.at) FROM events e JOIN runs r ON r.id=e.run WHERE r.session=s.id) AS updatedAt
            FROM sessions s WHERE s.teamThread IS NULL ORDER BY s.rowid DESC`,
         )
         .all()
-        .map(({ execution, updatedAt, groupId, pinnedAt, archivedAt, hostSessionId, ...row }) => ({
+        .map(({ execution, updatedAt, groupId, pinnedAt, archivedAt, hostSessionId, hostDraftId, ...row }) => ({
           ...row,
           ...(updatedAt ? { updatedAt } : {}),
           ...(groupId ? { groupId } : {}),
           ...(pinnedAt ? { pinnedAt: Number(pinnedAt) } : {}),
           ...(archivedAt ? { archivedAt: Number(archivedAt) } : {}),
           ...(hostSessionId ? { hostSessionId: String(hostSessionId) } : {}),
+          ...(hostDraftId ? { hostDraftId: String(hostDraftId) } : {}),
           ...(execution === "team" ? { execution } : {}),
           trial: Boolean(row.trial),
         })) as unknown as Session[],

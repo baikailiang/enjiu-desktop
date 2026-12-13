@@ -52,6 +52,12 @@
 }
 .task-free textarea{resize:vertical;max-height:140px;min-height:42px;font:inherit;border:1px solid #cbd8cf;border-radius:7px;padding:8px}
 .task-card :focus-visible,.task-jump:focus-visible{outline:2px solid #427b62;outline-offset:2px}
+/* 单选项与回答输入框用自身描边提示焦点，不再额外套一圈方框 */
+.task-card .task-option:has(input:focus-visible){border-color:#62977c}
+.task-card :is(.task-option input,.task-free textarea):is(:focus,:focus-visible){outline:none}
+.task-card .task-free textarea:focus{border-color:#62977c}
+html[data-theme=dark] .task-card .task-option:has(input:focus-visible){border-color:#7eaf9c}
+html[data-theme=dark] .task-card .task-free textarea:focus{border-color:#7eaf9c}
 .scope-lines{margin:10px 0}.scope-lines>div{padding:5px 0}.scope-lines dt{font-size:var(--fs-ui);font-weight:var(--fw-strong);
   line-height: var(--lh-ui);
 }
@@ -67,14 +73,14 @@
 .task-revise{display:block;margin:6px 0 0;padding:2px 0;color:#285742;background:none;border:0;text-decoration:underline;text-underline-offset:3px}
 .task-confirmation-row {
   flex: none;
-  padding: 0 max(5%, calc((100% - 820px) / 2));
+  padding: 0 max(5%, calc((100% - 720px) / 2));
 }
 .task-confirmation-row:empty {
   display: none;
 }
 .task-card.task-confirmation {
-  width: min(100%, 420px);
-  margin: 0 0 12px auto;
+  width: min(100%, 660px);
+  margin: 0 0 12px;
   box-shadow: 0 5px 18px #203f3319;
 }
 .task-confirmation-actions {

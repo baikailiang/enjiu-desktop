@@ -604,8 +604,8 @@ export function WorkspaceEditor({ project, group, close, save }: {
   </WorkspaceModal>;
 }
 
-export function WorkspaceActionDialog({ title, label, description, initialName, maxLength = 120, inputLabel = "任务名称", close, action }: {
-  title: string; label: string; description?: ReactNode; initialName?: string; maxLength?: number; inputLabel?: string; close: () => void; action: (name: string) => Promise<void>;
+export function WorkspaceActionDialog({ title, label, description, initialName, maxLength = 120, inputLabel = "任务名称", close, action, danger }: {
+  title: string; label: string; description?: ReactNode; initialName?: string; maxLength?: number; inputLabel?: string; close: () => void; action: (name: string) => Promise<void>; danger?: boolean;
 }) {
   const [name, setName] = useState(initialName ?? "");
   const [busy, setBusy] = useState(false);
@@ -626,7 +626,7 @@ export function WorkspaceActionDialog({ title, label, description, initialName, 
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
       <div className="workspace-dialog-actions">
         <button type="button" disabled={busy} onClick={close}>取消</button>
-        <button className={label === "删除" ? "workspace-danger" : "primary"} disabled={busy || (rename && !name.trim())}>{label}</button>
+        <button className={danger || label === "删除" ? "workspace-danger" : "primary"} disabled={busy || (rename && !name.trim())}>{label}</button>
       </div>
     </form>
   </WorkspaceModal>;

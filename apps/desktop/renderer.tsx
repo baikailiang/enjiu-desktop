@@ -11,6 +11,7 @@ import { ConversationOutline } from "./conversation-outline";
 import type {
   CapabilityCatalog,
   CapabilityIntent,
+  CapabilityIntentKind,
   ConnectorAccount,
   ConversationGroup,
   ConnectorMarketConfigInfo,
@@ -459,6 +460,10 @@ function App() {
       affected: string[];
       resolve: (ok: boolean) => void;
     } | null>(null),
+    [discardConfirm, setDiscardConfirm] = useState<{
+      skill: boolean;
+      resolve: (ok: boolean) => void;
+    } | null>(null),
     [pending, setPending] = useState(false),
     [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; approvalMode?: ApprovalMode; session?: string; runId?: string; attachments?: AttachmentCard[] } | null>(null),
     /** 正在判断这条输入的意图：判断期间禁止重复提交。 */
@@ -480,8 +485,9 @@ function App() {
     [inPageRequests, setInPageRequests] = useState<Array<{ id: string; session: string; message: string; draftId: string }>>([]);
   const version = useRef(0),
     history = useRef<HTMLElement>(null),
-    followInput = useRef<HTMLTextAreaElement>(null),
     sessionInput = useRef<HTMLDivElement>(null),
+    /** 入口发起创建时记住当时的输入模式，没有历史运行记录时也沿用入口样式。 */
+    creationModes = useRef(new Map<string, "ask" | "do">()),
     entrySwitch = useRef<HTMLDivElement>(null),
     entryCore = useRef<HTMLDivElement>(null),
     entrySwitchStart = useRef<number | null>(null),
@@ -529,6 +535,7 @@ function App() {
   }
 
   const visibleSession = view === "session" ? session : "";
+  const linkedDraftId = data.sessions.find(item => item.id === visibleSession)?.hostDraftId;
   const followPrompt = followDrafts.get(session) ?? "";
   function setFollowPrompt(value: string) {
     setFollowDrafts(current => {
@@ -1390,6 +1397,7 @@ function App() {
     const target = next.hostSessionId ?? next.sessionId ?? "";
     setDraft(next);
     setFollowPrompt("");
+    setComposerVersion((value) => value + 1);
     setSession(target);
     setWorkspace(data.sessions.find((item) => item.id === target)?.workspace ?? "");
     setTrialWorkspace("");
@@ -1415,18 +1423,76 @@ function App() {
 
   async function classifyIntent(
     message: string,
+    turnMode: TaskMode,
     sessionId?: string,
     draftId?: string,
   ): Promise<{ intent: CapabilityIntent | null; cancelled: boolean }> {
     const nav = ++classifyNav.current;
+    setError("");
+    setPicker(null);
+    followLatest.current = true;
+    setReadingHistory(false);
+    setPendingTurn({ message, mode: turnMode, session: sessionId });
     setIntentPending(true);
+    let routedCreation = false;
     try {
       const intent = await api.classifyCapabilityIntent({ message, session: sessionId, draftId });
+      routedCreation = intent.action === "clarify" || (intent.action === "create" && Boolean(intent.kind));
       return { intent, cancelled: nav !== classifyNav.current };
     } catch {
       return { intent: null, cancelled: nav !== classifyNav.current };
     } finally {
-      if (nav === classifyNav.current) setIntentPending(false);
+      if (nav === classifyNav.current) {
+        setIntentPending(false);
+        if (!routedCreation) setPendingTurn(null);
+      }
+    }
+  }
+
+  async function clarifyCreation(message: string, question?: string, host?: Session) {
+    const navigation = draftNavigation.current;
+    setPending(true);
+    try {
+      const groupId = !host ? newGroupId || undefined : undefined;
+      const submission = await api.clarifyCapabilityCreation({
+        requestId: crypto.randomUUID(), prompt: message, question,
+        mode: host ? sessionMode : mode, session: host?.id, groupId,
+        projectId: !host ? newProject || undefined : undefined,
+        workspace: host?.workspace ?? (workspaceObj?.kind === "files" ? workspace : undefined),
+      });
+      if (host) {
+        if (navigation === draftNavigation.current) {
+          setFollowPrompt("");
+          setComposerVersion(value => value + 1);
+          setPendingTurn(turn => turn ? { ...turn, runId: submission.runId } : turn);
+        }
+        await refresh();
+      } else if (await showFirstRun(submission, navigation, groupId)) {
+        setPrompt("");
+        setComposerVersion(value => value + 1);
+        setEntryIntent("");
+      } else if (navigation === draftNavigation.current) {
+        setPendingTurn(null);
+      }
+    } catch (error) {
+      if (navigation === draftNavigation.current) {
+        setPendingTurn(null);
+        setError(friendlyError(error));
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function routeCapabilityCreation(message: string, kind: CapabilityIntentKind) {
+    try {
+      if (kind === "connector") {
+        setError("本机连接器创建需要可用的 MCP 服务地址；请先在「能力扩展 → 连接器」安装市场连接器。");
+        return;
+      }
+      await startInPageDraft(message, kind === "skill");
+    } finally {
+      setPendingTurn(turn => turn?.message === message && !turn.runId ? null : turn);
     }
   }
 
@@ -1471,6 +1537,7 @@ function App() {
         !sessionObj?.scheduled && sessionObj?.execution !== "team" ? session : undefined;
       const next = forSkill ? await api.startSkillCreation(message, host) : await api.startExpertCreation(message, host);
       const hostSession = next.hostSessionId;
+      if (hostSession) creationModes.current.set(hostSession, host ? sessionMode : mode);
       if (!hostSession) {
         // 兼容没有宿主会话的旧草稿：退回页内面板。
         const sessionId = next.sessionId ?? "";
@@ -1499,6 +1566,7 @@ function App() {
       setEntryIntent("");
       setComposerVersion((value) => value + 1);
       setData(snapshot);
+      setPendingTurn(null);
       eventCache.current = {
         key: JSON.stringify([hostSession, next.id]),
         events: snapshot.events,
@@ -1572,14 +1640,14 @@ function App() {
     }
   }
 
+  function confirmDiscardCreation(skill: boolean) {
+    return new Promise<boolean>((resolve) => setDiscardConfirm({ skill, resolve }));
+  }
+
   async function discardInPageDraft() {
     if (!inPageDraft || panelBusy) return;
     const skill = isSkillDraft(inPageDraft.draft.id);
-    if (!window.confirm(
-      skill
-        ? "放弃本次创建？尚未安装的技能配置和随附资源将被删除。"
-        : "放弃本次创建？尚未启用的专家配置和随附资源将被删除。",
-    )) return;
+    if (!(await confirmDiscardCreation(skill))) return;
     setPanelBusy(true);
     try {
       const { id, revision, generation, sessionId } = inPageDraft.draft;
@@ -1635,6 +1703,7 @@ function App() {
     const state = await refresh();
     if (navigation !== draftNavigation.current) return;
     setFollowPrompt("");
+    setComposerVersion((value) => value + 1);
     const run = state.runs.find((item) => item.id === runId);
     if (current.hostSessionId) {
       // 创建回合仍在独立会话里跑，但界面留在宿主线程。
@@ -1736,11 +1805,7 @@ function App() {
 
   async function discardExpertCreation() {
     if (!draft || createPending || active) return;
-    if (!window.confirm(
-      isSkillDraft(draft.id)
-        ? "放弃本次创建？尚未安装的技能配置和随附资源将被删除。"
-        : "放弃本次创建？尚未启用的专家配置和随附资源将被删除。",
-    )) return;
+    if (!(await confirmDiscardCreation(isSkillDraft(draft.id)))) return;
     setCreatePending(true);
     try {
       const { id, revision, generation, sessionId } = draft;
@@ -1779,6 +1844,7 @@ function App() {
       setCaps(result.catalog);
       applyRemoteDraft(result.draft);
       setFollowPrompt("");
+      setComposerVersion((value) => value + 1);
       await refresh();
     } catch (e) {
       setError(friendlyError(e));
@@ -1930,6 +1996,14 @@ function App() {
     void act(refresh);
   }, [scopeKey]);
   useEffect(() => {
+    if (!linkedDraftId || draftRef.current?.id === linkedDraftId) return;
+    let current = true;
+    void api.expertDraft(linkedDraftId).then(next => {
+      if (current && next.hostSessionId === visibleSession) applyRemoteDraft(next);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [visibleSession, linkedDraftId]);
+  useEffect(() => {
     // 新会话的第一轮已经进入状态快照后，撤掉「启动中」的临时标记和乐观占位。
     const runId = pendingTurn?.runId;
     if (!runId) return;
@@ -2079,11 +2153,14 @@ function App() {
   const pendingKey = pendingWaiting.map(item => item.id).join(",");
   useEffect(() => {
     // 桌面端在前台、用户正在其他页面时显示一次应用内提示；失焦时由主进程发系统通知。
+    const threadRunIds = new Set(threadRuns.map(run => run.id));
     for (const item of pendingWaiting) {
       if (announcedPending.current.has(item.id)) continue;
       announcedPending.current.add(item.id);
       if (!document.hasFocus()) continue;
-      if (viewRef.current === "session" && scopeRef.current.session === item.session) continue;
+      // 创建回合跑在子会话里，卡片却显示在当前宿主线程中；这种情况用户已经在看，不再弹提醒。
+      if (viewRef.current === "session" &&
+          (scopeRef.current.session === item.session || threadRunIds.has(item.run))) continue;
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
       setPendingNotice({
         id: item.id, title: item.title, kind: item.kind,
@@ -2132,7 +2209,7 @@ function App() {
       (!skillOwner || skill.applicableTo.includes(skillOwner.id))),
   ];
   const sessionMode = hostThread
-    ? (sessionRuns.at(-1)?.mode ?? "do")
+    ? (sessionRuns.at(-1)?.mode ?? creationModes.current.get(session) ?? "do")
     : (lastRun?.mode ?? "do");
   const sessionApprovalMode = nextApprovalMode?.session === session
     ? nextApprovalMode.mode
@@ -2663,6 +2740,7 @@ function App() {
       : source;
     classifyNav.current++;
     setIntentPending(false);
+    setPendingTurn(null);
     if (item.id !== session) clearDraftAttachments();
     if (fullAccessDraft.current && fullAccessDraft.current.session !== item.id)
       revokeFullAccess(takeFullAccess());
@@ -2856,6 +2934,26 @@ function App() {
       setComposerVersion((value) => value + 1);
     }
   }
+  async function showFirstRun({ runId, sessionId }: { runId: string; sessionId: string }, navigation: number, groupId?: string) {
+    const d = await refresh();
+    if (navigation !== draftNavigation.current || viewRef.current !== "home") return false;
+    setPendingTurn(turn => turn ? { ...turn, runId } : turn);
+    taskReferenceDraft.clear();
+    connectorDraftSession.current = sessionId;
+    const nextSession = d.sessions.find(item => item.id === sessionId);
+    if (nextSession?.projectId) expandWorkspace(nextSession.projectId);
+    if (groupId) {
+      const groups = groupsTreeRef.current;
+      changeGroupsTree({ groupsOpen: true, expandedGroupIds: groups.expandedGroupIds.includes(groupId)
+        ? groups.expandedGroupIds : [groupId, ...groups.expandedGroupIds].slice(0, 200) });
+    }
+    setSession(sessionId);
+    if (nextSession) setWorkspace(nextSession.workspace);
+    pendingSessionRef.current = sessionId;
+    setView("session");
+    remember(nextSession?.workspace ?? workspace, sessionId);
+    return true;
+  }
   async function send() {
     if (pending || createPending || intentPending || fullAccessPending) return;
     if (!prompt.trim()) {
@@ -2882,18 +2980,14 @@ function App() {
     const groupId = newGroupId || undefined;
     const projectId = newProject || undefined;
     // 入口只提供输入引导；这条消息到底走哪条流程，由统一意图判断决定。
-    const { intent, cancelled } = await classifyIntent(message, undefined, draft?.id);
+    const { intent, cancelled } = await classifyIntent(message, mode, undefined, draft?.id);
     if (cancelled) return;
     if (intent?.action === "clarify") {
-      setError(intent.question || "这句话可能指向多种操作，请说明你想创建的是专家、技能还是连接器。");
+      await clarifyCreation(message, intent.question);
       return;
     }
     if (intent?.action === "create" && intent.kind) {
-      if (intent.kind === "connector") {
-        setError("本机连接器创建需要可用的 MCP 服务地址；请先在「能力扩展 → 连接器」安装市场连接器。");
-        return;
-      }
-      await startInPageDraft(message, intent.kind === "skill");
+      await routeCapabilityCreation(message, intent.kind);
       return;
     }
     const chosen = expertId;
@@ -2927,7 +3021,7 @@ function App() {
     let switched = false;
     try {
       const requestId = crypto.randomUUID();
-      const { runId: id, sessionId: nextSession } = await api.submitTask({
+      const submission = await api.submitTask({
         requestId,
         mode,
         execution: newTeamExecution ? "team" : undefined,
@@ -2949,29 +3043,8 @@ function App() {
           : undefined,
         taskReference: reference ? { kind: reference.kind, id: reference.id } : undefined,
       } satisfies Start, fullAccessToken);
-      setPendingTurn((turn) => turn ? { ...turn, runId: id } : turn);
-      const d = await refresh();
-      if (navigation !== draftNavigation.current || viewRef.current !== "home") return;
-      taskReferenceDraft.clear();
-      if (nextSession) {
-        connectorDraftSession.current = nextSession;
-        const nextSessionObj = d.sessions.find((item) => item.id === nextSession);
-        if (nextSessionObj?.projectId) expandWorkspace(nextSessionObj.projectId);
-        if (groupId) {
-          const currentGroups = groupsTreeRef.current;
-          changeGroupsTree({
-            groupsOpen: true,
-            expandedGroupIds: currentGroups.expandedGroupIds.includes(groupId)
-              ? currentGroups.expandedGroupIds : [groupId, ...currentGroups.expandedGroupIds].slice(0, 200),
-          });
-        }
-        setSession(nextSession);
-        if (nextSessionObj) setWorkspace(nextSessionObj.workspace);
-        pendingSessionRef.current = nextSession;
-        setView("session");
-        switched = true;
-        remember(nextSessionObj?.workspace ?? workspace, nextSession);
-      }
+      switched = await showFirstRun(submission, navigation, groupId);
+      if (!switched) return;
       setPrompt("");
       setComposerVersion((value) => value + 1);
       clearDraftAttachments();
@@ -3002,10 +3075,10 @@ function App() {
     }
     const message = followPrompt.trim();
     // 会话里每次输入都判断；创建意图在当前页面打开草稿面板，不切换会话。
-    const { intent, cancelled } = await classifyIntent(message, sessionObj.id, draft?.id);
+    const { intent, cancelled } = await classifyIntent(message, sessionMode, sessionObj.id, draft?.id);
     if (cancelled) return;
     if (intent?.action === "clarify") {
-      setError(intent.question || "这句话可能指向多种操作，请说明你想创建的是专家、技能还是连接器。");
+      await clarifyCreation(message, intent.question, sessionObj);
       return;
     }
     if (intent && ["continue", "trial", "enable"].includes(intent.action) && draft &&
@@ -3017,11 +3090,7 @@ function App() {
       return;
     }
     if (intent?.action === "create" && intent.kind) {
-      if (intent.kind === "connector") {
-        setError("本机连接器创建需要可用的 MCP 服务地址；请先在「能力扩展 → 连接器」安装市场连接器。");
-        return;
-      }
-      await startInPageDraft(message, intent.kind === "skill");
+      await routeCapabilityCreation(message, intent.kind);
       return;
     }
     const supportsReference = !sessionObj.trial && !sessionObj.scheduled;
@@ -3430,11 +3499,12 @@ function App() {
       </>
     );
   }
-  function taskComposer(inSession = false) {
+  function taskComposer(inSession = false, creation?: { creating: boolean; skill: boolean; locked: boolean }) {
     const bound = inSession && view === "session" && Boolean(sessionObj);
     const pendingHere = pendingTurn && (pendingTurn.session === session || !bound && !pendingTurn.session);
     const composerMode = inSession ? pendingHere && pendingTurn ? pendingTurn.mode : sessionMode : mode;
-    const currentRun = bound && active?.session === session ? active : undefined;
+    // 创建回合跑在同一条线程的子会话里，停止/排队状态按整条线程显示。
+    const currentRun = bound && active ? active : undefined;
     const canSelectTeamExecution = enableNewTeamExecution && !bound &&
       data.projects?.some((item) => item.id === newProject);
     const existingTeam = bound && sessionObj?.execution === "team";
@@ -3594,7 +3664,7 @@ function App() {
         className="plusbtn"
         aria-label="添加文件、专家、技能或连接器"
         title="添加文件、专家、技能或连接器"
-        disabled={pending || Boolean(currentRun)}
+        disabled={pending || Boolean(currentRun) || Boolean(creation?.creating)}
         onClick={(event) => openPickerRoot(event.currentTarget)}
       >
         <EntryIcon name="plus" />
@@ -3607,7 +3677,7 @@ function App() {
       <button
         type="button"
         className="send"
-        disabled={currentRun ? currentRun.status === "cancelling" : pending || createPending || intentPending}
+        disabled={currentRun ? currentRun.status === "cancelling" : pending || createPending || intentPending || Boolean(creation?.locked)}
         onClick={() => currentRun ? void act(() => api.cancel(currentRun.id)) : submit()}
         aria-label={currentRun ? stopLabel : label}
         title={currentRun ? stopLabel : hint || label + "（Enter 发送，Alt + Enter 换行）"}
@@ -3616,8 +3686,9 @@ function App() {
       </button>
     );
     const attachmentEnabled =
-      !inSession ||
-      Boolean(sessionObj && !sessionObj.trial && !sessionObj.scheduled && sessionObj.agentId !== "expert-builder");
+      !creation?.creating &&
+      (!inSession ||
+        Boolean(sessionObj && !sessionObj.trial && !sessionObj.scheduled && sessionObj.agentId !== "expert-builder"));
     const attachmentCards = draftAttachments.length ? (
       <AttachmentCards
         items={draftAttachments}
@@ -3631,12 +3702,14 @@ function App() {
       mode={composerMode}
       value={inSession ? pendingHere ? "" : followPrompt : prompt}
       version={composerVersion}
-      placeholder={!inSession && entryIntent
-        ? `描述你想创建的${entryIntent}；也可以直接问别的`
-        : composerMode === "ask" ? "问问 Steplume：校本口径、材料要点" : "说清要交什么：给谁看、做什么用、有什么要求"}
+      placeholder={inSession && creation?.creating
+        ? creation.skill ? "继续补充要求，或输入「确认安装」…" : "继续补充要求，或输入「确认启用」…"
+        : !inSession && entryIntent
+          ? `描述你想创建的${entryIntent}；也可以直接问别的`
+          : composerMode === "ask" ? "问问 Steplume：校本口径、材料要点" : "说清要交什么：给谁看、做什么用、有什么要求"}
       label={inSession ? "继续任务" : undefined}
       inputRef={inSession ? sessionInput : undefined}
-      disabled={pending || createPending || intentPending}
+      disabled={pending || createPending || intentPending || Boolean(creation?.locked)}
       onChange={inSession ? setFollowPrompt : setPrompt}
       onSubmit={submit}
       add={plus}
@@ -4339,7 +4412,6 @@ function App() {
     const enabled = Boolean(currentDraft?.enabledVersion && currentDraft.enabledRevision === currentDraft.revision);
     // 旧创建会话启用后只能看历史；宿主线程启用后要恢复普通输入。
     const historyOnly = creating && (!currentDraft || enabled) && sessionObj?.agentId === "expert-builder";
-    const legacyComposer = creating || !starting && Boolean(sessionObj?.trial);
     const canConfirmDraft = currentDraft && !enabled && !active &&
       currentDraft.name.trim() && currentDraft.description.trim() && currentDraft.instructions.trim();
     const pendingTitle = pendingTurn && (starting || pendingSessionRef.current === session)
@@ -4380,7 +4452,8 @@ function App() {
           )}
           {turns.map((run) => (
             <div className="turn" key={run.id} data-run-id={run.id}>
-              <div className="prompt">{run.prompt}</div>
+              {!eventsByRun.get(run.id)?.some(event => event.type === "run.continued" && turns.some(item => item.id === event.ref)) &&
+                <div className="prompt">{run.prompt}</div>}
               {!!run.attachments?.length && (
                 <AttachmentCards
                   items={run.attachments.map((item) => ({ key: item.id, ...item, state: "ready" as const }))}
@@ -4414,7 +4487,7 @@ function App() {
                 revise={active || run.trial || historyOnly || workspaceHistory || enabled || followPrompt.trim() ? undefined : () => {
                   setFollowPrompt(run.prompt);
                   setComposerVersion((value) => value + 1);
-                  (legacyComposer ? followInput.current : sessionInput.current)?.focus();
+                  sessionInput.current?.focus();
                 }}
                 answer={api.answer} errorText={friendlyError} openLink={url => void act(() => api.openReplyLink(url))} artifactStates={data.artifactStates} fileAction={(id,action)=>void act(()=>api.projects.artifact(id,action))} exportReport={id => void act(() => api.exportReport(id))}
                 pendingById={pendingById}
@@ -4444,7 +4517,7 @@ function App() {
             {!!optimistic.attachments?.length && (
               <AttachmentCards items={optimistic.attachments} />
             )}
-            <StatusText tone="muted" className="task-starting">正在启动…</StatusText>
+            <StatusText tone="muted" className="task-starting">{intentPending ? "正在判断这条消息的去向…" : "正在启动…"}</StatusText>
           </div>}
           {enabled && (hostThread
             ? !sessionRuns.length
@@ -4465,7 +4538,7 @@ function App() {
               actions={[...(currentDraft.actions ?? []), ...currentDraft.skills.flatMap((skill) => skill.actions ?? [])]}
               busy={createPending}
               confirm={() => void enableDraft()}
-              defer={() => followInput.current?.focus()}
+              defer={() => sessionInput.current?.focus()}
             />
           </div>
         )}
@@ -4509,78 +4582,59 @@ function App() {
               {active.status === "queued" ? "取消排队" : "停止任务"}
             </button>}
           </div>}
-          {!workspaceHistory && !legacyComposer && taskComposer(true)}
-          {!workspaceHistory && legacyComposer && !historyOnly && <div className="follow-composer">
-            <textarea
-              ref={followInput}
-              aria-label="继续任务"
-              placeholder={creatingSkill ? "继续补充要求，或输入「确认安装」…" : creating ? "继续补充要求，或输入「确认启用」…" : "继续追问，或补充对这一版的要求…"}
-              value={followPrompt}
-              disabled={createPending || intentPending || (creating && (!currentDraft || enabled))}
-              onChange={(event) => setFollowPrompt(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing)
-                  return;
-                if (event.altKey || event.shiftKey) return;
-                event.preventDefault();
-                if (!active) void followUp();
-              }}
-            />
-            <div className="composer-actions">
-              {!creating && <button type="button" onClick={(event) => void openPicker("connectors", event.currentTarget)}>
-                连接器{connectorSelections.length ? " · " + connectorSelections.length : ""}
-              </button>}
-              {currentDraft && !enabled && (
-                  <details key={currentDraft.id} className="draft-tools">
-                    <summary>更多操作</summary>
-                    <div>
-                      <button type="button" disabled={Boolean(active) || createPending} onClick={() => void addDraftResource()}>
-                        添加模板或样例
-                      </button>
-                      {currentDraft.resources.map((resource) => (
-                        <button type="button" key={resource.name} disabled={Boolean(active) || createPending}
-                          aria-label={"移除 " + resource.name} onClick={() => void removeDraftResource(resource.name)}>
-                          {resource.name} ×
-                        </button>
-                      ))}
-                      {currentDraft.instructions.trim() && (
-                        creatingSkill && !skillTrialExpert ? (
-                          <HelpText as="span" className="draft-tool-hint">{missingTrialExpert}</HelpText>
-                        ) : (
-                          <>
-                            {creatingSkill && skillTrialExpert && (
-                              <select aria-label="试运行专家" disabled={Boolean(active) || createPending}
-                                value={skillTrialExpert.id} onChange={(event) => setTrialExpertId(event.target.value)}>
-                                {hiredExperts.map((expert) => <option key={expert.id} value={expert.id}>{expert.name}</option>)}
-                              </select>
-                            )}
-                            <button type="button" disabled={Boolean(active) || createPending} onClick={() => void startTrial()}>
-                              试运行
-                            </button>
-                          </>
-                        )
-                      )}
-                      <button type="button" disabled={Boolean(active) || createPending}
-                        onClick={() => void discardExpertCreation()}>放弃本次创建</button>
-                    </div>
-                  </details>
-              )}
-              {active ? (
-                <button type="button" className="composer-submit" disabled={active.status === "cancelling"} onClick={() => act(() => api.cancel(active.id))}>
-                  {active.status === "queued" ? "取消排队" : "停止任务"}
+          {!workspaceHistory && !historyOnly && currentDraft && !enabled && (
+            <div className="draft-action-bar">
+              <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
+                onClick={() => void addDraftResource()}>
+                <EntryIcon name="file" /><span>添加模板或样例</span>
+              </button>
+              {currentDraft.resources.map((resource) => (
+                <button type="button" key={resource.name} className="draft-action on"
+                  disabled={Boolean(active) || createPending}
+                  aria-label={"移除 " + resource.name} title={"移除 " + resource.name}
+                  onClick={() => void removeDraftResource(resource.name)}>
+                  <span className="draft-action-name">{resource.name}</span>
+                  <span aria-hidden="true">×</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="primary composer-submit"
-                  disabled={pending || createPending || intentPending || !followPrompt.trim() || (creating && (!currentDraft || enabled))}
-                  onClick={() => void followUp()}
-                >
-                  继续发送 ↑
-                </button>
+              ))}
+              {currentDraft.instructions.trim() && (
+                creatingSkill && !skillTrialExpert ? (
+                  <HelpText as="span" className="draft-action-hint">{missingTrialExpert}</HelpText>
+                ) : (
+                  <>
+                    {creatingSkill && skillTrialExpert && (
+                      <select className="draft-action-select" aria-label="试运行专家"
+                        disabled={Boolean(active) || createPending}
+                        value={skillTrialExpert.id} onChange={(event) => setTrialExpertId(event.target.value)}>
+                        {hiredExperts.map((expert) => <option key={expert.id} value={expert.id}>{expert.name}</option>)}
+                      </select>
+                    )}
+                    <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
+                      onClick={() => void startTrial()}>
+                      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                        strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M5.2 3.4v9.2L12.6 8Z" />
+                      </svg>
+                      <span>试运行</span>
+                    </button>
+                  </>
+                )
               )}
+              <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
+                onClick={() => void discardExpertCreation()}>
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                  strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                  <path d="m4 4 8 8M12 4l-8 8" />
+                </svg>
+                <span>放弃本次创建</span>
+              </button>
             </div>
-          </div>}
+          )}
+          {!workspaceHistory && !historyOnly && taskComposer(true, {
+            creating,
+            skill: creatingSkill,
+            locked: Boolean(creating && (!currentDraft || enabled)),
+          })}
         </footer>
         {pickerContent()}
         {inPageDraft && draftPanelOpen && inPageDraftPanel()}
@@ -5346,6 +5400,22 @@ function App() {
           setWorkspaceDialog(undefined);
           await refresh();
         }} />}
+      {discardConfirm && <WorkspaceActionDialog
+        title="放弃本次创建？"
+        label="放弃创建"
+        danger
+        description={discardConfirm.skill
+          ? "尚未安装的技能配置和随附资源将被删除。"
+          : "尚未启用的专家配置和随附资源将被删除。"}
+        close={() => {
+          discardConfirm.resolve(false);
+          setDiscardConfirm(null);
+        }}
+        action={async () => {
+          discardConfirm.resolve(true);
+          setDiscardConfirm(null);
+        }}
+      />}
       {skillUninstallConfirm && <WorkspaceActionDialog
         title="卸载技能"
         label="卸载"

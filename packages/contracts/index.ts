@@ -66,6 +66,7 @@ export interface Session {
   expertVersion?: string;
   /** 创建会话挂载的宿主会话；有此字段的子会话不在侧栏单独出现。 */
   hostSessionId?: string;
+  hostDraftId?: string;
   trial?: boolean;
   scheduled?: boolean;
   updatedAt?: number;
@@ -549,6 +550,9 @@ export interface CapabilityIntent {
   confidence: number;
   question?: string;
 }
+export type CapabilityClarificationRequest = Pick<Start, "requestId" | "prompt" | "mode" | "workspace" | "session" | "groupId" | "projectId"> & {
+  question?: string;
+};
 export interface CapabilityIntentDraft {
   id: string;
   kind: "expert" | "skill";
@@ -708,6 +712,7 @@ export interface Api {
     session?: string;
     draftId?: string;
   }): Promise<CapabilityIntent>;
+  clarifyCapabilityCreation(input: CapabilityClarificationRequest): Promise<{ runId: string; sessionId: string }>;
   state(cursor?: { session: string; draftId?: string; after: number }): Promise<Snapshot>;
   workspace(): Promise<string | undefined>;
   pickScheduleFiles(): Promise<Array<{ name: string; path: string }>>;

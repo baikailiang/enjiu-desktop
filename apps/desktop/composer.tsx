@@ -56,6 +56,32 @@ type TokenInputProps = {
   onPasteClipboard?: () => void;
 };
 
+/** 取剪贴板里的纯文本；只有 HTML 时降级成去掉标签的文本。 */
+function clipboardText(data: DataTransfer) {
+  const text = data.getData("text/plain");
+  if (text) return text;
+  const html = data.getData("text/html");
+  if (!html) return "";
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content.textContent ?? "";
+}
+
+/** 按纯文本插入到光标处：优先 execCommand，保留撤销栈。 */
+function insertPlainText(text: string) {
+  if (document.execCommand("insertText", false, text)) return;
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 export function TokenInput(props: TokenInputProps) {
   const localRef = useRef<HTMLDivElement>(null);
   const ref = props.inputRef ?? localRef;
@@ -223,6 +249,14 @@ export function TokenInput(props: TokenInputProps) {
         if (!files.length && props.onPasteClipboard && Array.from(data.types ?? []).includes("Files")) {
           event.preventDefault();
           props.onPasteClipboard();
+          return;
+        }
+        // 从网页、文档复制来的内容常带 white-space:nowrap 等内联样式，按原样粘贴会让文字
+        // 单行向右延伸、看不全；统一转成纯文本插入，让输入框按自身宽度自动换行。
+        const plain = clipboardText(data);
+        if (plain) {
+          event.preventDefault();
+          insertPlainText(plain);
         }
       }}
       onKeyDown={(event) => {

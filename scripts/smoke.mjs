@@ -154,7 +154,7 @@ const button=(text)=>[...document.querySelectorAll('button')].find(x=>x.textCont
 async function confirmation(text) {
   const action=await element(()=>button(text),'缺少确认弹窗按钮：'+text);
   if(!action.closest('.task-confirmation[role="dialog"]') ||
-    [...document.querySelectorAll('.composer-actions button')].some(item=>item.textContent.trim()===text))
+    [...document.querySelectorAll('.session .task-composer button, .draft-action-bar button')].some(item=>item.textContent.trim()===text))
     throw Error('确认按钮应只在任务弹窗中显示：'+text);
   return action;
 }
@@ -163,15 +163,13 @@ const recent=(title)=>[...document.querySelectorAll('.recent-list button')].find
 recent('待放弃采购专家').click();
 await confirmation('确认启用');
 button('继续修改').click();
-await element(()=>!document.querySelector('.task-confirmation') && document.activeElement?.matches('.follow-composer textarea'),'继续修改应关闭弹窗并回到底部输入框');
-(await element(()=>document.querySelector('.draft-tools summary'),'缺少创建任务的更多操作')).click();
+await element(()=>!document.querySelector('.task-confirmation') && document.activeElement?.matches('.session .token-input'),'继续修改应关闭弹窗并回到底部输入框');
 const abandon=await element(()=>button('放弃本次创建'),'缺少放弃创建按钮');
-const originalConfirm=window.confirm;
-window.confirm=()=>false;
 abandon.click();
+(await element(()=>[...document.querySelectorAll('.workspace-dialog button')].find(x=>x.textContent.trim()==='取消'),'缺少放弃创建确认弹框')).click();
 if(!button('放弃本次创建'))throw Error('取消确认后未保留创建进度');
-window.confirm=()=>true;
 abandon.click();
+(await element(()=>[...document.querySelectorAll('.workspace-dialog button')].find(x=>x.textContent.trim()==='放弃创建'),'缺少放弃创建确认按钮')).click();
 await element(()=>document.querySelector('.entry'),'放弃后没有退出创建');
 recent('待放弃采购专家').click();
 await element(()=>document.querySelector('.history')?.textContent.includes('已放弃本次创建'),'历史会话缺少放弃回执');
@@ -192,7 +190,6 @@ if(button('编辑') || 'editExpertDraft' in window.desk)throw Error('已启用�
 button('用这个专家开工').click();
 await element(()=>document.querySelector('.entry'),'专家开工没有打开任务输入框');
 if(document.querySelector('.session'))throw Error('专家开工错误进入创建助手');
-window.confirm=originalConfirm;
 dir.click();
 (await element(()=>document.querySelector('.dir-tabs')&&button('技能'),'缺少技能页签')).click();
 (await element(()=>[...document.querySelectorAll('.dir-head-actions button')].find(x=>x.textContent.includes('创建技能')),'缺少创建技能入口')).click();
@@ -207,11 +204,10 @@ dir.click();
 (await element(()=>[...document.querySelectorAll('.scope-buttons button')].find(x=>x.textContent.includes('我的技能')),'缺少我的技能')).click();
 (await element(()=>document.querySelector('.draft-list .cap-open'),'缺少技能草稿')).click();
 await confirmation('确认安装');
-(await element(()=>document.querySelector('.draft-tools summary'),'缺少技能更多操作')).click();
-await element(()=>document.querySelector('details[open] select[aria-label="试运行专家"]') && button('试运行')?.matches(':enabled'),'有已聘用专家时应可以试运行');
-const skillConfirmation=await element(()=>document.querySelector('.session textarea[aria-label="继续任务"]'),'缺少确认安装输入框');
-if(skillConfirmation.disabled)throw Error('确认弹窗打开时应能使用底部输入框');
-Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(skillConfirmation,'确认安装');
+await element(()=>document.querySelector('.draft-action-bar select[aria-label="试运行专家"]') && button('试运行')?.matches(':enabled'),'有已聘用专家时应可以试运行');
+const skillConfirmation=await element(()=>document.querySelector('.session .task-composer .token-input'),'缺少确认安装输入框');
+if(skillConfirmation.getAttribute('contenteditable')!=='true')throw Error('确认弹窗打开时应能使用底部输入框');
+skillConfirmation.textContent='确认安装';
 skillConfirmation.dispatchEvent(new InputEvent('input',{bubbles:true}));
 await new Promise(r=>setTimeout(r,100));
 skillConfirmation.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
@@ -248,13 +244,12 @@ for(const name of ['测试采购专家','冒烟测试专家']){
 }
 (await element(()=>recent('继续交期技能草稿'),'已绑定的技能草稿应能从最近任务打开')).click();
 await confirmation('确认安装');
-(await element(()=>document.querySelector('.draft-tools summary'),'缺少技能更多操作')).click();
-const trialHint=await element(()=>document.querySelector('.draft-tool-hint')?.textContent,'缺少聘用专家提示');
+const trialHint=await element(()=>document.querySelector('.draft-action-hint')?.textContent,'缺少聘用专家提示');
 if(button('试运行') || document.querySelector('select[aria-label="试运行专家"]'))throw Error('没有已聘用专家时不应显示试运行入口');
-const trialInput=document.querySelector('.follow-composer textarea');
-Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(trialInput,'试运行');
+const trialInput=await element(()=>document.querySelector('.session .task-composer .token-input'),'缺少会话输入框');
+trialInput.textContent='试运行';
 trialInput.dispatchEvent(new InputEvent('input',{bubbles:true}));
-await element(()=>button('继续发送 ↑')?.matches(':enabled'),'试运行文字指令无法发送');
+await element(()=>document.querySelector('.session .task-composer .send:enabled'),'试运行文字指令无法发送');
 trialInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
 await element(()=>document.querySelector('.feedback-inline.error')?.textContent===trialHint,'试运行文字指令的提示应与更多操作一致');
 

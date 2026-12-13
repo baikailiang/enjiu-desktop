@@ -1045,19 +1045,6 @@ body.resizing-sidebar {
   line-height: 1;
   font-size: 14px;
 }
-.composer-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 3px 0;
-  color: var(--muted);
-  font-size: var(--fs-note);
-  line-height: var(--lh-note);
-}
-.composer-actions > span {
-  padding-left: 2px;
-}
 .suggestions {
   margin-top: 22px;
   display: flex;
@@ -1546,53 +1533,63 @@ footer {
   background: #ffffff;
   border-top: 1px solid #e7e7e9;
 }
-.follow-composer {
-  border: 1px solid #dedee2;
-  border-radius: 12px;
-  background: #fff;
-  padding: 10px;
-}
-.follow-composer textarea {
-  border: 0;
-  resize: vertical;
-  width: 100%;
-  min-height: 64px;
-  outline: none;
-  padding: 4px;
-  font-size: var(--fs-body);
-  line-height: var(--lh-body);
-}
-.follow-composer .composer-actions {
-  align-items: flex-start;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.composer-submit {
-  margin-left: auto;
-}
-.draft-tools {
-  margin: 0;
-  border: 0;
-  padding: 0;
-  max-width: 100%;
-}
-.draft-tools summary {
-  width: fit-content;
-  padding: 8px;
-  cursor: pointer;
-}
-.draft-tools > div {
+/* 创建过程中的辅助操作：紧贴输入框上方的一行轻量按钮 */
+.draft-action-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 6px;
+  min-width: 0;
+}
+.draft-action {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-}
-.draft-tool-hint {
-  align-self: center;
-}
-.draft-tools :is(button, select) {
+  min-width: 0;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  min-height: 28px;
+  padding: 3px 8px 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.draft-action:hover:not(:disabled),
+.draft-action.on {
+  background: #f2f3f4;
+  color: var(--ink);
+}
+.draft-action:disabled {
+  opacity: 0.55;
+}
+.draft-action > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  opacity: 0.85;
+}
+.draft-action-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-action-select {
+  max-width: 180px;
+  min-height: 28px;
+  border: 1px solid #e7e7e9;
+  border-radius: 8px;
+  padding: 2px 8px;
+  background: #fff;
+  color: var(--muted);
+  font-size: var(--fs-note);
+  line-height: var(--lh-note);
+}
+.draft-action-hint {
+  align-self: center;
 }
 .base-chip-row {
   display: flex;
@@ -1759,11 +1756,6 @@ form .actions {
   .expert-strip {
     grid-template-columns: 1fr;
   }
-  .composer-actions {
-    align-items: flex-end;
-  font-size: var(--fs-note);
-  line-height: var(--lh-note);
-}
 }
 @media (max-width: 760px) {
   .app-body {
@@ -7871,14 +7863,15 @@ html[data-theme="dark"] .prompt {
   border-top-color: #34363b;
 }
 
-html[data-theme="dark"] .follow-composer {
-  border-color: #3b3d43;
-  background: #1e1f23;
+html[data-theme="dark"] .draft-action:hover:not(:disabled),
+html[data-theme="dark"] .draft-action.on {
+  background: #232529;
 }
 
-html[data-theme="dark"] .follow-composer {
+html[data-theme="dark"] .draft-action-select {
   border-color: #3b3d43;
   background: #1e1f23;
+  color: #b2b5bb;
 }
 
 html[data-theme="dark"] .base-chip-row span {

@@ -58,7 +58,6 @@ test("创建专家内联在宿主会话，启用后可以继续普通任务", as
     await page.getByRole("button", { name: "确认启用" }).click();
     await expect(page.getByRole("button", { name: "确认启用" })).toHaveCount(0);
     await expect(page.locator(".session-bar b")).toHaveText(saved.name);
-    await expect(page.locator(".follow-composer")).toHaveCount(0);
     await expect(page.locator(".task-composer")).toBeVisible();
 
     // 启用后继续普通任务：提交仍然落在同一个宿主会话，身份回到通用助手。
@@ -76,6 +75,20 @@ test("创建专家内联在宿主会话，启用后可以继续普通任务", as
     await expect
       .poll(() => app!.evaluate(() => Reflect.get(globalThis, "hostThreadSubmit")))
       .toMatchObject({ session: host, agentId: "" });
+
+    const ambiguous = "帮我创建一个采购专家或采购技能。";
+    await composer.getByRole("textbox").fill(ambiguous);
+    await composer.getByRole("button", { name: "开始工作", exact: true }).click();
+    const turn = page.locator(".history [data-run-id]").filter({ hasText: ambiguous });
+    const card = turn.getByRole("region", { name: "补充信息" });
+    await expect(card).toBeVisible();
+    await expect(composer.getByRole("textbox")).toBeEmpty();
+    const id = await turn.getAttribute("data-run-id");
+    expect(await page.evaluate(async id => (await window.desk.state()).runs.find(row => row.id === id)?.session, id)).toBe(host);
+    await card.getByRole("radio", { name: "创建技能" }).check();
+    await card.getByRole("button", { name: "提交回答" }).click();
+    await expect(card.getByText("已回答", { exact: true })).toBeVisible();
+    await expect(turn).toContainText("尚未配置模型 API Key");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(profile, { recursive: true, force: true, maxRetries: 4 });
@@ -132,7 +145,7 @@ test("从新建聊天发起创建会留在同一条会话，不打开侧栏草�
 
     await expect(page.locator(".session .session-bar b")).toHaveText(saved.name);
     await expect(page.locator(".in-page-draft")).toHaveCount(0);
-    await expect(page.locator(".session .follow-composer")).toBeVisible();
+    await expect(page.locator(".session .task-composer")).toBeVisible();
     await expect(page.locator(".session .history")).toContainText("创建助手");
   } finally {
     await app?.close().catch(() => undefined);

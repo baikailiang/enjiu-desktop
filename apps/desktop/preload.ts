@@ -274,6 +274,7 @@ const api: Api = {
   startExpertCreation: (message, hostSession) => ipcRenderer.invoke("startExpertCreation", message, hostSession),
   startSkillCreation: (message, hostSession) => ipcRenderer.invoke("startSkillCreation", message, hostSession),
   classifyCapabilityIntent: (input) => ipcRenderer.invoke("classifyCapabilityIntent", input),
+  clarifyCapabilityCreation: (input) => ipcRenderer.invoke("clarifyCapabilityCreation", input),
   discardExpertCreation: (value) => ipcRenderer.invoke("discardExpertCreation", value),
   sessionDraft: (id, session) => ipcRenderer.invoke("sessionDraft", id, session),
   expertDraftForSession: (session) => ipcRenderer.invoke("expertDraftForSession", session),

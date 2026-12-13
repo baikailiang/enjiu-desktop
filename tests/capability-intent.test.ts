@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { heuristicCapabilityIntent } from "../apps/desktop/capability-intent";
+import { classifyCapabilityIntent, heuristicCapabilityIntent } from "../apps/desktop/capability-intent";
 import type { CapabilityIntentDraft } from "../packages/contracts";
 
 const expertDraft: CapabilityIntentDraft = {
@@ -71,7 +71,36 @@ test("连接器创建与咨询分开", () => {
 });
 
 test("同时指向专家和技能且无法判断时要求澄清", () => {
-  const intent = heuristicCapabilityIntent("把刚才的专家和技能都保存成可安装的东西");
-  assert.equal(intent.action, "clarify");
-  assert.ok(intent.question);
+  for (const message of [
+    "把刚才的专家和技能都保存成可安装的东西",
+    "帮我创建一个采购专家或采购技能，我还没决定建哪一种",
+    "创建一个采购专家，再创建一个采购技能。",
+  ]) {
+    const intent = heuristicCapabilityIntent(message);
+    assert.equal(intent.action, "clarify", message);
+    assert.ok(intent.question);
+  }
+});
+
+test("明确的创建目标优先于配置说明，且不依赖模型分类", async (context) => {
+  const message = "帮我创建一个「QA 会议纪要专家」。简介为「从粘贴的记录提取已决定事项与行动项」。分类为「办公」。典型输入是用户直接粘贴的会议记录，交付物是 Markdown 待办清单，验收规则为负责人或截止日缺失时写「待确认」，禁止补造。工作步骤为先列已决定事项，再列待办、负责人、截止日。示例要求写入「整理以下会议记录，列出决定与待办」。只处理对话里的文字，无需文件、连接器和附加技能。";
+  const fetch = context.mock.method(globalThis, "fetch", async () => new Response());
+  for (const apiKey of ["", "test-model-key"]) {
+    const settings = { apiKey, model: "test", enterprise: "", token: "" };
+    for (const prompt of [message, "创建一个采购专家，引用已安装的交期核对技能，并使用 GitHub 连接器。"]) {
+      const intent = await classifyCapabilityIntent({ message: prompt, settings });
+      assert.equal(intent.action, "create");
+      assert.equal(intent.kind, "expert");
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("创建关于专家的文档仍是普通任务", () => {
+  for (const message of [
+    "帮我创建一个「会议纪要验收专家」的配置说明，保存为 Word。",
+    "请生成一份报告，主题是会议纪要专家。",
+  ]) {
+    assert.equal(heuristicCapabilityIntent(message).action, "normal", message);
+  }
 });

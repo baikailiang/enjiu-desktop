@@ -155,6 +155,13 @@ export function renderCancelledSelection(previous: { id: string; name: string })
 }
 
 type RunSkill = SkillEntry;
+type TaskQuestion = ReturnType<typeof parseExpertQuestion>;
+
+function questionAnswer(question: TaskQuestion, reply: string) {
+  const option = /^option:([0-4])$/.exec(reply);
+  if (option) return question.options[Number(option[1])] ?? "";
+  return reply.startsWith("text:") ? reply.slice(5).trim() : "";
+}
 
 export type KnowledgeSourceAccess = {
   owner: string;
@@ -190,6 +197,7 @@ type StartOptions = {
   mediaPreparation?: boolean;
   /** 从原批次重新预览并确认，用于批量文件审批超时后的继续。 */
   recoverBatch?: string;
+  question?: { value: TaskQuestion; answer: (reply: string, run: { id: string; session: string }) => Promise<string> };
   prepare?: (run: string, signal: AbortSignal, confirmNetwork: TaskNetworkApproval) => Promise<RunPreparation>;
 };
 export type TaskNetworkApproval = (message: string, required?: boolean,
@@ -445,7 +453,7 @@ export class Engine {
     if (!input.workspace) throw Error("缺少工作区");
     const settings = this.options.settings();
     // 重新预览批次不调用模型，不需要模型凭据。
-    if (!recoverBatch && !providerReady(settings)) throw Error("请先在设置中填写模型 API Key");
+    if (!recoverBatch && !options.question && !providerReady(settings)) throw Error("请先在设置中填写模型 API Key");
     const priorExpert = expert?.selection && this.store.sessionExpertState(input);
     const switchingExpert = priorExpert && expert.selection?.previous?.id === priorExpert.agentId;
     const sessionAgentId = switchingExpert ? expert.spec.id : this.store.sessionAgent({
@@ -731,9 +739,32 @@ export class Engine {
       recoverBatch,
     };
     this.sessions.add(state.session);
-    this.queued.set(state.id, { task: active, launch: () => this.run(active, input, sections, mentioned, options.prepare) });
+    const question = options.question;
+    this.queued.set(state.id, { task: active, launch: () => question
+      ? this.runQuestion(active, question)
+      : this.run(active, input, sections, mentioned, options.prepare) });
     this.dispatch();
     return state.id;
+  }
+  private async runQuestion(a: Active, question: NonNullable<StartOptions["question"]>) {
+    let status = "completed";
+    let result = "";
+    try {
+      const reply = await this.ask(a, JSON.stringify(question.value), "expert-options", "", "task-question");
+      a.abort.signal.throwIfAborted();
+      const answer = questionAnswer(question.value, reply);
+      result = answer ? await question.answer(answer, a) : "请在当前会话继续说明你要创建的能力。";
+    } catch (error) {
+      status = a.abort.signal.aborted ? (a.interrupted ? "interrupted" : "cancelled") : "failed";
+      result = a.abort.signal.aborted
+        ? (a.interrupted ? "执行已中断" : "任务已停止")
+        : (error instanceof Error ? error.message : String(error));
+    } finally {
+      this.store.finish(a.id, status, result);
+      this.running.delete(a.id);
+      this.sessions.delete(a.session);
+      this.dispatch();
+    }
   }
   private systemPrompt(
     spec: AgentSpec,
@@ -1007,11 +1038,8 @@ export class Engine {
         if (kind === "approval") receipt = value === "allow" ? "已允许本次操作"
           : value === "allow-session" && detail === "session-approval" ? "本会话已授权" : "已拒绝";
         else if (kind === "expert-scope") receipt = value === "approve-scope" ? "已确认可行范围" : "已选择调整需求";
-        else if (kind === "expert-options") {
-          const options = (JSON.parse(text) as { options: string[] }).options;
-          const choice = /^option:([0-4])$/.exec(value);
-          receipt = "已回答 · " + (choice ? options[Number(choice[1])] : value.replace(/^text:/, ""));
-        } else receipt = "已回答";
+        else if (kind === "expert-options") receipt = "已回答 · " + questionAnswer(JSON.parse(text), value);
+        else receipt = "已回答";
       } else if (settled === "timeout") {
         receipt = kind === "approval" ? "审批已超时" : "等待超时";
       }
@@ -1757,9 +1785,7 @@ export class Engine {
         );
         const reply = await this.ask(a, JSON.stringify(question), "expert-options", id);
         signal.throwIfAborted();
-        const option = /^option:([0-4])$/.exec(reply);
-        const selected = option ? question.options[Number(option[1])] : undefined;
-        const answer = selected ?? (reply.startsWith("text:") ? reply.slice(5).trim() : "");
+        const answer = questionAnswer(question, reply);
         if (answer) {
           this.store.emit(a.id, "expert.answer", answer, "", id);
           result = JSON.stringify({ status: "answered", answer });

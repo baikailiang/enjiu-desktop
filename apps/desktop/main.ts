@@ -80,7 +80,8 @@ import { toolGroup } from "../../packages/capabilities";
 import { createUpdateService, type UpdateService } from "./updater";
 import { readSelection, writeSelection } from "./ui-state";
 import { createCapabilityState } from "./capability-state";
-import { classifyCapabilityIntent } from "./capability-intent";
+import { classifyCapabilityIntent, heuristicCapabilityIntent } from "./capability-intent";
+import type { CapabilityClarificationRequest } from "../../packages/contracts";
 import { createTaskNotifier } from "./task-notifier";
 import { createWebPrompts } from "./web-prompts";
 import { createMemoryState } from "./memory-state";
@@ -2400,36 +2401,79 @@ else {
           repeated: result.repeated,
         };
       });
-      async function startCreation(message: string, service: typeof experts, skill: boolean, hostSession?: string) {
+      async function startCreation(message: string, service: typeof experts, skill: boolean, hostSession?: string, origin?: string) {
         if (typeof message !== "string" || !message.trim()) throw Error("请输入创建需求");
-        const usable = hostSession && mayReadSession(hostSession) &&
-          Boolean(engine.store.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(hostSession));
-        if (usable) {
+        const existingHost = hostSession && mayReadSession(hostSession)
+          ? engine.store.db.prepare("SELECT hostDraftId FROM sessions WHERE id=?").get(hostSession) : undefined;
+        if (existingHost) {
           const openDraft = experts.hostDraft(String(hostSession)) ?? localSkills.hostDraft(String(hostSession));
           if (openDraft && !(openDraft.enabledVersion && openDraft.enabledRevision === openDraft.revision))
             throw Error("此会话已有进行中的创建，请先完成或放弃");
         }
-        const host = usable
+        const host = existingHost
           ? String(hostSession)
           : engine.store.createSession(askWorkspace, skill ? "创建技能" : "创建专家");
         const draft = service.createDraft();
         try {
           service.bindHostSession(draft.id, host);
           engine.store.setSessionDraft(host, draft.id);
-          await startTask({ requestId: randomUUID(), mode: "ask", agentId: builderId,
+          const runId = await startTask({ requestId: randomUUID(), mode: "ask", agentId: builderId,
             builderDraftId: draft.id, prompt: message, bases: [] });
+          if (origin) engine.store.emit(runId, "run.continued", "", origin);
+          return { draft: service.getDraft(draft.id), runId };
         } catch (error) {
           if (!service.getDraft(draft.id).sessionId) {
             service.discardCreation(draft);
-            engine.store.clearSessionDraft(host);
+            if (typeof existingHost?.hostDraftId === "string") engine.store.setSessionDraft(host, existingHost.hostDraftId);
+            else engine.store.clearSessionDraft(host);
           }
-          if (!usable) engine.store.dropEmptySession(host);
+          if (!existingHost) engine.store.dropEmptySession(host);
           throw error;
         }
-        return service.getDraft(draft.id);
       }
-      handle("startExpertCreation", (message: string, hostSession?: string) => startCreation(message, experts, false, hostSession));
-      handle("startSkillCreation", (message: string, hostSession?: string) => startCreation(message, localSkills, true, hostSession));
+      handle("startExpertCreation", async (message: string, hostSession?: string) => (await startCreation(message, experts, false, hostSession)).draft);
+      handle("startSkillCreation", async (message: string, hostSession?: string) => (await startCreation(message, localSkills, true, hostSession)).draft);
+
+      async function continueCapabilityCreation(message: string, answer: string, run: { id: string; session: string }) {
+        if (answer === "调整需求") return { runId: run.id, result: "请在当前会话继续发送调整后的需求。" };
+        const selection = heuristicCapabilityIntent(answer);
+        const kind = answer === "专家" ? "expert" : answer === "技能" ? "skill" : answer === "连接器" ? "connector" : selection.kind;
+        if (kind === "connector") return { runId: run.id, result: "本机连接器创建需要可用的 MCP 服务地址。请在「能力扩展 → 连接器」查看可安装的连接器。" };
+        if (kind !== "expert" && kind !== "skill") throw Error("请明确填写要创建的类型，例如「创建专家」。");
+        const skill = kind === "skill";
+        const type = skill ? "技能" : "专家";
+        const next = await startCreation(message + "\n\n我选择创建" + type + "，请只处理这一类需求。\n我的回答：" + answer,
+          skill ? localSkills : experts, skill, run.session, run.id);
+        return { runId: next.runId, result: "" };
+      }
+
+      handle("clarifyCapabilityCreation", (input: CapabilityClarificationRequest) => {
+        if (!input || (input.mode !== "ask" && input.mode !== "do") ||
+            typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 8000)
+          throw Error("创建需求无效");
+        let workspace = input.workspace || askWorkspace;
+        let agentId = "";
+        if (input.session) {
+          const host = engine.store.db.prepare("SELECT workspace,agentId,trial,teamThread FROM sessions WHERE id=?").get(input.session);
+          if (!host || !mayReadSession(input.session) || host.teamThread || host.trial || host.agentId === builderId)
+            throw Error("当前会话无法发起新的创建需求");
+          workspace = String(host.workspace);
+          agentId = String(host.agentId);
+        }
+        const message = input.prompt.trim();
+        const question = typeof input.question === "string" && input.question.trim()
+          ? input.question.trim().slice(0, 200) : "你想创建的是专家、技能，还是连接器？";
+        const runId = engine.start({ requestId: input.requestId, mode: input.mode, session: input.session,
+          groupId: input.groupId, projectId: input.projectId, workspace, agentId, prompt: message, bases: [] }, {
+          spec: { id: agentId, name: "通用任务", prompt: "", tools: [], limits: { timeoutSeconds: 900, maxToolCalls: 48 } },
+          version: "", kind: "builtin",
+        }, { question: {
+          value: { question, options: ["创建专家", "创建技能", "创建连接器", "调整需求"] },
+          answer: async (reply, run) => (await continueCapabilityCreation(message, reply, run)).result,
+        } });
+        const row = engine.store.db.prepare("SELECT session FROM runs WHERE id=?").get(runId)!;
+        return { runId, sessionId: String(row.session) };
+      });
       // 每条自由输入先统一判断去向；入口类型不作为判断依据。
       handle("classifyCapabilityIntent", async (input: { message: string; session?: string; draftId?: string }) => {
         if (!input || typeof input.message !== "string" || !input.message.trim() || input.message.length > 8000)
@@ -3434,6 +3478,14 @@ else {
         if (!engine.pendingItems.claim(id)) throw Error("该事项已发起新一轮，请查看当前进度");
         try {
           const { session, run } = pendingSessionContext(item);
+          const decision = engine.store.db.prepare(
+            "SELECT 1 FROM events WHERE run=? AND ref=? AND type='interaction.expert-options' AND detail='task-question'",
+          ).get(item.run, item.id);
+          if (decision && run?.prompt) {
+            const next = await continueCapabilityCreation(run.prompt, supplement.trim(), { id: item.run, session: item.session });
+            if (next.result) engine.store.emit(item.run, "message.progress", next.result);
+            return { runId: next.runId };
+          }
           const summary = engine.store.db.prepare(
             "SELECT text FROM events WHERE run=? AND type='task.summary' ORDER BY seq DESC LIMIT 1",
           ).get(item.run) as { text?: string } | undefined;

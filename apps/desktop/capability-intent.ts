@@ -20,6 +20,33 @@ const ACTIONS = new Set<CapabilityIntentAction>([
   "clarify",
 ]);
 const KINDS = new Set<CapabilityIntentKind>(["expert", "skill", "connector"]);
+const creationKinds = { 专家: "expert", 技能: "skill", 连接器: "connector" } as const;
+const clarificationQuestion = "你想创建的是专家、技能，还是连接器？";
+
+// 识别创建动作的对象。后续说明里提到的技能、连接器等是配置内容。
+const leadingCreation = /^(?:请[，, ]*)?(?:(?:帮我|为我|给我|我想要?|我需要|请你)\s*)?(?:创建|新建|新增|做|生成)\s*/u;
+const creationTarget = /^[^，,。！？.!?；;：:\n]{0,80}?(专家|技能|连接器)[」』”’"']*\s*(?=$|[，,。.!！？?；;：:]|能|可以|用于|负责|帮我|名称|简介|或|还是|和|与|以及|及|跟|、)/u;
+const creationConjunction = /^(?:或者?|还是|和|与|以及|及|跟|、)\s*/u;
+const followingCreation = /[。！？.!?，,；;\n]\s*(?:(?:并|再|还|或|也|另外|同时|顺便|分别)\s*)*(?:(?:请|帮我|为我|给我)\s*)?(?:创建|新建|新增)\s*[^。！？.!?，,；;\n]{0,80}(?:专家|技能|连接器)/u;
+
+function explicitCreationIntent(message: string): CapabilityIntent | undefined {
+  const command = leadingCreation.exec(message);
+  if (!command) return;
+  const object = message.slice(command[0].length);
+  const target = creationTarget.exec(object);
+  if (!target) return;
+  const label = target[1] as keyof typeof creationKinds;
+  let remaining = object.slice(target[0].length);
+  for (let conjunction = creationConjunction.exec(remaining); conjunction; conjunction = creationConjunction.exec(remaining)) {
+    const next = creationTarget.exec(remaining.slice(conjunction[0].length));
+    if (!next) return;
+    if (next[1] !== label) return { action: "clarify", confidence: 0.5, question: clarificationQuestion };
+    remaining = remaining.slice(conjunction[0].length + next[0].length);
+  }
+  // 遇到另一条明确创建命令，交给通用判断处理整条消息。
+  if (followingCreation.test(remaining)) return;
+  return { action: "create", kind: creationKinds[label], confidence: 0.75 };
+}
 
 /** 只列 OpenAI 兼容的服务商；Anthropic / Google 走本地兜底，避免维护两套协议。 */
 const OPENAI_COMPATIBLE_BASE: Record<string, string> = {
@@ -40,14 +67,14 @@ const SYSTEM_PROMPT = `你是桌面工作台的消息意图分类器。用户可
 - continue：在当前草稿上继续修改（改名称、改规则、补充指令等）。
 - trial：对当前草稿试运行。
 - enable：安装或启用当前草稿。
-- clarify：同时指向多种创建类型，或信息不足，需要先问用户。
+- clarify：无法确定要创建哪种能力时询问用户要创建哪一类。创建对象明确时，缺少配置细节交给创建助手追问。
 
 kind 只在 create 时给出：expert / skill / connector。
 
 判定要点：
 1. 出现 Word、PPT、表格、报告、总结、整理、翻译、润色等交付物，且不是在建草稿，一律 normal。
 2. 当前已有草稿时，只有明确指向草稿本身（这个、刚才、名称、简介、指令、改成、补充、继续）才判 continue；明确说试运行判 trial；明确说启用/安装判 enable。
-3. 同一句话同时出现两种创建类型且无法从上下文确定时，判 clarify，并给一个具体问题。
+3. 只看创建动作的对象。专家可以引用技能或连接器，也可以声明不需要它们。只有创建对象本身有多种候选且无法确定时才判 clarify。
 4. 不要因为入口是「创建专家」就判 create。
 
 只输出一个 JSON 对象，不要 markdown、不要解释：
@@ -90,7 +117,7 @@ function normalize(value: Record<string, unknown>): CapabilityIntent | undefined
     return {
       action,
       confidence,
-      question: "你想创建的是专家、技能，还是连接器？",
+      question: clarificationQuestion,
     };
   return { action, ...(kind ? { kind } : {}), confidence, ...(question ? { question } : {}) };
 }
@@ -104,6 +131,8 @@ export function heuristicCapabilityIntent(
   draft?: CapabilityIntentDraft,
 ): CapabilityIntent {
   const value = message.trim();
+  const explicit = explicitCreationIntent(value);
+  if (explicit) return explicit;
   const normalTask =
     /(word|docx|ppt|pptx|excel|xlsx|表格|文档|报告|总结|整理|翻译|润色|写一份|写个|生成一份|列个|列出)/i.test(
       value,
@@ -122,22 +151,7 @@ export function heuristicCapabilityIntent(
   const kinds = [expert && "expert", skill && "skill", connector && "connector"].filter(
     (item): item is CapabilityIntentKind => Boolean(item),
   );
-  // 句首就是「帮我创建一个…专家/技能/连接器」时，创建意图优先；
-  // 后面描述工作内容里的“整理/说明”不应把它误判成普通任务。
-  const leadingCreate =
-    /^(?:请[，, ]*)?(?:(?:帮我|为我|给我|我想|我需要|请你)\s*)?(?:创建|新建|新增|做|生成)\s*[^。！？\n]{0,80}?(?:专家|技能|连接器)[」』”’"']*(?=$|[\s，,。！？：:]|能|可以|用于|负责|帮我)/.test(
-      value,
-    );
-
   if (asking) return { action: "normal", confidence: 0.65 };
-  if (leadingCreate && kinds.length === 1)
-    return { action: "create", kind: kinds[0], confidence: 0.75 };
-  if (leadingCreate && kinds.length > 1)
-    return {
-      action: "clarify",
-      confidence: 0.5,
-      question: "你想创建的是专家、技能，还是连接器？",
-    };
 
   if (draft) {
     if (trial && !normalTask) return { action: "trial", confidence: 0.75 };
@@ -153,7 +167,7 @@ export function heuristicCapabilityIntent(
     return {
       action: "clarify",
       confidence: 0.5,
-      question: "你想创建的是专家、技能，还是连接器？",
+      question: clarificationQuestion,
     };
   return { action: "normal", confidence: 0.55 };
 }
@@ -190,6 +204,8 @@ export async function classifyCapabilityIntent(options: {
 }): Promise<CapabilityIntent> {
   const message = options.message.trim();
   if (!message) return { action: "normal", confidence: 1 };
+  const explicit = explicitCreationIntent(message);
+  if (explicit) return explicit;
   const provider = activeProvider(options.settings);
   const connection = providerSettings(options.settings);
   const apiKey = (connection.apiKey ?? "").trim();
