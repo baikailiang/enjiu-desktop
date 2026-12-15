@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import JSZip from "jszip";
 import { createConnectorInstaller } from "../apps/desktop/connector-installer";
 import { createExpertService } from "../packages/custom-experts";
@@ -67,13 +68,6 @@ test("一句话创建通过模型识别时间和能力，确认之前不保存",
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow();
     await page.locator(".app-body").waitFor();
-    await app.evaluate(({ app, safeStorage }, port) => {
-      const fs = process.getBuiltinModule("fs");
-      const path = process.getBuiltinModule("path");
-      fs.writeFileSync(path.join(app.getPath("userData"), "connector-account.enc"), safeStorage.encryptString(JSON.stringify({
-        endpoint: "http://127.0.0.1:" + port + "/api/v1", username: "schedule-test", token: "fixture", owner: "schedule-test",
-      })));
-    }, address.port);
     await page.evaluate(async port => window.desk.configure({
       provider: "custom", model: "schedule-test", apiKey: "fixture", enterprise: "", token: "",
       providers: { custom: { apiKey: "fixture", baseURL: "http://127.0.0.1:" + port + "/v1" } },

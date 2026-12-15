@@ -63,7 +63,9 @@ export async function connectConnectorMcp(options: {
     fetch: options.siteAllowed ? (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
       if (!options.siteAllowed!(url.hostname)) throw Error("安全中心已禁止访问连接器站点");
-      return fetch(input, { ...init, redirect: "error" });
+      const signals = [options.signal, init?.signal, input instanceof Request ? input.signal : undefined]
+        .filter((signal): signal is AbortSignal => Boolean(signal));
+      return fetch(input, { ...init, redirect: "error", ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
     } : undefined,
   });
   const abort = () => { void client.close().catch(() => {}); };

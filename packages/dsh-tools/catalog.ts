@@ -4,7 +4,10 @@ export const workToolCatalog = [
   { name: "undo_file_operations", fields: ["batchId"], description: "After the user requests undo, show a fresh approval for the given batch in this conversation. Changed destination files are preserved." },
   { name: "inspect_artifact", fields: ["artifactId"], optionalFields: ["selection"], description: 'Read an existing docx, xlsx or pptx artifact. Use its artifactId (with or without artifact:). Optional selection is JSON, e.g. {"sheet":"Sheet1","range":"A1:C8"} or {"start":1} or {"slide":2}. Returns the revision and exact editable positions.' },
   { name: "edit_artifact", fields: ["artifactId", "revision", "operations"], optionalFields: ["title"], description: 'Save a new version after inspecting the artifact. operations is a JSON array: Word {operation:"replace_paragraph",paragraph,text,expected?}; Excel {operation:"set_cells",sheet,range,values} (2D array); PowerPoint {operation:"replace_slide_text",slide,block,text,expected?}, {operation:"delete_slide",slide:2}, {operation:"reorder_slides",order:[3,1,2]} (original slide numbers). Never re-create the whole document for a targeted edit.' },
-  { name: "search_work", fields: ["filters"], description: 'Search accessible workspace materials, personal library and historical artifacts. filters is JSON with query, sources (materials/library/history/team), extensions, after/before (YYYY-MM-DD inclusive), page (optional, 1-based). Date-only queries are supported. Use result references for reading, editing or converting.' },
+  {
+    name: "search_work", fields: ["filters"], optionalFields: ["purpose"],
+    description: 'Search accessible workspace materials, personal library and historical artifacts. filters is JSON with query, sources (materials/library/history/team), extensions, after/before (YYYY-MM-DD inclusive), page (optional, 1-based). Date-only queries are supported. Set purpose for each call to "requested" when the user asks to find something and receive the results, or to "supporting" when the lookup only supports other work, such as finding a template to create a report. Use result references for reading, editing or converting.',
+  },
   { name: "open_work_reference", fields: ["ref"], description: "Request user approval to attach a library, historical or team search result for the current turn. Use the returned file reference with read_text, read_excel or convert_files. For Office editing, use artifact IDs directly with inspect_artifact." },
   { name: "convert_files", fields: ["plan"], description: 'Locally convert authorized file references. plan is JSON with operation and title. pdf_merge/image_pdf use sources in order; pdf_extract uses source and pages (1-based); pdf_split uses source and optional groups (arrays of pages); image_resize/image_compress use source, optional width/height, quality, format (jpeg/png/webp); xlsx_csv uses source and sheet. Returns preview links for the saved files.' },
   { name: "draft_schedule", fields: ["description"], description: "Show an editable schedule draft in the conversation for an explicit recurring or future-work request. Pass the user's timing, scope and desired result. The user opens the draft, adjusts, and confirms. Do not claim a schedule was created before confirmation." },
@@ -185,6 +188,12 @@ export const catalog = [
     name: "expert_draft_question",
     description: "Ask one expert-creation question with clickable options and a free-text reply. options is a JSON array of 2–5 distinct strings. The tool waits for the real user's answer.",
     fields: ["question", "options"],
+  },
+  {
+    name: "ask_trial_question",
+    description: "Pause this trial and wait for the user's answer in its own interaction card. Use when a missing fact, business choice, or source decision blocks the trial. Omit options for free text, or pass a JSON array of 2–5 distinct visible labels. Set materials to files to let the user explicitly attach readable local materials. Use the returned answer to continue this trial; if unanswered, report the missing input and stop. Never ask for passwords, API keys, or permission to bypass tool approvals.",
+    fields: ["question"],
+    optionalFields: ["options", "materials"],
   },
   {
     name: "expert_draft_patch",

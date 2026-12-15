@@ -8,11 +8,14 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Steplume</title>
+    <script src="startup.js"></script>
     <link rel="stylesheet" href="app.css" />
     <style>
       .startup-screen { min-height: 100vh; display: grid; place-content: center; text-align: center; gap: 12px; color: #454b55; font: 14px system-ui, sans-serif; }
       .startup-screen img { width: 44px; height: 44px; margin: 0 auto; }
       .startup-screen p { margin: 0; }
+      html[data-theme="dark"] body { background: #16171a; }
+      html[data-theme="dark"] .startup-screen { color: #9fa3a9; }
     </style>
   </head>
   <body>
@@ -22,6 +25,5 @@
         <p id="startup-status" role="status">正在启动 Steplume…</p>
       </main>
     </div>
-    <script src="startup.js" defer></script>
   </body>
 </html>

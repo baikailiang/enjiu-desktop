@@ -241,7 +241,7 @@ export function createConnectorRuntime(options: {
       if (installed.plugin.auth.type === "oauth") {
         await options.market.oauthRevoke(slug).catch(() => undefined);
       }
-      options.vault().remove(slug);
+      if (!installed.localOwner || installed.plugin.auth.type !== "none") options.vault().remove(slug);
       await options.installer.remove(slug);
       return installed;
     },

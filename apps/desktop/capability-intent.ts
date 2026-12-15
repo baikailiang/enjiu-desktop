@@ -76,9 +76,10 @@ kind 只在 create 时给出：expert / skill / connector。
 2. 当前已有草稿时，只有明确指向草稿本身（这个、刚才、名称、简介、指令、改成、补充、继续）才判 continue；明确说试运行判 trial；明确说启用/安装判 enable。
 3. 只看创建动作的对象。专家可以引用技能或连接器，也可以声明不需要它们。只有创建对象本身有多种候选且无法确定时才判 clarify。
 4. 不要因为入口是「创建专家」就判 create。
+5. 创建连接器时，如用户明确给了名称或用途，用 connectorName、connectorPurpose 分别摘取原文。不要返回凭据或地址，也不要补造配置。
 
 只输出一个 JSON 对象，不要 markdown、不要解释：
-{"action":"normal|create|continue|trial|enable|clarify","kind":"expert|skill|connector","confidence":0.0,"question":"需要澄清时的一个具体问题"}`;
+{"action":"normal|create|continue|trial|enable|clarify","kind":"expert|skill|connector","confidence":0.0,"question":"需要澄清时的一个具体问题","connectorName":"用户给出的名称","connectorPurpose":"用户给出的用途"}`;
 
 function text(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -102,7 +103,7 @@ function jsonObject(raw: string): Record<string, unknown> | undefined {
   }
 }
 
-function normalize(value: Record<string, unknown>): CapabilityIntent | undefined {
+function normalize(value: Record<string, unknown>, message: string): CapabilityIntent | undefined {
   const action = text(value.action, 20) as CapabilityIntentAction;
   if (!ACTIONS.has(action)) return undefined;
   const rawKind = text(value.kind, 20) as CapabilityIntentKind;
@@ -119,7 +120,15 @@ function normalize(value: Record<string, unknown>): CapabilityIntent | undefined
       confidence,
       question: clarificationQuestion,
     };
-  return { action, ...(kind ? { kind } : {}), confidence, ...(question ? { question } : {}) };
+  const hint = (value: unknown, limit: number) => {
+    const candidate = text(value, limit);
+    return candidate && message.includes(candidate) ? candidate : undefined;
+  };
+  return { action, ...(kind ? { kind } : {}), confidence, ...(question ? { question } : {}),
+    ...(kind === "connector" ? {
+      connectorName: hint(value.connectorName, 120),
+      connectorPurpose: hint(value.connectorPurpose, 500),
+    } : {}) };
 }
 
 /**
@@ -205,7 +214,8 @@ export async function classifyCapabilityIntent(options: {
   const message = options.message.trim();
   if (!message) return { action: "normal", confidence: 1 };
   const explicit = explicitCreationIntent(message);
-  if (explicit) return explicit;
+  if (explicit && explicit.kind !== "connector") return explicit;
+  const fallback = () => explicit ?? heuristicCapabilityIntent(message, options.draft);
   const provider = activeProvider(options.settings);
   const connection = providerSettings(options.settings);
   const apiKey = (connection.apiKey ?? "").trim();
@@ -214,7 +224,10 @@ export async function classifyCapabilityIntent(options: {
     OPENAI_COMPATIBLE_BASE[provider] ||
     ""
   ).replace(/\/+$/, "");
-  if (!apiKey || !base) return heuristicCapabilityIntent(message, options.draft);
+  if (!apiKey || !base) return fallback();
+  const draftText = /连接器|\bMCP\b/i.test(message)
+    ? message.replace(/https?:\/\/[^\s<>"'`「」『』“”‘’（）。，；、！？【】]+/gi, "[MCP 地址]")
+    : message;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -233,7 +246,7 @@ export async function classifyCapabilityIntent(options: {
           { role: "system", content: SYSTEM_PROMPT },
           {
             role: "user",
-            content: contextText(message, options.recent ?? [], options.draft),
+            content: contextText(draftText, options.recent ?? [], options.draft),
           },
         ],
         temperature: 0,
@@ -241,15 +254,18 @@ export async function classifyCapabilityIntent(options: {
       }),
       signal: controller.signal,
     });
-    if (!response.ok) return heuristicCapabilityIntent(message, options.draft);
+    if (!response.ok) return fallback();
     const payload = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const content = payload.choices?.[0]?.message?.content ?? "";
     const parsed = jsonObject(content);
-    return (parsed && normalize(parsed)) || heuristicCapabilityIntent(message, options.draft);
+    const intent = parsed && normalize(parsed, draftText);
+    if (explicit) return intent?.kind === "connector"
+      ? { ...explicit, connectorName: intent.connectorName, connectorPurpose: intent.connectorPurpose } : explicit;
+    return intent || fallback();
   } catch {
-    return heuristicCapabilityIntent(message, options.draft);
+    return fallback();
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);

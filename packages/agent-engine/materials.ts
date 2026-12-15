@@ -312,6 +312,7 @@ export async function searchFiles(
   visible?: MaterialVisibility,
   filter?: (name: string, at: number) => boolean,
   size = 20,
+  verifySource?: MaterialRead,
 ) {
   const keyword = query.trim();
   if (!keyword && !filter) throw Error("请提供查找关键词");
@@ -330,9 +331,10 @@ export async function searchFiles(
     relative: basename(grant.path),
     extension: grant.path,
   }));
-  const beforeRead = visible && ((target: string) => {
-    if (!visible(target)) throw Error("资料需要单独审批或已被安全规则拦截");
-  });
+  const beforeRead: MaterialRead | undefined = visible || verifySource ? async target => {
+    if (visible && !visible(target)) throw Error("资料需要单独审批或已被安全规则拦截");
+    await verifySource?.(target);
+  } : undefined;
   let scanned = 0;
   for (const source of sources) {
     const walk = async (relative: string, depth: number) => {

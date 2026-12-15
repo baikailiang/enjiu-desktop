@@ -8,6 +8,7 @@ import type {
   ExpertDraftPatch,
   ExpertDraftSkill,
   ExpertResource,
+  MaterialGrant,
   MemoryState,
   Settings,
   SkillReference,
@@ -25,10 +26,12 @@ import { defaultFileProtection, fullAccessRestricted, type SecurityAuditEntry } 
 import { memberReadTools, teamInstructions, teamProgress } from "./team";
 import { ProjectStorage } from "./projects";
 import { browseDirectory, material, openMaterial } from "./files";
+import { containsLocalPath, verifyLocalSource, type LocalSource } from "./local-sources";
 import { createFileBatches } from "./file-batches";
 import { convertFiles, jsonArgument, objectValue } from "./file-conversion";
 import { editOffice, editableFormat, inspectOffice } from "./artifact-edit";
-import { scheduleConversationSummary, workMatch, workQuery, type WorkContext, type WorkHit, type WorkToolServices } from "./work-tools";
+import { scheduleConversationSummary, workMatch, workQuery, workSearchCriteria, type WorkContext, type WorkHit,
+  type WorkSearchPresentation, type WorkToolServices } from "./work-tools";
 import {
   grantLocation,
   readDocxBlocks,
@@ -58,6 +61,7 @@ import { WebSession, type WebSessionOptions } from "./web";
 import { displayUrl, requestedWebOrigins, requestedWebUrls, validateWebUrl } from "../web-assistant";
 import { approvedPublicPage, readPageText, taskCommand, taskFile } from "./task-access";
 import { wordTemplateText, composeWordTemplate } from "./office";
+import { WordTemplateError, wordTemplateReadError, wordTemplateOutcome, type WordReportDelivery } from "./word-template-status";
 import { normalizeReportBody, parsePdfReport, parsePptxReport, reportHeading, reportTitleDetail, specificReportTitle, type PdfReport } from "./report-spec";
 import type { ExpertService } from "../custom-experts";
 import { isSkillId, parseSkillKey, skillKey, type LocalSkills } from "../local-skills";
@@ -98,6 +102,7 @@ export interface ExpertContext {
   skillDocs?: Record<string, ExpertDraftSkill>;
   skillTools?: Record<string, string[]>;
   resources?: ExpertResource[];
+  wordTemplate?: string | null;
   resourceFile?: (name: string) => string;
   draftId?: string;
   draftRevision?: number;
@@ -187,6 +192,8 @@ type RunPreparation = {
   close?: () => Promise<void>;
 };
 type StartOptions = {
+  localSources?: LocalSource[];
+  localReadApprovalMode?: ApprovalMode;
   teamThread?: string;
   fullAccessConfirmed?: boolean;
   scheduled?: ScheduledExecution;
@@ -242,10 +249,15 @@ type Active = {
   skillCatalog: string;
   connectorTools: Map<string, import("../contracts").ConnectorToolBinding>;
   grants: Map<string, { id: string; name: string; path: string }>;
+  localSources?: LocalSource[];
+  localReadApprovalMode?: ApprovalMode;
+  localSourcesApprovalVersion?: number;
   workOwner?: string;
   workRefs: Map<string, WorkHit>;
   readNames: Set<string>;
   artifactTitles: string[];
+  wordTemplateFailures?: Map<string, WordTemplateError>;
+  wordReports?: Map<string, { title: string; template?: string }>;
   tables: Map<string, Table>;
   webOrigins: Set<string>;
   webAudits?: Array<(outcome: SecurityAuditEntry["outcome"]) => void>;
@@ -278,13 +290,14 @@ export class Engine {
   private parked = new Map<string, Active>();
   /** 已收到回复、等待重新取得并发名额的任务。 */
   private resuming = new Map<string, { task: Active; done: () => void }>();
+  private cancelling = new Map<string, Promise<void>>();
   private sessions = new Set<string>();
   private closing?: Promise<void>;
   private warmup?: { abort: AbortController; done: Promise<void> };
   private fileBatches: ReturnType<typeof createFileBatches>;
   private pending = new Map<
     string,
-    { run: string; resolve: (value: string) => void }
+    { run: string; resolve: (value: string) => void; trialFiles?: Active }
   >();
   constructor(
     private options: {
@@ -498,9 +511,10 @@ export class Engine {
           browserAccess: Boolean(this.options.web) && (Boolean(approvalMode) || browserOrigins.size > 0),
         });
     if (approvalMode) {
-      tools.push("task_file", "task_command");
+      if (!options.localSources?.length) tools.push("task_file", "task_command");
       if (!tools.includes("web_fetch")) tools.push("web_fetch");
     }
+    if (expert?.trial || input.trialSkillDraftId) tools.push("ask_trial_question");
     if (this.options.workTools && !options.teamThread && !expert?.builder && !expert?.trial &&
         !input.trial && !input.trialDraftId && !input.trialSkillDraftId) {
       if (this.projects && (!scheduled || fileAccess)) tools.push("convert_files");
@@ -531,8 +545,10 @@ export class Engine {
     if (selectionTruncated) tools.push("read_expert_prompt");
     const library = this.options.localSkills;
     const methods = new Map<string, RunSkill>();
-    const catalogEntries = [...(this.options.skills?.({ workspace: input.workspace }) ?? [])];
-    if (!this.options.skills && library) {
+    if (input.trialSkillDraftId && !library) throw Error("技能库不可用");
+    const trialSkill = input.trialSkillDraftId ? library!.trialEntry(input.trialSkillDraftId, input.draftRevision) : undefined;
+    const catalogEntries = trialSkill ? [trialSkill] : [...(this.options.skills?.({ workspace: input.workspace }) ?? [])];
+    if (!trialSkill && !this.options.skills && library) {
       for (const { manifest, version } of library.listEnabled()) {
         if (!library.isInstalled(manifest.id)) continue;
         try { catalogEntries.push(library.entry(manifest.id, version)); } catch {}
@@ -564,31 +580,6 @@ export class Engine {
     for (const id of skills ?? []) {
       if (parseSkillKey(id) && !catalogEntries.some((entry) => entry.key === id || entry.name === id))
         throw Error("技能未安装或已停用：" + id);
-    }
-    if (input.trialSkillDraftId) {
-      if (!library) throw Error("技能库不可用");
-      const draft = library.getDraft(input.trialSkillDraftId);
-      if (draft.revision !== input.draftRevision) throw Error("技能草稿已修改，请重试");
-      library.validateForEnable(draft);
-      const key = draft.id + "@draft-" + draft.revision;
-      catalogEntries.push({
-        key,
-        name: draft.name || "技能草稿",
-        description: draft.description,
-        source: "user",
-        version: "draft-" + draft.revision,
-        dir: "",
-        instructions: draft.instructions,
-        resources: draft.resources.map((resource) => ({
-          name: resource.name,
-          path: resource.path,
-          kind: resource.kind,
-        })),
-        actions: draft.actions,
-        allowedTools: draft.tools,
-        userInvocable: true,
-        disableModelInvocation: false,
-      });
     }
     for (const entry of bundledSkills) methods.set(entry.key, entry);
     for (const entry of catalogEntries) {
@@ -635,13 +626,19 @@ export class Engine {
       fileAccess,
     };
     const sections: string[] = [];
+    if (tools.includes("ask_trial_question")) sections.push(
+      "本轮是试运行。如果缺少信息、需要用户选择数据源或确认业务口径，请调用 ask_trial_question，等待答案后继续本轮。不要仅在最终回复中提出一个需要继续的选择。用户选中的资料文件夹就是本轮测试资料根目录，只有用户明确指定子目录名称时才要求该子目录。文件操作仍走各工具的授权或审批。",
+    );
     if (!scheduled && !options.teamThread && !expert?.builder && !expert?.trial && !input.trial) {
       sections.push("任务需要多步处理或等待时，在有实质进展的阶段，向用户发一两句简短的进度正文，例如要核对什么、已发现什么或下一步是什么。可以在同一条消息里先说明进展，再调用工具。仅陈述可核实的进展，避免逐次播报工具调用，也不要展示内部推理。简单问答直接回答，结束时给出最终结果。");
     }
+    sections.push("面向用户的进度正文和最终回复只描述业务动作与结果，例如读取表格、按规则判定、生成报告；不要出现内部工具名、技能编号或脚本动作编号。工具调用失败时用业务语言说明原因和下一步，不点名具体工具或参数。");
     if (tools.includes("preview_file_operations")) sections.push(
       "批量建文件夹、改名、复制和移动时，先使用 preview_file_operations，再用 apply_file_operations 提交同一个预览编号，由用户在界面批准。确认返回前不能执行文件整理，用户拒绝后不要重试或换其他工具执行。");
     if (tools.includes("edit_artifact")) sections.push(
       "用户要继续修改已有 Word、Excel 或 PowerPoint 成果时，先使用 inspect_artifact 核对准确位置，并把返回的 revision 交给 edit_artifact 保存新版本。最近成果不明确时先用 search_work 查找。");
+    if (tools.includes("search_work")) sections.push(
+      "每次调用 search_work 时按这一次查找的用途填写 purpose。用户明确要查看查找结果时填写 requested。为完成其他交付而查找资料或模板时填写 supporting。同一轮可以有不同用途的查找。支撑查找没有命中时，仅在影响交付的情况下向用户说明。");
     if (tools.includes("draft_schedule")) sections.push(
       "用户要求未来定时执行或创建周期计划时，用 draft_schedule 展示可编辑的草稿，并说明由用户确认后才创建计划。不能把草稿说成已启用的计划。");
     const grants = new Map<string, { id: string; name: string; path: string }>();
@@ -729,6 +726,8 @@ export class Engine {
       scheduled,
       knowledge,
       grants,
+      localSources: options.localSources,
+      localReadApprovalMode: options.localReadApprovalMode,
       workOwner: this.options.workTools?.owner(),
       workRefs: new Map(),
       readNames: new Set(),
@@ -742,7 +741,7 @@ export class Engine {
     const question = options.question;
     this.queued.set(state.id, { task: active, launch: () => question
       ? this.runQuestion(active, question)
-      : this.run(active, input, sections, mentioned, options.prepare) });
+      : this.run(active, input, sections, mentioned, options.prepare, trialSkill) });
     this.dispatch();
     return state.id;
   }
@@ -810,6 +809,11 @@ export class Engine {
             .join("\n"),
       );
     }
+    if (expert?.wordTemplate !== undefined) {
+      blocks.push(expert.wordTemplate === null
+        ? "## Word 报告\n用户已选择默认排版。调用 create_word_report 时省略 template。"
+        : "## Word 报告\n使用用户指定的模板。调用 create_word_report 时将 template 设为 " + JSON.stringify(expert.wordTemplate) + "。");
+    }
     if (memory) blocks.push(memory);
     // DSH treats the system prompt as a template; neutralise brace pairs from user content.
     const prompt = blocks
@@ -848,20 +852,21 @@ export class Engine {
   }
 
   private async reviewOperation(a: Active, operation: SecurityOperation, callId: string,
-    outcomes: Array<(outcome: SecurityAuditEntry["outcome"]) => void>) {
+    outcomes: Array<(outcome: SecurityAuditEntry["outcome"]) => void>, approvedTargetVersion?: number) {
     const owner = this.store.connectorOwner(a.session) ?? "";
     const scope = JSON.stringify([owner, a.session]);
     const candidateKey = operation.sessionKey && JSON.stringify([this.security.rules().version, operation.tool, operation.sessionKey]);
     const record = this.security.begin({
       run: a.id, owner, taskTitle: this.store.sessionTitle(a.session),
-    }, operation, Boolean(candidateKey && this.sessionApprovals.get(scope)?.has(candidateKey)));
+    }, operation, Boolean(candidateKey && this.sessionApprovals.get(scope)?.has(candidateKey)), approvedTargetVersion);
     const key = record.matchedRule ? undefined : candidateKey;
     const match = record.matchedRule ? " · " + record.matchedRule : "";
     if (record.decision === "block") throw Error("安全中心已拦截：" + record.reason + match);
     if (record.decision === "ask") {
       const message = redactSecurityText(operation.message ?? "允许执行此操作？\n\n目标：" + operation.target) +
         "\n\n规则：" + record.reason + match + "（版本 " + record.version + "）";
-      const answer = await this.ask(a, message, "approval", callId, key ? "session-approval" : "", operation.batchId ?? "");
+      const detail = operation.tool === "local_material_read" ? "local-material-read" : key ? "session-approval" : "";
+      const answer = await this.ask(a, message, "approval", callId, detail, operation.batchId ?? "");
       if (answer !== "allow" && !(key && answer === "allow-session")) {
         record.update("denied");
         throw Error("操作未获批准，或等待审批超时");
@@ -882,6 +887,47 @@ export class Engine {
     }
     outcomes.push(record.update);
     a.abort.signal.throwIfAborted();
+  }
+
+  private async prepareLocalSources(a: Active, sections: string[]) {
+    const sources = a.localSources;
+    if (!sources?.length) return;
+    const version = this.security.rules().version;
+    const audits: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
+    try {
+      const mode = a.localReadApprovalMode ?? a.approvalMode ?? "always";
+      if (mode === "full" && fullAccessRestricted(this.security.rules())) throw Error("设备规则已关闭完全访问");
+      const files = sources.map(source => ({ path: source.path, action: "read" as const }));
+      let needsApproval = mode === "always" || (mode === "auto" && sources.some(source => source.kind === "folder"));
+      for (const [index, source] of sources.entries()) {
+        await verifyLocalSource(source);
+        const operation: SecurityOperation = { tool: source.reader, target: source.path, files: [files[index]],
+          defaultDecision: "allow", reason: "读取正文中指定的本地资料" };
+        const decision = this.security.evaluate(operation).decision;
+        if (decision === "block") await this.reviewOperation(a, operation, "", audits);
+        if (decision === "ask") needsApproval = true;
+      }
+      await this.reviewOperation(a, {
+        tool: "local_material_read", target: "正文中指定的本地资料", files,
+        defaultDecision: needsApproval ? "ask" : "allow",
+        reason: needsApproval ? "授权本轮资料读取" : "当前档位允许读取明确指定的本地资料",
+        message: "允许读取本轮资料？\n\n" + sources.map(source =>
+          (source.kind === "folder" ? "文件夹 · " : "文件 · ") + source.path).join("\n") + "\n\n仅用于本轮读取。",
+      }, "", audits);
+      await Promise.all(sources.map(verifyLocalSource));
+      if (version !== this.security.rules().version || this.options.workTools?.owner() !== a.workOwner)
+        throw Error("安全规则或账号已变化，请重新确认资料");
+      a.abort.signal.throwIfAborted();
+      a.localSourcesApprovalVersion = version;
+      for (const source of sources) if (source.kind === "file") a.grants.set(source.id, source);
+      sections.push("本轮已授权用户在正文指定的资料：" + JSON.stringify(sources.map(source => ({
+        name: source.name, kind: source.kind, ref: source.kind === "file" ? "file:" + source.id : "local:" + source.id,
+      }))) + "。读取点名文件时直接把 file: 引用传给内置读取工具；目录先用 list_materials，再使用返回的准确文件引用。不要用终端替代内置资料读取。");
+      for (const audit of audits) audit("completed");
+    } catch (error) {
+      for (const audit of audits) audit("failed");
+      throw error;
+    }
   }
 
   private reviewContent(a: Active, settings: Settings, content: string, source: string,
@@ -984,7 +1030,7 @@ export class Engine {
     const id = randomUUID();
     let reply!: (value: string) => void;
     const wait = new Promise<string>((resolve) => (reply = resolve));
-    this.pending.set(id, { run: a.id, resolve: reply });
+    this.pending.set(id, { run: a.id, resolve: reply, trialFiles: detail === "trial-files" ? a : undefined });
     a.waits++;
     const timeout = kind === "approval"
       ? (this.options.interactionTimeouts?.approval ?? approvalWaitMs)
@@ -1063,6 +1109,21 @@ export class Engine {
     this.pending.delete(id);
     p.resolve(value);
   }
+  trialFileQuestion(run: string, id: string) {
+    const pending = this.pending.get(id);
+    if (pending?.run !== run || !pending.trialFiles || !this.pendingItems.isWaiting(id))
+      throw Error("该试运行问题已结束，或不需要补充文件");
+    return pending.trialFiles;
+  }
+  answerTrialFiles(run: string, id: string, grants: MaterialGrant[], note: string) {
+    const task = this.trialFileQuestion(run, id);
+    if (task.grants.size + grants.length > 20) throw Error("每轮试运行最多授权 20 份文件");
+    const files = grants.map(({ id, name }) => ({ name, ref: "file:" + id }));
+    const reply = "text:" + JSON.stringify({ note, files });
+    if (reply.length > 8000) throw Error("补充内容过长，请缩短说明后再提交");
+    this.answer(run, id, reply);
+    for (const file of grants) task.grants.set(file.id, file);
+  }
   private async waitForWebPrompt<T>(a: Active, kind: "web-credentials" | "web-takeover", prompt: () => Promise<T>) {
     a.abort.signal.throwIfAborted();
     a.waits++;
@@ -1136,17 +1197,41 @@ export class Engine {
     const connector = a.connectorTools.get(name);
     const review = (operation: SecurityOperation) => this.reviewOperation(a,
       connector && operation.tool === name ? { ...operation, connector } : operation, id, audits);
-    const readOperation = (path: string): SecurityOperation => ({
-      tool: name, target: path, files: [{ path, action: "read" }],
-      defaultDecision: "allow", reason: "读取任务已授权的资料",
-      message: "读取资料？\n\n路径：" + path,
-    });
-    const reviewRead = (path: string) => review(readOperation(path));
-    const visible = (path: string) => this.security.evaluate(readOperation(path)).decision === "allow";
-    const checkVisible = (path: string) => {
+    const sameLocalPath = (left: string, right: string) => containsLocalPath(left, right) && containsLocalPath(right, left);
+    const localSourceFor = (path: string) => a.localSources?.find(source =>
+      source.kind === "file" ? sameLocalPath(source.path, path) : containsLocalPath(source.path, path));
+    const verifyReadSource = async (path: string) => {
+      const source = localSourceFor(path);
+      if (source) await verifyLocalSource(source);
+    };
+    const protectedLocalPath = (path: string) => localSourceFor(path) &&
+      [this.options.data, this.options.installation].some(root => root && containsLocalPath(root, path));
+    const readOperation = (path: string): SecurityOperation => {
+      const blocked = protectedLocalPath(path);
+      return { tool: name, target: path, files: [{ path, action: "read" }],
+        defaultDecision: blocked ? "block" : "allow",
+        reason: blocked ? "应用数据目录和安装目录不能作为任务资料" : "读取任务已授权的资料",
+        message: "读取资料？\n\n路径：" + path };
+    };
+    const approvedReadVersion = (path: string) => a.localSources?.some(source => sameLocalPath(source.path, path))
+      ? a.localSourcesApprovalVersion : undefined;
+    const reviewRead = async (path: string) => {
+      await verifyReadSource(path);
+      await this.reviewOperation(a, readOperation(path), id, audits, approvedReadVersion(path));
+      await verifyReadSource(path);
+    };
+    const visible = (path: string) => {
+      const rules = this.security.rules();
+      const { decision } = this.security.evaluate(readOperation(path), rules);
+      return decision === "allow" || decision === "ask" && approvedReadVersion(path) === rules.version;
+    };
+    const checkVisible = async (path: string) => {
       signal.throwIfAborted();
+      await verifyReadSource(path);
       if (!visible(path)) throw Error("资料需要单独审批或已被安全规则拦截");
     };
+    const searchPresentation: WorkSearchPresentation = name === "search_work" &&
+      (args.purpose === "requested" || args.purpose === "supporting") ? { purpose: args.purpose } : {};
     try {
     const verifyToolAllowed = async () => {
       if (this.security.toolBlocked(name, connector)) await review({ tool: name,
@@ -1156,9 +1241,17 @@ export class Engine {
     await verifyToolAllowed();
     if (name === "task_command" || name === "task_file" || name.startsWith("web_") || a.connectorTools.has(name))
       await this.reviewContent(a, s, JSON.stringify(args), name, "工具请求", id, audits);
-    const materials = input.projectId && ["list_materials","read_text","read_excel","search_materials","transform_table","convert_files","search_work"].includes(name)
-      ? this.projects?.materialFolders(input.projectId,this.store.workspaceKind(a.workspace) === "files" ? root : undefined)
+    const materialTool = ["list_materials","read_text","read_excel","search_materials","transform_table","convert_files","search_work"].includes(name);
+    const workspaceHasFiles = this.store.workspaceKind(a.workspace) === "files";
+    const projectMaterials = input.projectId && materialTool
+      ? this.projects?.materialFolders(input.projectId, workspaceHasFiles ? root : undefined)
       : undefined;
+    const localSources = materialTool ? a.localSources : undefined;
+    if (localSources?.length) await Promise.all(localSources.map(verifyLocalSource));
+    const materials = localSources?.length ? [
+      ...(projectMaterials ?? (workspaceHasFiles ? [{ id: "", path: root }] : [])),
+      ...localSources.filter(source => source.kind === "folder").map(source => ({ id: "local:" + source.id, path: source.path })),
+    ] : projectMaterials;
     const locate = (path: string): [string,string] => {
       if (path.startsWith("file:")) {
         const grant = a.grants.get(path.slice(5));
@@ -1173,6 +1266,8 @@ export class Engine {
       }
       const [key,...parts] = path.split("/");
       const folder = materials.find(f=>f.id === key);
+      if (!folder && localSources?.length && !path.startsWith("local:") && materials.some(item => item.id === ""))
+        return [root, path];
       if (!folder || !parts.length) throw Error("请使用 list_materials 返回的带目录标识的文件名");
       return [folder.path,parts.join("/")];
     };
@@ -1260,23 +1355,23 @@ export class Engine {
       } else if (name === "search_work" && work) {
         protectWorkSession();
         const filter = workQuery(jsonArgument(args.filters, "查找条件"));
+        const teamHost = filter.sources.includes("team") ? work.networkHost() : undefined;
+        searchPresentation.criteria = workSearchCriteria({ ...filter, query: redactSecurityText(filter.query) },
+          filter.sources.includes("team") && (!teamHost || !workContext.owner) ? ["team"] : []);
         const hits: WorkHit[] = [];
         const sources = materials?.map(folder => ({ label: folder.id, name: basename(folder.path), root: folder.path }))
           ?? (this.store.workspaceKind(a.workspace) === "files" ? [{ label: "", name: "工作区", root }] : []);
         if (filter.sources.includes("materials")) {
           const found = await searchFiles(sources, [...a.grants.values()], filter.query, 1, true, visible,
-            (name, at) => workMatch({ name, at }, filter), 120);
+            (name, at) => workMatch({ name, at }, filter), 120, verifyReadSource);
           hits.push(...found.hits.map(hit => ({
             source: "materials" as const, ref: hit.ref, name: hit.name, context: hit.folder, at: hit.at, snippet: hit.snippet,
           })));
         }
-        if (filter.sources.includes("team")) {
-          const host = work.networkHost();
-          if (host) await scopedReview({
-            tool: name, target: host, host, defaultDecision: "ask", reason: "在已连接的团队资料库查找",
-            message: "在团队资料库查找？\n\n接收方：" + host + "\n关键词：" + filter.query,
-          });
-        }
+        if (teamHost) await scopedReview({
+          tool: name, target: teamHost, host: teamHost, defaultDecision: "ask", reason: "在已连接的团队资料库查找",
+          message: "在团队资料库查找？\n\n接收方：" + teamHost + "\n关键词：" + filter.query,
+        });
         hits.push(...await work.search(workContext, filter, visible));
         assertWorkOwner();
         const refs = new Set<string>();
@@ -1289,8 +1384,9 @@ export class Engine {
         const page = Math.min(filter.page, Math.max(1, Math.ceil(found.length / pageSize)));
         const pageHits = found.slice((page - 1) * pageSize, page * pageSize);
         for (const hit of pageHits) a.workRefs.set(hit.ref, hit);
-        result = JSON.stringify({ hits: pageHits, page, total: found.length, hasMore: page * pageSize < found.length });
-        workEvent = { type: "work.search", text: result, ref: "" };
+        const results = { hits: pageHits, page, total: found.length, hasMore: page * pageSize < found.length };
+        result = JSON.stringify(results);
+        workEvent = { type: "work.search", text: JSON.stringify({ ...results, ...searchPresentation }), ref: "" };
       } else if (name === "open_work_reference" && work) {
         protectWorkSession();
         const ref = requiredString(args.ref, "来源引用");
@@ -1479,6 +1575,9 @@ export class Engine {
             Number(args.page ?? 1),
             a.tools.includes("read_excel"),
             visible,
+            undefined,
+            undefined,
+            verifyReadSource,
           ),
         );
       } else if (name === "read_excel" && typeof args.path === "string") {
@@ -1777,6 +1876,15 @@ export class Engine {
             }),
           },
         );
+      } else if (name === "ask_trial_question") {
+        const question = parseExpertQuestion(args.question, args.options === undefined ? [] : jsonArgument(args.options, "选项"), true);
+        const allowFiles = args.materials === "files" && input.fileAccess !== false &&
+          (a.tools.includes("read_text") || a.tools.includes("read_excel"));
+        const reply = await this.ask(a, JSON.stringify({ ...question, allowFiles }), "expert-options", id,
+          allowFiles ? "trial-files" : "trial-question");
+        signal.throwIfAborted();
+        const answer = questionAnswer(question, reply);
+        result = JSON.stringify(answer ? { status: "answered", answer } : { status: "unanswered" });
       } else if (name === "expert_draft_question") {
         if (!a.expert?.builder) throw Error("当前任务不是专家创建会话");
         const question = parseExpertQuestion(
@@ -1850,7 +1958,7 @@ export class Engine {
           prerequisites.push("生成报告时需要用户确认。");
         const scope = JSON.stringify({ assessment, coverage, prerequisites });
         if (coverage === "blocked") {
-          this.store.emit(a.id, "expert.scope", scope);
+          this.store.emit(a.id, "expert.scope", scope, "", id);
           a.expertDraftWriteBlocked = true;
           throw Error("当前工具无法完成这些需求，草稿未保存。请等待用户重新描述要求。");
         }
@@ -1859,11 +1967,11 @@ export class Engine {
           signal.throwIfAborted();
           if (decision !== "approve-scope") {
             a.expertDraftWriteBlocked = true;
-            this.store.emit(a.id, "expert.scope-result", "本轮草稿未保存。你可以继续描述修改后的需求。");
+            this.store.emit(a.id, "expert.scope-result", "本轮草稿未保存。你可以继续描述修改后的需求。", "", id);
             throw Error("用户未同意仅保存可行部分，草稿未保存。");
           }
         } else {
-          this.store.emit(a.id, "expert.scope", scope);
+          this.store.emit(a.id, "expert.scope", scope, "", id);
         }
         const changedActions = [
           ...(proposed.actions ?? []).filter((action) =>
@@ -1875,18 +1983,20 @@ export class Engine {
         if (changedActions.length) {
           await review({ tool: "run_skill_action", target: draftId, defaultDecision: "allow",
             reason: "在隔离环境中验证草稿的脚本样例", message: "允许验证草稿的脚本样例？" });
+          this.store.emit(a.id, "expert.actions-testing", "正在验证脚本样例", draftId, id);
           for (const action of changedActions) await testSkillAction(action, signal);
         }
         signal.throwIfAborted();
         if (ruleVersion !== this.security.rules().version) throw Error("安全规则已变化，请重新提交草稿");
         const saved = draftService.patchDraft(draftId, baseRevision, changes);
+        this.store.emit(a.id, "expert.draft-saved", "草稿已保存", saved.id, id, String(saved.revision));
         if (changedActions.length) {
           const samples = changedActions.reduce((total, action) => total + action.cases.length, 0);
-          this.store.emit(a.id, "expert.actions-tested", "脚本动作样例已通过 · " + samples + " 项", saved.id);
+          this.store.emit(a.id, "expert.actions-tested", "脚本动作样例已通过 · " + samples + " 项", saved.id, id);
         }
         result = JSON.stringify(saved);
         if (coverage === "partial")
-          this.store.emit(a.id, "expert.scope-result", "已按确认的可行范围保存草稿。");
+          this.store.emit(a.id, "expert.scope-result", "已按确认的可行范围保存草稿。", "", id);
       } else if (
         (name === "create_report" || name === "create_word_report") &&
         typeof args.content === "string" &&
@@ -1921,23 +2031,31 @@ export class Engine {
         if (word && !title) throw Error("请提供能说明主题的 Word 文档标题，填写 title 或在正文开头写 # 标题");
         if (title && !heading) body = `# ${title}\n\n${body}`;
         const artifactTitle = title || label;
-        if (word && typeof args.template === "string") {
-          const [key, resourceName] = args.template.split("/");
-          let template: string;
-          if (resourceName && a.loadedMethods.has(key)) {
-            const method = a.localMethods.get(key)!;
-            const resource = method.resources.find((item) => item.name === resourceName && item.kind === "docx");
-            if (!resource || args.template !== key + "/" + resourceName)
-              throw Error("未授权的技能 Word 模板");
-            template = join(method.dir, resource.path);
-          } else {
-            const resource = a.expert?.resources?.find(
-              (item) => item.name === args.template && item.kind === "docx",
-            );
-            if (!resource || !a.expert?.resourceFile) throw Error("未授权的 Word 模板：" + args.template);
-            template = a.expert.resourceFile(resource.name);
+        const templateName = a.expert?.wordTemplate === null ? undefined
+          : a.expert?.wordTemplate ?? (typeof args.template === "string" ? args.template : undefined);
+        if (word && templateName !== undefined) {
+          let text: string;
+          try {
+            const [key, resourceName] = templateName.split("/");
+            let template: string;
+            if (resourceName && a.loadedMethods.has(key)) {
+              const method = a.localMethods.get(key)!;
+              const resource = method.resources.find((item) => item.name === resourceName && item.kind === "docx");
+              if (!resource || templateName !== key + "/" + resourceName)
+                throw new WordTemplateError("template_not_found", templateName);
+              template = join(method.dir, resource.path);
+            } else {
+              const resource = a.expert?.resources?.find(item => item.name === templateName && item.kind === "docx");
+              if (!resource || !a.expert?.resourceFile) throw new WordTemplateError("template_not_found", templateName);
+              template = a.expert.resourceFile(resource.name);
+            }
+            text = await wordTemplateText(template, templateName);
+          } catch (error) {
+            const failure = wordTemplateReadError(templateName, error);
+            (a.wordTemplateFailures ??= new Map()).set(templateName, failure);
+            throw failure;
           }
-          body = composeWordTemplate(await wordTemplateText(template), body);
+          body = composeWordTemplate(text, body);
         }
         const content = word && (sources.length || a.tools.includes("read_rule"))
           ? body +
@@ -1973,6 +2091,7 @@ export class Engine {
           a.artifactTitles.push(label);
           return receipt;
         });
+        if (word) (a.wordReports ??= new Map()).set(ref, { title: artifactTitle, template: templateName });
         if (this.projects && !a.expert?.builder && !a.scheduled && !input.trialDraftId && !input.trialSkillDraftId) {
           try { await this.projects.publish(ref); }
           catch (error) { this.store.emit(a.id,"artifact.save_failed",String(error),ref); }
@@ -2222,14 +2341,32 @@ export class Engine {
       return result;
     } catch (e) {
       for (const audit of audits) audit("failed");
+      if (searchPresentation.purpose === "requested" && !signal.aborted) {
+        const error = redactSecurityText(e instanceof Error ? e.message : "查找未能完成").slice(0, 360);
+        this.store.emit(a.id, "work.search", JSON.stringify({ ...searchPresentation, error }), "", id);
+      }
       this.store.emit(
         a.id,
         "tool.failed",
         name + " · " + (e instanceof Error ? e.message : "失败"),
-        "", id,
+        "", id, e instanceof WordTemplateError ? e.code : "",
       );
       throw e;
     }
+  }
+
+  private wordTemplateReply(a: Active) {
+    if (!a.wordTemplateFailures?.size) return;
+    const find = this.store.db.prepare(`SELECT f.state,f.name FROM artifacts a LEFT JOIN artifact_files f ON f.id=a.id
+      WHERE a.id=? AND a.run=? AND a.format='docx'`);
+    const reports: WordReportDelivery[] = [];
+    for (const [id, report] of a.wordReports ?? []) {
+      const row = find.get(id, a.id);
+      if (!row) continue;
+      const state = row.state === "saved" || row.state === "failed" ? row.state : "pending";
+      reports.push({ ...report, state, link: state === "saved" ? artifactLink(id, String(row.name ?? report.title), "docx") : undefined });
+    }
+    return wordTemplateOutcome(a.wordTemplateFailures.values(), reports);
   }
   private async saveArtifact(
     a: Active,
@@ -2362,6 +2499,7 @@ export class Engine {
   }
   private async run(
     a: Active, input: Start, sections: string[], selectedSkills: SkillEntry[], prepare?: StartOptions["prepare"],
+    trialSkill?: SkillEntry,
   ) {
     let s: Settings | undefined;
     const longMemory = this.options.longMemory;
@@ -2391,6 +2529,7 @@ export class Engine {
       }
       const settings = s = this.options.settings();
       if (!providerReady(settings)) throw Error("模型配置已失效，请检查设置后重试");
+      await this.prepareLocalSources(a, sections);
       const reviews: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
       await this.reviewOutbound(a, input.prompt, "任务输入发送给模型", "", reviews);
       const promptReview = this.reviewContent(a, settings, input.prompt, "用户消息", "任务输入", "", reviews);
@@ -2443,6 +2582,12 @@ export class Engine {
       }
       if (a.mediaPreparation) {
         deadline.extend(a.spec.limits.timeoutSeconds * 1000);
+      }
+      if (trialSkill && input.trialSkillDraftId) {
+        const revision = this.options.localSkills!.getOpenDraft(input.trialSkillDraftId).revision;
+        if (revision !== input.draftRevision) throw Error("技能草稿已修改，请重新试运行");
+        const loaded = await this.tool(a, input, settings, randomUUID(), "load_skill", { key: trialSkill.key });
+        sections.push("## 本轮试运行的技能草稿\n已加载当前草稿。请按以下规则执行。需要用到脚本动作或资源时，使用此草稿的技能标识。\n" + loaded);
       }
       const contextAudits: Array<(outcome: SecurityAuditEntry["outcome"]) => void> = [];
       a.systemPrompt = this.systemPrompt(a.spec, a.expert, sections, a.scheduled);
@@ -2552,9 +2697,9 @@ export class Engine {
             data?: {
               turn?: number;
               step?: number;
+              usage?: unknown;
               message?: {
                 content?: { type: string; text?: string }[];
-                usage?: unknown;
                 source?: { kind?: string; provider?: string; model?: string };
               };
             };
@@ -2580,15 +2725,18 @@ export class Engine {
               .join("");
             if (text) {
               const progress = msg?.content?.some(block => block.type === "tool-call");
-              this.store.emit(a.id, progress ? "message.progress" : "message.delta", text);
+              // 遇到模板失败时，由任务结束阶段按实际产物生成最终说明。
+              if (progress || !a.wordTemplateFailures?.size)
+                this.store.emit(a.id, progress ? "message.progress" : "message.delta", text);
             }
             else if (hadLiveText) this.options.changed?.();
-            if (msg?.usage) {
-              const source = msg.source;
+            const usage = ev.data?.usage;
+            if (usage) {
+              const source = msg?.source;
               const attribution = source?.kind === "model" && source.provider && source.model
                 ? JSON.stringify({ provider: source.provider, model: source.model })
                 : "";
-              this.store.emit(a.id, "usage.updated", JSON.stringify(msg.usage), "", "", attribution);
+              this.store.emit(a.id, "usage.updated", JSON.stringify(usage), "", "", attribution);
             }
           }
         },
@@ -2630,6 +2778,11 @@ export class Engine {
       } else if (cancelled) {
         status = a.limit ? "failed" : a.interrupted ? "interrupted" : "cancelled";
         result = a.limit ?? (a.interrupted ? "应用已退出，请核对输入与授权后重试" : "任务已停止");
+      }
+      const wordReply = this.wordTemplateReply(a);
+      if (wordReply) {
+        if (status === "completed") result = wordReply;
+        else this.store.emit(a.id, "word.template-outcome", wordReply);
       }
       const readList = [...a.readNames];
       const files = a.artifactTitles;
@@ -2693,7 +2846,15 @@ export class Engine {
     return this.activeRuns.some(task =>
       [...task.localMethods.keys()].some(key => parseSkillKey(key)?.[1] === id));
   }
-  async cancel(id: string) {
+  cancel(id: string) {
+    const existing = this.cancelling.get(id);
+    if (existing) return existing;
+    const cancellation = this.cancelRun(id).finally(() => this.cancelling.delete(id));
+    this.cancelling.set(id, cancellation);
+    return cancellation;
+  }
+
+  private async cancelRun(id: string) {
     const queued = this.queued.get(id);
     if (queued) {
       this.queued.delete(id);
@@ -2739,10 +2900,11 @@ export class Engine {
         this.store.finish(id, "interrupted", "应用已退出，请核对输入与授权后重试");
       }
       this.queued.clear();
-      await Promise.all(this.activeRuns.map(task => {
+      const active = this.activeRuns.map(task => {
         task.interrupted = true;
         return this.cancel(task.id);
-      }));
+      });
+      await Promise.all([...active, ...this.cancelling.values()]);
       await this.projects?.flush();
       await this.warmup?.done;
       this.store.db.close();

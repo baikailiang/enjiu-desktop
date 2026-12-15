@@ -73,6 +73,7 @@ export interface ExpertManifest {
   input: string;
   output: string;
   acceptance: string;
+  wordTemplate?: ExpertDraft["wordTemplate"];
   tools: string[];
   connectors: string[];
   limits: { timeoutSeconds: number; maxToolCalls: number };
@@ -264,6 +265,7 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
     "input",
     "output",
     "acceptance",
+    "wordTemplate",
     "tools",
     "connectors",
     "limits",
@@ -293,6 +295,11 @@ function sanitizePatch(patch: ExpertDraftPatch, current: ExpertDraft): ExpertDra
   if (patch.output !== undefined) next.output = text(patch.output, "交付物", 300);
   if (patch.acceptance !== undefined)
     next.acceptance = text(patch.acceptance, "验收规则", 500);
+  if (patch.wordTemplate !== undefined) {
+    const name = patch.wordTemplate === null ? null : safeName(text(patch.wordTemplate, "Word 模板文件名", 100, true));
+    if (name && resourceKind(name) !== "docx") throw Error("Word 报告模板必须是 .docx 文件");
+    next.wordTemplate = name;
+  }
   if (patch.tools !== undefined)
     next.tools = stringList(patch.tools, "工具", 30, taskTools);
   if (patch.connectors !== undefined)
@@ -348,11 +355,25 @@ function validateManifest(manifest: ExpertManifest) {
   }
 }
 
+/** 指令要求加载并执行随包技能动作，但草稿没有任何可执行的脚本动作时提前拦截。 */
+function validateSkillScripts(draft: ExpertDraft) {
+  if (!/(?:^|[^a-z_])(?:load_skill|run_skill_action)(?:[^a-z_]|$)/i.test(draft.instructions)) return;
+  const actions = [
+    ...(draft.actions ?? []),
+    ...draft.skills.flatMap((skill) => skill.actions ?? []),
+  ];
+  if (actions.length || (draft.skillRefs?.length ?? 0)) return;
+  throw Error("工作指令要求执行随包技能的脚本动作，但草稿里没有保存任何脚本动作。请补充技能动作，或调整指令不依赖随包技能。");
+}
+
 function validateForEnable(draft: ExpertDraft, skillPackage = false) {
   if (!skillPackage && draft.actions?.length) throw Error("专家的脚本动作必须放在随包技能中");
   if (!draft.name) throw Error("请填写专家名称");
   if (!draft.description) throw Error("请填写专家简介");
   if (!draft.instructions) throw Error("请填写工作指令");
+  validateSkillScripts(draft);
+  if (draft.wordTemplate && !draft.resources.some(item => item.kind === "docx" && item.name === draft.wordTemplate && item.size > 0))
+    throw Error("请添加 Word 报告模板「" + draft.wordTemplate + "」，或选择默认排版");
   const promptSize =
     draft.instructions.length +
     draft.skills.reduce((sum, skill) => sum + skill.instructions.length, 0);
@@ -374,6 +395,7 @@ function manifestOf(draft: ExpertDraft, version: string): ExpertManifest {
     input: draft.input,
     output: draft.output,
     acceptance: draft.acceptance,
+    wordTemplate: draft.wordTemplate,
     tools: draft.tools,
     connectors: draft.connectors,
     limits: draft.limits,
@@ -437,6 +459,7 @@ function draftFromManifest(
     input: manifest.input,
     output: manifest.output,
     acceptance: manifest.acceptance,
+    wordTemplate: manifest.wordTemplate,
     tools: manifest.tools,
     connectors: manifest.connectors,
     limits: manifest.limits,
@@ -574,7 +597,7 @@ export function createExpertService(root: string, skillPackage = false) {
     return getDraft(draft.id);
   }
 
-  function persistDraft(draft: ExpertDraft) {
+  function persistDraft(draft: ExpertDraft, resources = resourceSources(draft.id)) {
     const previous = readState(draft.id);
     const state: DraftState = {
       revision: draft.revision,
@@ -587,7 +610,7 @@ export function createExpertService(root: string, skillPackage = false) {
       sessionId: draft.sessionId,
       hostSessionId: draft.hostSessionId ?? previous.hostSessionId,
     };
-    return writeDraft(draft, state, resourceSources(draft.id));
+    return writeDraft(draft, state, resources);
   }
 
   function draftRows(): ExpertDraft[] {
@@ -649,6 +672,9 @@ export function createExpertService(root: string, skillPackage = false) {
     if (skillPackage) blank.tools = [];
     const draft = initial ? sanitizePatch(initial.patch, blank) : blank;
     if (initial) {
+      draft.resources = initial.resources.map(({ name, source }) => ({
+        name: safeName(name), path: "resources/" + name, size: statSync(source).size, kind: resourceKind(name), required: false,
+      }));
       validateForEnable(draft, skillPackage);
       assertSkillNameAvailable(draft.name, draft.id);
     }
@@ -842,6 +868,7 @@ export function createExpertService(root: string, skillPackage = false) {
       input: resolved.manifest.input,
       output: resolved.manifest.output,
       acceptance: resolved.manifest.acceptance,
+      wordTemplate: resolved.manifest.wordTemplate,
       tools: resolved.manifest.tools,
       connectors: resolved.manifest.connectors,
       limits: resolved.manifest.limits,
@@ -968,17 +995,7 @@ export function createExpertService(root: string, skillPackage = false) {
         },
       ],
     };
-    writeDraft(next, {
-      revision: next.revision,
-      generation: readState(id).generation,
-      createdAt: next.createdAt,
-      updatedAt: next.updatedAt,
-      baseVersion: next.baseVersion,
-      enabledVersion: next.enabledVersion,
-      enabledRevision: next.enabledRevision,
-      sessionId: next.sessionId,
-    }, resources);
-    return getDraft(id);
+    return persistDraft(next, resources);
   }
 
   function removeResource(id: string, name: string) {
@@ -991,17 +1008,7 @@ export function createExpertService(root: string, skillPackage = false) {
       updatedAt: now(),
       resources: draft.resources.filter((resource) => resource.name !== name),
     };
-    writeDraft(next, {
-      revision: next.revision,
-      generation: readState(id).generation,
-      createdAt: next.createdAt,
-      updatedAt: next.updatedAt,
-      baseVersion: next.baseVersion,
-      enabledVersion: next.enabledVersion,
-      enabledRevision: next.enabledRevision,
-      sessionId: next.sessionId,
-    }, resources);
-    return getDraft(id);
+    return persistDraft(next, resources);
   }
 
   function bindSession(id: string, session: string) {
@@ -1046,7 +1053,8 @@ export function createExpertService(root: string, skillPackage = false) {
     if (version) root = join(versionDir(id, version), "resources");
     else root = join(draftDir(id), "resources");
     const target = join(root, name);
-    if (!existsSync(target)) throw Error("专家资源不存在：" + name);
+    // Word 模板需要保留实路径读取的错误码，以区分文件消失与访问被拒绝。
+    if (!/\.docx$/i.test(name) && !existsSync(target)) throw Error("专家资源不存在：" + name);
     const base = realpathSync(root);
     const real = realpathSync(target);
     const rel = relative(base, real);
@@ -1088,6 +1096,7 @@ export function createExpertService(root: string, skillPackage = false) {
     },
     resourceFile,
     validateForEnable: (draft: ExpertDraft) => validateForEnable(draft, skillPackage),
+    validateSkillScripts: (draft: ExpertDraft) => validateSkillScripts(draft),
     versions(id: string) {
       const dir = join(library, safeId(id), "versions");
       return existsSync(dir) ? readdirSync(dir).filter((name) => /^v[1-9][0-9]{0,4}$/.test(name))

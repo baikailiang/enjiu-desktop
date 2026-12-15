@@ -13,7 +13,9 @@ function boundedText(value: unknown, max: number, label: string) {
   return value.trim();
 }
 
-export function parseExpertQuestion(question: unknown, options: unknown): ExpertQuestion {
+export function parseExpertQuestion(question: unknown, options: unknown, freeTextOnly = false): ExpertQuestion {
+  if (freeTextOnly && Array.isArray(options) && options.length === 0)
+    return { question: boundedText(question, 600, "问题"), options: [] };
   if (!Array.isArray(options) || options.length < 2 || options.length > 5)
     throw Error("请提供 2 到 5 个可选项");
   const labels = options.map((item) => boundedText(item, 160, "选项"));

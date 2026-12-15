@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyCapabilityIntent, heuristicCapabilityIntent } from "../apps/desktop/capability-intent";
+import { connectorDraftFromMessage } from "../apps/desktop/local-connector-draft";
 import type { CapabilityIntentDraft } from "../packages/contracts";
 
 const expertDraft: CapabilityIntentDraft = {
@@ -68,6 +69,27 @@ test("连接器创建与咨询分开", () => {
   );
   assert.equal(heuristicCapabilityIntent("怎么创建连接器").action, "normal");
   assert.equal(heuristicCapabilityIntent("用已安装的采购连接器查报价").action, "normal");
+});
+
+test("连接器草稿只采用消息里的地址，地址不发送给意图模型", async context => {
+  const url = "https://my-company.invalid/mcp";
+  const message = "帮我创建一个采购系统连接器，地址是 " + url + "，平时查询采购订单。";
+  const model = context.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
+    assert.doesNotMatch(String(init.body), /my-company\.invalid/);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      action: "create", kind: "connector", connectorName: "采购系统", connectorPurpose: "查询采购订单",
+    }) } }] });
+  });
+  const intent = await classifyCapabilityIntent({ message, settings: {
+    provider: "custom", model: "fixture", apiKey: "fixture", enterprise: "", token: "",
+    providers: { custom: { apiKey: "fixture", baseURL: "http://127.0.0.1/v1" } },
+  } });
+  assert.equal(model.mock.callCount(), 1);
+  assert.deepEqual(connectorDraftFromMessage(message, intent), {
+    displayName: "采购系统", description: "查询采购订单", mcpUrl: url, authType: "none", apiKeyHeader: "Authorization",
+  });
+  assert.equal(connectorDraftFromMessage("帮我创建一个连接器").displayName, "");
+  assert.equal(connectorDraftFromMessage(message + "，另一个是 https://second.invalid/mcp").mcpUrl, "");
 });
 
 test("同时指向专家和技能且无法判断时要求澄清", () => {

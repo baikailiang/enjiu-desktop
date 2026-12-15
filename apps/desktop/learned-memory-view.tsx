@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { LearnedMemoryState } from "../../packages/contracts";
 import type { Project } from "../../packages/contracts/projects";
-import { SettingsRow } from "./settings-ui";
+import { ConfirmDialog, SettingsRow } from "./settings-ui";
+import { ReplyMarkdown } from "./reply-markdown";
 
 const statusLabels: Record<LearnedMemoryState["status"], string> = {
   off: "自动记忆已关闭",
@@ -69,28 +70,30 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
           onClick={() => setRefresh(value => value + 1)}>刷新</button>
       </div>
       <p className="memory-part-desc">从已完成的对话中整理个人偏好和项目经验。原文和记忆保存在本机。</p>
-      <SettingsRow
-        title="启用自动记忆"
-        description="关闭后暂停自动记录和召回，已保存的记忆会保留。"
-        control={<label className="settings-switch">
-          <input type="checkbox" checked={enabled} disabled={switching}
-            onChange={event => onToggle(event.target.checked)} />
-          <span>{enabled ? "已启用" : "未启用"}</span>
-        </label>}
-      />
-      <SettingsRow
-        title="查看范围"
-        description="按个人或项目查看自动整理的记忆。"
-        control={<select className="memory-scope-select" aria-label="记忆范围" value={scope ?? ""}
-          disabled={busy} onChange={event => setProjectId(event.target.value)}>
-          <option value="">个人记忆</option>
-          {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select>}
-      />
-      <SettingsRow
-        title="运行状态"
-        description={state ? statusLabels[state.status] : "正在读取"}
-      />
+      <div className="memory-settings-card">
+        <SettingsRow
+          title="启用自动记忆"
+          description="关闭后暂停自动记录和召回，已保存的记忆会保留。"
+          control={<label className="settings-switch">
+            <input type="checkbox" checked={enabled} disabled={switching}
+              onChange={event => onToggle(event.target.checked)} />
+            <span>{enabled ? "已启用" : "未启用"}</span>
+          </label>}
+        />
+        <SettingsRow
+          title="查看范围"
+          description="按个人或项目查看自动整理的记忆。"
+          control={<select className="memory-scope-select" aria-label="记忆范围" value={scope ?? ""}
+            disabled={busy} onChange={event => setProjectId(event.target.value)}>
+            <option value="">个人记忆</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select>}
+        />
+        <SettingsRow
+          title="运行状态"
+          description={state ? statusLabels[state.status] : "正在读取"}
+        />
+      </div>
       {state?.status === "ready" && (
         <>
           <div className="memory-subhead">
@@ -99,13 +102,16 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
           </div>
           {state.items.length ? <div className="memory-list">
             {state.items.map(item => (
-              <div className="memory-row" key={item.id}>
+              <div className={"memory-row" + (edit?.id === item.id ? " editing" : "")} key={item.id}>
                 <div>
                   {edit?.id === item.id
                     ? <textarea aria-label="记忆内容" value={edit.value} maxLength={8192}
                         onChange={event => setEdit({ id: item.id, value: event.target.value })} />
                     : <b>{item.text}</b>}
-                  <small>{item.createdAt} · {item.source}</small>
+                  <small>
+                    <span className="memory-date">{item.createdAt}</span>
+                    <span className="memory-tag">{item.source}</span>
+                  </small>
                 </div>
                 <div className="memory-row-actions">
                   {edit?.id === item.id ? (
@@ -119,13 +125,19 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
                 </div>
               </div>
             ))}
-          </div> : <p className="memory-empty">这个范围还没有抽取出的记忆。</p>}
+          </div> : <div className="memory-empty-card">这个范围还没有整理出的记忆。完成几轮对话后，这里会自动出现可复用的偏好和经验。</div>}
           {state.summariesPaused && <p className="settings-note">这个范围的旧场景和画像已暂停使用，避免重新引用你更正过的内容。</p>}
           {state.persona && (
-            <details className="memory-details"><summary>长期画像</summary><p>{state.persona}</p></details>
+            <details className="memory-details">
+              <summary>长期画像</summary>
+              <div className="memory-markdown">
+                <ReplyMarkdown text={state.persona} openLink={url => { void api.openReplyLink(url).catch(() => undefined); }} />
+              </div>
+            </details>
           )}
           {!!state.scenes?.length && (
-            <details className="memory-details"><summary>已整理的场景</summary>
+            <details className="memory-details memory-scenes">
+              <summary>已整理的场景</summary>
               <ul>{state.scenes.map(scene => <li key={scene.path}>{scene.summary || scene.path}</li>)}</ul>
             </details>
           )}
@@ -134,18 +146,16 @@ export function LearnedMemoryView({ projects, enabled, switching, onToggle, acco
       {error && <p role="alert" className="settings-note">{error}</p>}
       <div className="memory-actions">
         <span />
-        {clearConfirmation ? (
-          <div className="memory-confirm">
-            <span>清空当前账号的自动记忆？手动偏好和任务历史会保留。</span>
-            <button type="button" className="quiet" disabled={busy} onClick={() => setClearConfirmation(false)}>取消</button>
-            <button type="button" className="quiet memory-danger" disabled={busy}
-              onClick={() => void change(() => api.clearLearnedMemory())}>确认清空</button>
-          </div>
-        ) : (
-          <button type="button" className="quiet" disabled={busy}
-            onClick={() => setClearConfirmation(true)}>清空自动记忆</button>
-        )}
+        <button type="button" className="quiet" disabled={busy}
+          onClick={() => setClearConfirmation(true)}>清空自动记忆</button>
       </div>
+      {clearConfirmation && <ConfirmDialog
+        title="清空自动记忆？"
+        description="将清空当前账号自动整理的记忆，手动偏好和任务历史会保留。"
+        busy={busy}
+        onCancel={() => setClearConfirmation(false)}
+        onConfirm={() => void change(() => api.clearLearnedMemory())}
+      />}
     </div>
   );
 }

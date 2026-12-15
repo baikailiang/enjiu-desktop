@@ -126,6 +126,29 @@ test(
       const run = snapshot.runs.find((item) => item.id === runId);
       assert.equal(run?.status, "completed", run?.result);
       assert.equal(snapshot.sessions.find((item) => item.id === session)?.agentId ?? "", "");
+      const usage = engine.store.usageSummary("");
+      assert.equal(usage.totals.calls, 1);
+      assert.equal(usage.totals.inputTokens, 8);
+      assert.equal(usage.totals.outputTokens, 10);
+      assert.equal(usage.byModel.length, 1);
+      assert.equal(usage.byModel[0]?.model, "deepseek-v4-flash");
+      assert.ok(usage.byModel[0]?.provider);
+      const page = engine.store.usagePage("", { limit: 50 });
+      assert.equal(page.total, 1);
+      assert.equal(page.items[0]?.inputTokens, 8);
+      assert.equal(page.items[0]?.outputTokens, 10);
+      assert.equal(page.items[0]?.model, "deepseek-v4-flash");
+      for (let i = 0; i < 4; i++)
+        engine.store.log(runId, "usage.updated", JSON.stringify({ inputTokens: 1, outputTokens: 1 }),
+          "", "", JSON.stringify({ provider: "deepseek", model: "deepseek-v4-flash" }));
+      const firstPage = engine.store.usagePage("", { limit: 2 });
+      assert.equal(firstPage.total, 5);
+      assert.equal(firstPage.items.length, 2);
+      assert.equal(typeof firstPage.next, "number");
+      const secondPage = engine.store.usagePage("", { limit: 2, before: firstPage.next! });
+      assert.equal(secondPage.total, 5);
+      assert.equal(secondPage.items.length, 2);
+      assert.equal(typeof secondPage.next, "number");
     } finally {
       await engine.shutdown().catch(() => {});
       server.closeAllConnections();

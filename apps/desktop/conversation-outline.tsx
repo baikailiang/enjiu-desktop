@@ -14,6 +14,7 @@ export function ConversationOutline({
 }) {
   const [active, setActive] = useState(0),
     [hovered, setHovered] = useState<number | null>(null),
+    [highlight, setHighlight] = useState<number | null>(null),
     [panelTop, setPanelTop] = useState(0);
   const tickRefs = useRef<Array<HTMLButtonElement | null>>([]),
     panel = useRef<HTMLDivElement | null>(null),
@@ -32,6 +33,7 @@ export function ConversationOutline({
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null;
       setHovered(null);
+      setHighlight(null);
     }, 180);
   }
 
@@ -140,12 +142,14 @@ export function ConversationOutline({
     clearClose();
     setActive(index);
     setHovered(null);
+    setHighlight(null);
   }
 
   function keydown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
       clearClose();
       setHovered(null);
+      setHighlight(null);
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -200,8 +204,8 @@ export function ConversationOutline({
               }
               aria-current={item.index === active ? "true" : undefined}
               title={item.prompt}
-              onMouseEnter={() => setHovered(item.index)}
-              onFocus={() => setHovered(item.index)}
+              onMouseEnter={() => { setHighlight(null); setHovered(item.index); }}
+              onFocus={() => { setHighlight(null); setHovered(item.index); }}
               onClick={() => jump(item.index)}
             />
           ))}
@@ -214,17 +218,19 @@ export function ConversationOutline({
           style={{ top: panelTop }}
           aria-label="会话任务列表"
           onMouseEnter={clearClose}
+          onMouseLeave={() => setHighlight(null)}
         >
           {items.map((item) => (
             <button
               key={item.id}
               type="button"
               className={
-                "outline-row" + (item.index === hovered ? " active" : "")
+                "outline-row" +
+                (item.index === (highlight ?? hovered) ? " active" : "")
               }
               data-outline-index={item.index}
               title={item.prompt}
-              onMouseEnter={() => setHovered(item.index)}
+              onMouseEnter={() => setHighlight(item.index)}
               onClick={() => jump(item.index)}
             >
               <span>{item.prompt}</span>

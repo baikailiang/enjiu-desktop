@@ -9,6 +9,11 @@ const descriptions: Record<ApprovalMode, string> = {
   auto: "低风险操作直接执行，其他操作先询问",
   full: "本轮可直接访问文件、终端和网络",
 };
+const readDescriptions: Record<ApprovalMode, string> = {
+  always: "读取消息中指定的本地资料前询问",
+  auto: "直接读取明确指定的文件，读取整个目录前询问",
+  full: "直接读取消息中明确指定的文件和文件夹",
+};
 
 function ModeIcon({ mode }: { mode: ApprovalMode }) {
   return <svg viewBox="0 0 16 16" width="16" height="16" fill="none"
@@ -27,6 +32,8 @@ function ModeIcon({ mode }: { mode: ApprovalMode }) {
 export function TaskApprovalControl(props: {
   value: ApprovalMode;
   disabled: boolean;
+  readOnly?: boolean;
+  hint?: string;
   onOpen: () => void;
   onChange: (mode: ApprovalMode) => void;
 }) {
@@ -82,6 +89,7 @@ export function TaskApprovalControl(props: {
   return <>
     <button ref={button} type="button" className="task-approval-trigger" data-mode={value}
       aria-label={"操作审批：" + approvalModeLabels[value]} aria-haspopup="menu"
+      title={props.hint} aria-description={props.hint}
       aria-expanded={visible} aria-controls={visible ? id : undefined} disabled={disabled}
       onKeyDown={event => {
         if (event.key === "ArrowDown" && !visible) {
@@ -122,7 +130,7 @@ export function TaskApprovalControl(props: {
         tabIndex={mode === value ? 0 : -1} key={mode} data-mode={mode}
         onClick={() => { onChange(mode); close(); }}>
         <ModeIcon mode={mode} />
-        <span><strong>{approvalModeLabels[mode]}</strong><small>{descriptions[mode]}</small></span>
+        <span><strong>{approvalModeLabels[mode]}</strong><small>{(props.readOnly ? readDescriptions : descriptions)[mode]}</small></span>
         {mode === value && <span className="task-approval-check" aria-hidden="true">✓</span>}
       </button>)}
     </div>, document.body)}

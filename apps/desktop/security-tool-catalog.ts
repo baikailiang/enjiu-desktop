@@ -45,6 +45,7 @@ const display: Record<string, readonly [string, Group, string]> = {
   read_expert_prompt: ["读取专家指令", "技能", "获取当前专家的完整工作说明"],
   expert_draft_get: ["读取能力草稿", "技能", "查看正在创建的专家或技能草稿"],
   expert_draft_question: ["核对创建要求", "技能", "向用户询问专家或技能的创建要求"],
+  ask_trial_question: ["试运行补充信息", "技能", "暂停试运行并等待用户回答或添加资料"],
   expert_draft_patch: ["更新能力草稿", "技能", "保存专家或技能草稿的改动"],
   connector_reconnect: ["重新授权连接器", "连接器", "在任务中发起连接器重新授权"],
   knowledge_search: ["搜索企业知识库", "连接器", "在已连接的企业知识库查找资料"],

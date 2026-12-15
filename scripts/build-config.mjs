@@ -25,6 +25,8 @@ export const builds = [
       ],
       alias: { exceljs: require.resolve("exceljs/dist/exceljs.min.js") },
       define: {
+        __STEPLUME_LOGIN_WEB_URL__: JSON.stringify(env("STEPLUME_LOGIN_WEB_URL")),
+        __STEPLUME_LOGIN_API_URL__: JSON.stringify(env("STEPLUME_LOGIN_API_URL")),
         __STEPLUME_UPDATE_URL__: JSON.stringify(env("STEPLUME_UPDATE_URL")),
         __STEPLUME_UPDATE_FEED__: JSON.stringify(env("STEPLUME_UPDATE_FEED")),
         __STEPLUME_UPDATE_CHANNEL__: JSON.stringify(env("STEPLUME_UPDATE_CHANNEL")),

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -6,14 +5,6 @@ import { request as httpsRequest } from "node:https";
 import type { ConnectorAccount } from "../../packages/contracts";
 
 type Credentials = ConnectorAccount & { token: string; owner: string };
-function apiRoot(value: string) {
-  const url = new URL(value.trim());
-  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search ||
-      !url.pathname.replace(/\/$/, "").endsWith("/api/v1"))
-    throw Error("请输入 Steplume 服务的 HTTPS API 地址（以 /api/v1 结尾）");
-  return url.href.replace(/\/$/, "");
-}
-
 export class ConnectorHttpError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -44,7 +35,7 @@ async function fetchResponse(root: string, path: string, options: RequestInit, s
   if (!response.ok) {
     const body = await response.json().catch(() => undefined);
     if (response.status === 401)
-      throw new ConnectorHttpError(path === "/auth/login" ? "用户名或密码错误" : "Steplume 登录已失效，请重新登录", 401);
+      throw new ConnectorHttpError("Steplume 登录已失效，请重新登录", 401);
     const message = typeof body?.detail === "string" ? body.detail : body?.detail?.message;
     throw new ConnectorHttpError(
       typeof message === "string" ? message : "Steplume 服务暂时不可用（" + response.status + "）", response.status,
@@ -52,17 +43,7 @@ async function fetchResponse(root: string, path: string, options: RequestInit, s
   }
   return response;
 }
-async function json<T>(root: string, path: string, options: RequestInit) {
-  const response = await fetchResponse(root, path, options);
-  const body = await response.json().catch(() => undefined);
-  if (body === undefined) throw Error("服务返回格式异常");
-  return body as T;
-}
-
-export function createConnectorService(
-  getAccount: () => Credentials | null,
-  saveAccount: (account: Credentials | null) => void,
-) {
+export function createConnectorService(getAccount: () => Credentials | null) {
   function account() {
     const current = getAccount();
     return current && { endpoint: current.endpoint, username: current.username };
@@ -187,25 +168,5 @@ export function createConnectorService(
       return { bytes: Buffer.concat(chunks, bytes), type: response.headers.get("content-type")?.split(";")[0] ?? "" };
     },
     owner: () => getAccount()?.owner,
-    async login(endpoint: string, username: string, password: string) {
-      if (typeof endpoint !== "string" || typeof username !== "string" || typeof password !== "string" ||
-          username.length > 256 || !username.trim() || !password || password.length > 4096)
-        throw Error("请填写服务地址、用户名和密码");
-      const root = apiRoot(endpoint);
-      const body = await json<{ access_token: string }>(root, "/auth/login", {
-        method: "POST", body: new URLSearchParams({ username: username.trim(), password }),
-      });
-      if (typeof body.access_token !== "string" || !body.access_token)
-        throw Error("登录服务未返回有效会话");
-      const identity = await json<{ user_id: number; tenant_id: number }>(root, "/org/context", {
-        headers: { Authorization: "Bearer " + body.access_token },
-      });
-      if (!Number.isSafeInteger(identity.user_id) || !Number.isSafeInteger(identity.tenant_id))
-        throw Error("Steplume 服务未返回有效账号身份");
-      const owner = createHash("sha256")
-        .update(JSON.stringify([root, identity.tenant_id, identity.user_id])).digest("hex");
-      saveAccount({ endpoint: root, username: username.trim(), token: body.access_token, owner });
-    },
-    logout() { saveAccount(null); },
   };
 }

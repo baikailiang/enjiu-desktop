@@ -15,7 +15,7 @@ type ReferencePanel = {
 };
 
 export function useTaskReferenceDraft(scope: string, message: string, query: TaskReferenceQuery, list: Api["taskReferences"], allowAuto: boolean) {
-  const [selection, setSelection] = useState<{ scope: string; source: TaskReferenceSource; message?: string }>();
+  const [selections, setSelections] = useState(new Map<string, { source: TaskReferenceSource; message?: string }>());
   const [panelState, setPanel] = useState<ReferencePanel>();
   const [skipAuto, setSkipAuto] = useState<{ scope: string; message: string }>();
   const [sendPlain, setSendPlain] = useState<{ scope: string; message: string }>();
@@ -24,7 +24,9 @@ export function useTaskReferenceDraft(scope: string, message: string, query: Tas
   current.current = { scope, message };
   const here = (entry: { scope: string; message?: string } | undefined) =>
     entry?.scope === scope && (entry.message === undefined || entry.message === message);
-  const selected = here(selection) ? selection?.source : undefined;
+  const currentSelection = selections.get(scope);
+  const selected = currentSelection && (currentSelection.message === undefined || currentSelection.message === message)
+    ? currentSelection.source : undefined;
   const panel = here(panelState) ? panelState : undefined;
   const plain = here(sendPlain);
   const skip = here(skipAuto);
@@ -40,7 +42,9 @@ export function useTaskReferenceDraft(scope: string, message: string, query: Tas
       void list({ sessionId, projectId }).then(result => {
         if (cancelled || lookup.current !== id || current.current.scope !== scope || current.current.message !== message) return;
         const suggestion = taskReferenceSuggestion(result, intent, sessionId);
-        if (suggestion.auto) setSelection({ scope, source: suggestion.auto, message });
+        const auto = suggestion.auto;
+        if (auto)
+          setSelections(map => new Map(map).set(scope, { source: auto, message }));
       }).catch(() => { /* The submit action reports query failures. */ });
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
@@ -49,6 +53,15 @@ export function useTaskReferenceDraft(scope: string, message: string, query: Tas
   function close() {
     lookup.current++;
     setPanel(undefined);
+  }
+
+  function setSelection(next?: { source: TaskReferenceSource; message?: string }) {
+    setSelections(map => {
+      const updated = new Map(map);
+      if (next) updated.set(scope, next);
+      else updated.delete(scope);
+      return updated;
+    });
   }
 
   function clear() {
@@ -60,12 +73,13 @@ export function useTaskReferenceDraft(scope: string, message: string, query: Tas
 
   function choose(source: TaskReferenceSource) {
     close();
-    setSelection({ scope, source });
+    setSelection({ source });
     setSendPlain(undefined);
   }
 
   function remove() {
-    clear();
+    close();
+    setSelection(undefined);
     setSkipAuto({ scope, message });
   }
 
@@ -81,7 +95,7 @@ export function useTaskReferenceDraft(scope: string, message: string, query: Tas
       const intent = draft === undefined ? undefined : taskReferenceIntent(draft);
       const suggestion = taskReferenceSuggestion(result, intent, otherTasks ? undefined : query.sessionId);
       if (suggestion.auto && draft !== undefined && !here(skipAuto)) {
-        setSelection({ scope, source: suggestion.auto, message: draft });
+        setSelection({ source: suggestion.auto, message: draft });
         setPanel(undefined);
       } else {
         setPanel({ ...next, candidates: suggestion.choices, pendingTasks: result.pendingTasks });

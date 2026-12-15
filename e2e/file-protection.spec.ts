@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import { Store } from "../packages/agent-engine/store";
 
 test("任务覆盖前展示路径和备份原因，安全中心保留审批记录并可恢复原版", async () => {
@@ -103,7 +104,7 @@ test("任务覆盖前展示路径和备份原因，安全中心保留审批记�
     await expect(page.locator(".turn-result").getByText("已更新采购台账。", { exact: true })).toBeVisible({ timeout: 25_000 });
     expect(await readFile(target, "utf8")).toBe(updated);
 
-    await page.getByRole("button", { name: /本机用户/ }).click();
+    await page.getByRole("button", { name: /测试用户/ }).click();
     await page.getByRole("menuitem", { name: /设置/ }).click();
     await page.getByRole("button", { name: "安全中心" }).click();
     await expect(page.getByRole("heading", { name: "文件保护" })).toBeVisible();

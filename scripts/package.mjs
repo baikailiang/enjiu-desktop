@@ -9,6 +9,16 @@ import { prepareMemoryCore } from "./prepare-memorycore.mjs";
 
 const text = (value, max = 2000) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
+function requireLoginUrl(name, path) {
+  const url = URL.parse(text(process.env[name]));
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+      !url.pathname.replace(/\/$/, "").endsWith(path)) {
+    throw Error(`生成发行包前请把 ${name} 设为以 ${path} 结尾的 HTTPS 地址`);
+  }
+}
+requireLoginUrl("STEPLUME_LOGIN_WEB_URL", "/desktop/login");
+if (text(process.env.STEPLUME_LOGIN_API_URL)) requireLoginUrl("STEPLUME_LOGIN_API_URL", "/api/v1");
+
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 const brand = JSON.parse(await readFile("brand.config.json", "utf8"));
 const config = JSON.parse(await readFile("update.config.json", "utf8"));

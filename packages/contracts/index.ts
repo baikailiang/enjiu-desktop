@@ -163,7 +163,7 @@ export interface UsageSummary {
   pricedModels: ModelPrice[];
 }
 export interface Snapshot {
-  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review"; message: string; name?: string; title?: string}>;
+  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review" | "trial" | "unsaved"; message: string; name?: string; title?: string}>;
   projects?: import('./projects').Project[];
   /** 当前账号可见、仍可从侧栏找到的待处理事项（等待中、超时、执行已中断）。 */
   pending?: PendingItem[];
@@ -199,6 +199,8 @@ export interface MaterialGrant {
 }
 export interface Start {
   approvalMode?: ApprovalMode;
+  /** 聊天模式中仅用于正文点名的本地资料。 */
+  localReadApprovalMode?: ApprovalMode;
   execution?: "team";
   collabProjectFileIds?: string[];
   projectId?: string;
@@ -346,6 +348,7 @@ export interface SkillMarketListInfo {
   page_size: number;
 }
 export interface ConnectorPluginInfo {
+  source?: "local" | "market";
   slug: string;
   name: string;
   version: string;
@@ -358,6 +361,17 @@ export interface ConnectorPluginInfo {
   mcpUrl: string;
   scheduledTools?: string[];
   status: string;
+}
+export interface ConnectorDraftInput {
+  displayName: string;
+  description: string;
+  mcpUrl: string;
+  authType: "none" | "api-key";
+  apiKeyHeader: string;
+}
+export interface ConnectorDraftCheck {
+  id: string;
+  tools: Array<{ name: string; title?: string; description: string }>;
 }
 export interface ConnectorMarketItemInfo {
   id: number;
@@ -499,6 +513,8 @@ export interface ExpertDraft {
   limits: { timeoutSeconds: number; maxToolCalls: number };
   skills: ExpertDraftSkill[];
   resources: ExpertResource[];
+  /** 文件名表示必须使用该 Word 模板，null 表示用户明确选择默认排版。 */
+  wordTemplate?: string | null;
   actions?: SkillAction[];
   skillRefs?: SkillReference[];
 }
@@ -511,6 +527,7 @@ export interface ExpertDraftPatch {
   input?: string;
   output?: string;
   acceptance?: string;
+  wordTemplate?: string | null;
   tools?: string[];
   connectors?: string[];
   limits?: { timeoutSeconds?: number; maxToolCalls?: number };
@@ -549,6 +566,8 @@ export interface CapabilityIntent {
   kind?: CapabilityIntentKind;
   confidence: number;
   question?: string;
+  connectorName?: string;
+  connectorPurpose?: string;
 }
 export type CapabilityClarificationRequest = Pick<Start, "requestId" | "prompt" | "mode" | "workspace" | "session" | "groupId" | "projectId"> & {
   question?: string;
@@ -599,6 +618,11 @@ export interface ConnectorInfo {
 export interface ConnectorAccount {
   endpoint: string;
   username: string;
+}
+export interface DesktopAuthState {
+  status: "checking" | "signed-out" | "waiting" | "exchanging" | "signed-in";
+  account?: ConnectorAccount;
+  message?: string;
 }
 export interface CapabilityCatalog {
   experts: ExpertInfo[];
@@ -743,7 +767,7 @@ export interface Api {
   /** 取消正在转写的录音；迟到的结果不会写回草稿。 */
   dictationCancel(id: string): Promise<void>;
   start(input: Start): Promise<string>;
-  requestFullAccess(session?: string): Promise<string | null>;
+  requestFullAccess(session?: string, purpose?: "local-read"): Promise<string | null>;
   revokeFullAccess(token: string): Promise<void>;
   fileProtectionList(query?: string): Promise<import("./file-protection").FileOverwriteEntry[]>;
   restoreProtectedFile(id: string): Promise<boolean>;
@@ -760,6 +784,8 @@ export interface Api {
   setTaskConcurrency(value: number): Promise<number>;
   cancel(id: string): Promise<void>;
   answer(run: string, id: string, value: string): Promise<void>;
+  answerTrialFiles(run: string, id: string, note: string): Promise<boolean>;
+  retryTrial(run: string, supplement: string, pickWorkspace?: boolean): Promise<{ runId: string } | undefined>;
   /** 超时或中断的追问、选择：在原会话发起新一轮，带上原问题、补充与已完成步骤。 */
   resumePending(id: string, supplement: string): Promise<{ runId: string }>;
   /** 超时的批量文件审批：从原批次重新校验并生成新预览，再次确认后执行。 */
@@ -806,8 +832,12 @@ export interface Api {
   saveScheduleTemplate(id: string): Promise<void>;
   exportScheduleLog(query?: ScheduleRunQuery): Promise<boolean>;
   connectorAccount(): Promise<ConnectorAccount | null>;
-  connectorLogin(endpoint: string, username: string, password: string): Promise<void>;
-  connectorLogout(): Promise<void>;
+  desktopAuthState(): Promise<DesktopAuthState>;
+  desktopAuthStart(): Promise<void>;
+  desktopAuthCancel(): Promise<void>;
+  desktopAuthRestore(): Promise<void>;
+  desktopAuthLogout(): Promise<void>;
+  onDesktopAuthChanged(fn: (state: DesktopAuthState) => void): () => void;
   connectorPlugins(): Promise<ConnectorPluginInfo[]>;
   connectorMarket(params?: {
     q?: string;
@@ -819,6 +849,9 @@ export interface Api {
   connectorMarketDetail(slug: string): Promise<ConnectorMarketDetailInfo>;
   connectorMarketConfig(): Promise<ConnectorMarketConfigInfo>;
   connectorMarketInstall(slug: string, version?: string): Promise<ConnectorPluginInfo[]>;
+  checkLocalConnector(input: ConnectorDraftInput, apiKey?: string): Promise<ConnectorDraftCheck>;
+  saveLocalConnector(checkId: string, allowedTools: string[]): Promise<{ slug: string; plugins: ConnectorPluginInfo[] }>;
+  discardLocalConnectorCheck(checkId: string): Promise<void>;
   connectorMarketUninstall(slug: string): Promise<ConnectorPluginInfo[]>;
   connectorMarketEnable(slug: string, enabled: boolean): Promise<ConnectorPluginInfo[]>;
   connectorOAuthStart(slug: string): Promise<{ id: string; url: string }>;
@@ -873,7 +906,10 @@ export interface Api {
   skillMarketUninstall(slug: string, version: string): Promise<unknown>;
   startExpertCreation(message: string, hostSession?: string): Promise<ExpertDraft>;
   startSkillCreation(message: string, hostSession?: string): Promise<ExpertDraft>;
-  discardExpertCreation(input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">): Promise<void>;
+  discardExpertCreation(input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId"> & {
+    /** 从当前会话页放弃时保留宿主会话，页面与对话记录继续展示。 */
+    keepHost?: boolean;
+  }): Promise<void>;
   sessionDraft(id: string, session: string): Promise<ExpertDraft | undefined>;
   expertDraftForSession(session: string): Promise<ExpertDraft | undefined>;
   createSkillDraft(): Promise<ExpertDraft>;
@@ -903,6 +939,8 @@ export interface Api {
   setStartup(enabled: boolean): Promise<StartupSettings>;
   setActiveSession(session: string): Promise<void>;
   markRead(session: string, run: string): Promise<void>;
+  /** 复制用户消息等纯文本到系统剪贴板。 */
+  copyText(value: string): Promise<void>;
   onOpenSchedules(fn: () => void): () => void;
   onOpenSession(fn: (session: string) => void): () => void;
   /** 点击系统通知或待处理列表：先加载会话，等卡片渲染后定位到具体交互。 */

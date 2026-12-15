@@ -206,12 +206,33 @@ export function createLocalSkills(root: string) {
       disableModelInvocation: false,
     };
   }
+  function trialEntry(id: string, revision: number | undefined): SkillEntry {
+    const draft = service.getOpenDraft(id);
+    if (draft.revision !== revision) throw Error("技能草稿已修改，请重新试运行");
+    service.validateForEnable(draft);
+    const version = "draft-" + draft.revision;
+    return {
+      key: skillKey(draft.id, version),
+      name: draft.name,
+      description: draft.description,
+      source: "user",
+      version,
+      dir: join(root, "drafts", draft.id),
+      instructions: draft.instructions,
+      resources: draft.resources.map(({ name, path, kind }) => ({ name, path, kind })),
+      actions: draft.actions,
+      allowedTools: draft.tools,
+      userInvocable: true,
+      disableModelInvocation: false,
+    };
+  }
   return {
     ...service,
     importPackage,
     exportPackage,
     packageContents,
     entry,
+    trialEntry,
     setInstalled,
     isInstalled: (id: string) =>
       existsSync(join(root, "library", id, "current.json")) && !existsSync(marker(id)),

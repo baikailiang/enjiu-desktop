@@ -286,10 +286,13 @@ export class SecurityPolicy {
     return { decision: operation.defaultDecision, reason: operation.reason };
   }
 
-  begin(source: Source, operation: SecurityOperation, sessionAllowed: boolean) {
+  begin(source: Source, operation: SecurityOperation, sessionAllowed: boolean, approvedTargetVersion?: number) {
     const rules = this.rules();
     let { decision, reason, matchedRule } = this.evaluate(operation, rules);
-    if (decision === "ask" && !matchedRule && operation.sessionKey && sessionAllowed) {
+    if (decision === "ask" && approvedTargetVersion === rules.version) {
+      decision = "allow";
+      reason = "本轮已确认此资料：" + reason;
+    } else if (decision === "ask" && !matchedRule && operation.sessionKey && sessionAllowed) {
       decision = "allow";
       reason = "本会话已授权：" + reason;
     }

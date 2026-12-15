@@ -99,12 +99,25 @@ function updatedText(at?: number) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
 }
 
-export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, pinned, onSelect }: {
+/** 最近任务悬停时间：1 天内显示几小时前，超过 1 天显示 yyyy-MM-dd。 */
+function recentTimeText(at?: number) {
+  if (!at) return "";
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "";
+  const elapsed = Date.now() - at;
+  if (elapsed < 24 * 60 * 60 * 1000) {
+    return Math.max(1, Math.floor(elapsed / 3_600_000)) + "小时前";
+  }
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, pinned, relativeTime, onSelect }: {
   task: Session; selected: boolean; detail?: string; indicator?: SidebarTaskState; updatedAt?: number;
-  pinned?: boolean; onSelect: () => void;
+  pinned?: boolean; relativeTime?: boolean; onSelect: () => void;
 }) {
   const title = task.title || "未命名任务";
-  const updated = updatedText(updatedAt);
+  const updated = relativeTime ? recentTimeText(updatedAt) : updatedText(updatedAt);
   return <button type="button" className={"sidebar-task" + (selected ? " current" : "")}
     title={updated ? `${title}\n最近更新：${updated}` : title}
     aria-current={selected ? "page" : undefined} onClick={onSelect}>
@@ -194,8 +207,8 @@ function AnchoredPopover({ anchor, label, className, onClose, children }: {
   </div>, document.body);
 }
 
-export function SessionRow({ task, selected, indicator, updatedAt, onSelect, onPin, onRename, onOpenFolder, onArchive, onDelete }: {
-  task: Session; selected: boolean; indicator?: SidebarTaskState; updatedAt?: number;
+export function SessionRow({ task, selected, indicator, updatedAt, relativeTime, onSelect, onPin, onRename, onOpenFolder, onArchive, onDelete }: {
+  task: Session; selected: boolean; indicator?: SidebarTaskState; updatedAt?: number; relativeTime?: boolean;
   onSelect: () => void; onPin: () => void; onRename: () => void; onOpenFolder: () => void;
   onArchive: () => void; onDelete: () => void;
 }) {
@@ -210,7 +223,7 @@ export function SessionRow({ task, selected, indicator, updatedAt, onSelect, onP
   ];
   return <div className="sidebar-session-row">
     <SidebarTaskButton task={task} selected={selected} indicator={indicator} updatedAt={updatedAt}
-      pinned={Boolean(task.pinnedAt)} onSelect={onSelect} />
+      relativeTime={relativeTime} pinned={Boolean(task.pinnedAt)} onSelect={onSelect} />
     <button type="button" className="sidebar-session-more" title="更多操作"
       aria-label={title + " 的更多操作"} aria-expanded={Boolean(menu)}
       onClick={(event) => setMenu(menu ? undefined : event.currentTarget)}>···</button>
@@ -487,7 +500,7 @@ export function WorkspaceEditor({ project, group, close, save }: {
   const location = folders[0]?.path || project?.root;
   // 未选择源文件夹时创建普通分组（分组名称限 30 字），选择后创建关联目录的分组。
   const groupOnly = !project && (Boolean(group) || folders.length === 0);
-  // 源文件夹默认收起，点击「关联本地文件夹」后再展开；编辑已有文件夹分组时始终展示。
+  // 编辑已有文件夹分组时始终展示；新建时点击「关联本地文件夹」直接选目录，确认信任后再展开列表。
   const [folderOpen, setFolderOpen] = useState(Boolean(project));
   // 选完目录先确认再入列：{ token, name, path, replaceRoot }
   const [pending, setPending] = useState<{ token: string; name: string; path: string; replaceRoot: boolean }>();
@@ -496,23 +509,25 @@ export function WorkspaceEditor({ project, group, close, save }: {
     setBusy(true); setError("");
     try {
       const selected = await window.desk.projects.pickRoot();
-      if (!selected) return;
+      if (!selected) return false;
       if (folders.some(item => item.path.toLowerCase() === selected.path.toLowerCase())) {
         setError("该文件夹已添加");
-        return;
+        return false;
       }
       if (folders.length >= 20) {
         setError("最多添加 20 个源文件夹");
-        return;
+        return false;
       }
       setPending({ token: selected.token, name: selected.name, path: selected.path, replaceRoot });
-    } catch (e) { setError(friendlyError(e)); }
+      return true;
+    } catch (e) { setError(friendlyError(e)); return false; }
     finally { setBusy(false); }
   }
   function confirmFolder() {
     const item = pending;
     if (!item) return;
     setPending(undefined);
+    setFolderOpen(true);
     // 信任后才用文件夹名补全空的分组名称。
     setName(current => current.trim() ? current : item.name.slice(0, 80));
     setFolders(list => {
@@ -573,7 +588,7 @@ export function WorkspaceEditor({ project, group, close, save }: {
               <InlineMessage tone="warning">更换目录后，后续成果写入新目录。旧文件留在原目录，关联定时工作将暂停。</InlineMessage>}
           </div>
         ) : (
-          <button type="button" className="workspace-folder-link" onClick={() => setFolderOpen(true)}>
+          <button type="button" className="workspace-folder-link" onClick={() => void pickFolder()}>
             <WorkspaceGlyph icon="folder" size={16} />
             <span>关联本地文件夹（可选）</span>
           </button>

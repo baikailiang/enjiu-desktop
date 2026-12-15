@@ -1,12 +1,43 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ProjectStorage } from "../packages/agent-engine/projects";
 import { parsePdfReport, parsePptxReport } from "../packages/agent-engine/report-spec";
 import { Store } from "../packages/agent-engine/store";
+import { wordTemplateText } from "../packages/agent-engine/office";
+import { WordTemplateError, wordTemplateOutcome, wordTemplateReadError } from "../packages/agent-engine/word-template-status";
+
+test("Word 模板查找、文件消失、系统拒绝与文档损坏使用不同提示", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-word-template-status-"));
+  const name = "验收报告模板.docx";
+  const file = join(root, name);
+  try {
+    const notFound = new WordTemplateError("template_not_found", file);
+    assert.equal(notFound.message, `本次任务中未找到可用的「${name}」。`);
+    await assert.rejects(wordTemplateText(file), { code: "template_file_missing", message: `「${name}」已移动或删除，请重新提供模板。` });
+    const denied = wordTemplateReadError(file, Object.assign(Error("permission denied"), { code: "EACCES" }));
+    assert.equal(denied.code, "template_access_denied");
+    assert.equal(denied.message, `无法读取「${name}」，请检查该文件的访问权限。`);
+    await writeFile(file, "这个文件的扩展名是 docx，但里面不是 Word 数据。");
+    await assert.rejects(wordTemplateText(file), { code: "template_invalid", message: `「${name}」无法解析，请重新提供有效的 Word 文档。` });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Word 模板失败后的最终说明按已保存、保存失败和无产物分别呈现", () => {
+  const issue = new WordTemplateError("template_not_found", "验收报告模板.docx");
+  assert.equal(wordTemplateOutcome([issue], []), `${issue.message}\n\n本轮未生成 Word 报告。`);
+  const title = "交期验收报告";
+  const link = "[交期验收报告.docx](artifact:fixture)";
+  assert.equal(wordTemplateOutcome([issue], [{ title, state: "saved", link }]), `${issue.message}\n\n已按默认排版生成 ${link}。`);
+  assert.equal(wordTemplateOutcome([issue], [{ title, state: "failed" }]), `${issue.message}\n\n「${title}」的报告内容已登记，Word 文件保存失败。`);
+  assert.equal(wordTemplateOutcome([issue], [{ title, state: "pending" }]), `${issue.message}\n\n「${title}」的报告内容已登记，Word 文件尚未保存。`);
+  assert.equal(wordTemplateOutcome([issue], [{ title, template: issue.template, state: "saved", link }]), `已使用「${issue.template}」生成 ${link}。`);
+});
 
 test("PDF 和 PPTX 在批准前校验内容与用户可见版式", () => {
   assert.throws(() => parsePdfReport('{"title":"报告","sections":[{"title":"空章节"}]}'), /需要正文/);

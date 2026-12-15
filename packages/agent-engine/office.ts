@@ -1,8 +1,9 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
 import { openMaterial, type MaterialRead } from "./files";
+import { WordTemplateError, wordTemplateReadError } from "./word-template-status";
 export async function readWorkbook(root: string, path: string, beforeRead?: MaterialRead) {
   const file = await openMaterial(root, path, /\.xlsx$/i, beforeRead);
   let bytes: Buffer;
@@ -77,12 +78,24 @@ function decodeXml(value: string) {
     );
 }
 
-export async function wordTemplateText(file: string) {
-  const stat = await readFile(file);
-  if (stat.length > 8 * 1024 * 1024) throw Error("Word 模板大小上限为 8 MiB");
-  const zip = await JSZip.loadAsync(stat);
-  const xml = await zip.file("word/document.xml")?.async("string");
-  if (!xml) throw Error("Word 模板内容无效");
+export async function wordTemplateText(file: string, template = file) {
+  let bytes: Buffer;
+  try {
+    const handle = await open(file);
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new WordTemplateError("template_invalid", template);
+      if (stat.size > 8 * 1024 * 1024) throw new WordTemplateError("template_too_large", template);
+      bytes = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    throw wordTemplateReadError(template, error);
+  }
+  if (bytes.length > 8 * 1024 * 1024) throw new WordTemplateError("template_too_large", template);
+  const xml = await JSZip.loadAsync(bytes).then(zip => zip.file("word/document.xml")?.async("string")).catch(() => undefined);
+  if (!xml) throw new WordTemplateError("template_invalid", template);
   const paragraphs = xml.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
   const lines: string[] = [];
   for (const paragraph of paragraphs) {
@@ -93,9 +106,9 @@ export async function wordTemplateText(file: string) {
       .trim();
     if (value) lines.push(value);
   }
-  if (!lines.length) throw Error("Word 模板没有可读取的文字");
+  if (!lines.length) throw new WordTemplateError("template_empty", template);
   const text = lines.join("\n");
-  if (text.length > 60000) throw Error("Word 模板文字过长");
+  if (text.length > 60000) throw new WordTemplateError("template_too_large", template);
   return text;
 }
 

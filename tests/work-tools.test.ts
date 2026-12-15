@@ -17,7 +17,7 @@ import { searchFiles } from "../packages/agent-engine/materials";
 import { wordReport } from "../packages/agent-engine/office";
 import { Store } from "../packages/agent-engine/store";
 import { exportSheetCsv } from "../packages/agent-engine/tables";
-import { workMatch, workQuery } from "../packages/agent-engine/work-tools";
+import { workMatch, workQuery, workSearchCriteria } from "../packages/agent-engine/work-tools";
 
 async function fixture<T>(fn: (root: string) => Promise<T>) {
   const root = await mkdtemp(join(tmpdir(), "work-tools-"));
@@ -178,5 +178,9 @@ test("资料查找能用扩展名和日期定位文件，设备规则禁止的�
     (name, at) => workMatch({ name, at }, filters));
   assert.deepEqual(result.hits.map(item => item.ref), ["main/采购-照片.png"]);
   assert.equal(typeof result.hits[0].at, "number");
+  assert.deepEqual(workSearchCriteria(workQuery({ query: " 采购 ", sources: ["history", "team", "history"],
+    extensions: [".DOCX", "docx"], after: "2020-01-01", before: "2099-01-01" }), ["team"]), {
+    query: "采购", sources: ["history"], extensions: ["docx"], after: "2020-01-01", before: "2099-01-01", unavailableSources: ["team"],
+  });
   assert.throws(() => workQuery({ after: "2026-02-30" }), /有效/);
 }));

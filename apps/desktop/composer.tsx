@@ -67,9 +67,15 @@ function clipboardText(data: DataTransfer) {
   return template.content.textContent ?? "";
 }
 
-/** 按纯文本插入到光标处：优先 execCommand，保留撤销栈。 */
+/** 按纯文本插入到光标处：用 insertHTML 既去掉外来样式，也让每次粘贴形成独立撤销步骤。 */
 function insertPlainText(text: string) {
-  if (document.execCommand("insertText", false, text)) return;
+  const html = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n/g, "<br>");
+  if (document.execCommand("insertHTML", false, html)) return;
   const selection = window.getSelection();
   if (!selection?.rangeCount) return;
   const range = selection.getRangeAt(0);
@@ -334,14 +340,17 @@ export function TaskComposer({
       <div className="askbox">
         <div className="askmain">{add}{editor}{voice.control}{send}</div>
         {attachments}
-        {controls && <div className="askmeta">{controls}</div>}
+        {(approval || controls) && <div className="askmeta">{approval}{controls}</div>}
         {ownership && <div className="ownership-bar">{ownership}</div>}
       </div>
     ) : (
       <div className="docard">
         <div className="do-row">{editor}</div>
         {attachments}
-        <div className="dotools">{add}{approval}{controls}<span className="askgrow" />{voice.control}{send}</div>
+        <div className="dotools">
+          <div className="dotools-main">{add}{approval}{controls}</div>
+          <div className="dotools-actions">{voice.control}{send}</div>
+        </div>
         {ownership && <div className="ownership-bar">{ownership}</div>}
       </div>
     )}

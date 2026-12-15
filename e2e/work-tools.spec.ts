@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect as defaultExpect, test } from "@playwright/test";
+import { expect as defaultExpect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import { PDFDocument } from "pdf-lib";
 import { ProjectStorage } from "../packages/agent-engine/projects";
 import { Store } from "../packages/agent-engine/store";
@@ -50,6 +51,11 @@ test("普通对话完成批量整理、历史查找、Word 修订、PDF 转换�
     let raw = "";
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
+    if (!body.stream) {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ action: "normal", confidence: 1 }) } }] }));
+      return;
+    }
     const all = JSON.stringify(body.messages ?? []);
     const previous = all.replaceAll("\\", "");
     batch ||= /"batchId"\s*:\s*"([0-9a-f-]{36})"/.exec(previous)?.[1] ?? "";
@@ -68,7 +74,7 @@ test("普通对话完成批量整理、历史查找、Word 修订、PDF 转换�
           { kind: "copy", from: "1.pdf", to: "应保留.txt" },
         ]) } },
         { name: "apply_file_operations", args: { batchId: batch } },
-        { name: "search_work", args: { filters: JSON.stringify({ query: "上周采购方案", sources: ["history"], extensions: ["docx"] }) } },
+        { name: "search_work", args: { purpose: "requested", filters: JSON.stringify({ query: "上周采购方案", sources: ["history"], extensions: ["docx"] }) } },
         { name: "inspect_artifact", args: { artifactId } },
         { name: "edit_artifact", args: { artifactId, revision, title: "采购方案修订",
           operations: JSON.stringify([{ operation: "replace_paragraph", paragraph, text: "更新后的采购条款。" }]) } },
@@ -123,7 +129,9 @@ test("普通对话完成批量整理、历史查找、Word 修订、PDF 转换�
     await expect(page.getByRole("region", { name: "批量文件整理" }).first()).toContainText("同名目标已存在");
     await expect(approval).toContainText("执行以下操作");
     await approval.getByRole("button", { name: "允许本次操作" }).click();
-    await expect(page.getByRole("region", { name: "查找结果" })).toContainText("上周采购方案");
+    const lookup = page.getByRole("region", { name: "查找结果" });
+    await expect(lookup.getByRole("heading", { name: "查找「上周采购方案」 · 1 项" })).toBeVisible();
+    await expect(lookup).toContainText("历史成果");
     await expect(approval).toContainText("保存新的成果版本");
     await approval.getByRole("button", { name: "允许本次操作" }).click();
     await expect(approval).toContainText("保存转换结果");

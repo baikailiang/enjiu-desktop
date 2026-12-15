@@ -7,6 +7,12 @@ import { objectValue } from "./file-conversion";
 export type WorkSource = "materials" | "library" | "history" | "team";
 export type WorkQuery = { query: string; sources: WorkSource[]; extensions: string[]; after?: number; before?: number; page: number };
 export type WorkHit = { source: WorkSource; ref: string; name: string; context?: string; at?: number; snippet?: string; format?: string };
+export type WorkSearchPurpose = "requested" | "supporting";
+export type WorkSearchPresentation = {
+  purpose?: WorkSearchPurpose;
+  criteria?: Pick<WorkQuery, "query" | "sources" | "extensions"> & { after?: string; before?: string; unavailableSources?: WorkSource[] };
+};
+export type WorkSearchEvent = WorkSearchPresentation & { hits?: WorkHit[]; page?: number; total?: number; error?: string };
 export type WorkContext = { run: string; session: string; owner: string; projectId?: string; workspace?: string };
 export type WorkToolServices = {
   owner: () => string;
@@ -53,6 +59,18 @@ export function workQuery(value: unknown): WorkQuery {
     query, sources: [...new Set(selected)], extensions: [...new Set(extensions.map(item => item.toLowerCase().replace(/^\./, "")))],
     after, before, page,
   };
+}
+
+export function workSearchCriteria(filter: WorkQuery, unavailableSources: WorkSource[] = []): NonNullable<WorkSearchPresentation["criteria"]> {
+  function localDay(timestamp: number | undefined) {
+    if (timestamp === undefined) return undefined;
+    const date = new Date(timestamp);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+      .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, "0")).join("-");
+  }
+  return { query: filter.query, sources: filter.sources.filter(source => !unavailableSources.includes(source)),
+    extensions: filter.extensions, after: localDay(filter.after), before: localDay(filter.before),
+    ...(unavailableSources.length ? { unavailableSources } : {}) };
 }
 
 export function workMatch(hit: Pick<WorkHit, "name" | "at" | "format">, filter: WorkQuery) {

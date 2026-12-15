@@ -59,6 +59,7 @@ export interface MarketPlugin {
   tags: string[];
   quickPrompts: string[];
   defaultInitPrompt: string;
+  wordTemplate?: string | null;
   agentName: string;
   agents: string[];
   skills: Array<{ id: string; name?: string; version?: string; tools?: string[] }>;
@@ -81,6 +82,7 @@ export interface InstalledExpert {
   tags: string[];
   quickPrompts: string[];
   defaultInitPrompt: string;
+  wordTemplate?: string | null;
   agentName: string;
   promptPath: string;
   version: string;
@@ -215,6 +217,7 @@ function normalizePlugin(raw: unknown): MarketPlugin {
     tags: pluginList(value.tags, "tags", 10, 24),
     quickPrompts: pluginList(value.quickPrompts, "quickPrompts", 10, 200),
     defaultInitPrompt: pluginText(value.defaultInitPrompt, "defaultInitPrompt", 2000),
+    wordTemplate: value.wordTemplate == null ? value.wordTemplate : pluginText(value.wordTemplate, "wordTemplate", 100, true),
     agentName,
     agents: [agentName],
     skills,
@@ -300,6 +303,8 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
     }
   }
   if (resources.length > MAX_RESOURCES) fail("资源不能超过 " + MAX_RESOURCES + " 项");
+  if (plugin.wordTemplate && !resources.some(file => file.name === plugin.wordTemplate && file.kind === "docx" && file.size > 0))
+    fail("专家指定的 Word 报告模板缺失：" + plugin.wordTemplate);
   if (state && state.version !== plugin.version)
     fail("安装记录版本与 plugin.json 不一致，请重新安装");
   const skillsRefs = plugin.skillRefs ?? [];
@@ -313,6 +318,7 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
     tags: plugin.tags,
     quickPrompts: plugin.quickPrompts,
     defaultInitPrompt: plugin.defaultInitPrompt,
+    wordTemplate: plugin.wordTemplate,
     agentName: plugin.agentName,
     promptPath: agentPath,
     version: plugin.version,

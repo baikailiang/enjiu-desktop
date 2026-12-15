@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   UsageByModel,
   UsageEntry,
@@ -7,22 +7,41 @@ import type {
   UsageTotals,
 } from "../../packages/contracts";
 import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
-import { SettingsRow, SettingsSection } from "./settings-ui";
+import { ConfirmDialog, SettingsRow, SettingsSection } from "./settings-ui";
 
 const integer = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(value || 0);
-/** 图表内用的紧凑数字：上万时折成「万」，避免长数字撑破版面。 */
-const compact = (value: number) => {
+/** token 使用 K / M / B / T 常用单位，较大数字也不会撑破卡片。 */
+const tokenNumber = (value: number) => {
   const n = value || 0;
-  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, "") + " 万";
-  return integer(n);
+  const units = [
+    { size: 1e12, suffix: "T" },
+    { size: 1e9, suffix: "B" },
+    { size: 1e6, suffix: "M" },
+    { size: 1e3, suffix: "K" },
+  ];
+  const index = units.findIndex(item => n >= item.size);
+  if (index === -1) return integer(n);
+  const scaled = n / units[index].size;
+  const digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+  const fixed = scaled.toFixed(digits);
+  const text = fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+  // 四舍五入到 1000K 这类边界时进位到更大单位。
+  if (Number(text) >= 1000 && index > 0) {
+    const bigger = n / units[index - 1].size;
+    const biggerText = bigger.toFixed(2);
+    return (biggerText.includes(".") ? biggerText.replace(/\.?0+$/, "") : biggerText) + units[index - 1].suffix;
+  }
+  return text + units[index].suffix;
 };
+const tokenText = (value: number) => `${tokenNumber(value)} Token`;
+const PAGE_SIZE = 20;
 const dateTime = (at: number) => {
   if (!at) return "—";
   try {
     return new Date(at).toLocaleString("zh-CN", { hour12: false });
   } catch { return "—"; }
 };
-const modelName = (provider: string, model: string) => provider && model ? provider + " / " + model : (model || provider || "未知模型");
+const modelName = (provider: string, model: string) => model || provider || "未知模型";
 
 // 按模型分配的配色（色点），循环取用，让不同模型在视觉上可区分
 const MODEL_COLORS = [
@@ -30,11 +49,18 @@ const MODEL_COLORS = [
 ];
 const modelColor = (index: number) => MODEL_COLORS[index % MODEL_COLORS.length];
 
-function StatCard({ label, value, hint, accent }: { label: string; value: string; hint?: string; accent?: boolean }) {
+function StatCard({ label, value, unit, title, hint, accent }: {
+  label: string;
+  value: string;
+  unit?: string;
+  title?: string;
+  hint?: string;
+  accent?: boolean;
+}) {
   return (
     <div className={"usage-stat-card" + (accent ? " accent" : "")}>
       <span className="usage-stat-label">{label}</span>
-      <span className="usage-stat-value">{value}</span>
+      <span className="usage-stat-value" title={title}>{value}{unit && <span className="usage-stat-unit">{unit}</span>}</span>
       {hint && <span className="usage-stat-hint">{hint}</span>}
     </div>
   );
@@ -43,12 +69,17 @@ function StatCard({ label, value, hint, accent }: { label: string; value: string
 function TotalsPanel({ totals }: { totals: UsageTotals }) {
   return (
     <div className="usage-stats">
-      <StatCard label="累计调用" value={integer(totals.calls) + " 次"} />
-      <StatCard label="总 Token" value={integer(totals.totalTokens)} accent />
-      <StatCard label="输入 Token" value={integer(totals.inputTokens)} hint="未缓存输入" />
-      <StatCard label="输出 Token" value={integer(totals.outputTokens)} />
-      <StatCard label="缓存读取" value={integer(totals.cacheRead)} />
-      <StatCard label="缓存写入" value={integer(totals.cacheWrite)} />
+      <StatCard label="累计调用" value={integer(totals.calls)} unit="次" />
+      <StatCard label="总 Token" value={tokenNumber(totals.totalTokens)} unit="Token" accent
+        title={integer(totals.totalTokens) + " Token"} />
+      <StatCard label="输入 Token" value={tokenNumber(totals.inputTokens)} unit="Token" hint="未缓存输入"
+        title={integer(totals.inputTokens) + " Token"} />
+      <StatCard label="输出 Token" value={tokenNumber(totals.outputTokens)} unit="Token"
+        title={integer(totals.outputTokens) + " Token"} />
+      <StatCard label="缓存读取" value={tokenNumber(totals.cacheRead)} unit="Token"
+        title={integer(totals.cacheRead) + " Token"} />
+      <StatCard label="缓存写入" value={tokenNumber(totals.cacheWrite)} unit="Token"
+        title={integer(totals.cacheWrite) + " Token"} />
     </div>
   );
 }
@@ -65,10 +96,10 @@ function ModelRow({ item, index }: { item: UsageByModel; index: number }) {
           {modelName(item.provider, item.model)}
         </span>
       }
-      description={`调用 ${integer(item.calls)} 次 · 输入 ${integer(item.inputTokens)} · 输出 ${integer(item.outputTokens)} · 缓存 ${integer(item.cacheRead + item.cacheWrite)}`}
+      description={`调用 ${integer(item.calls)} 次 · 输入 ${tokenText(item.inputTokens)} · 输出 ${tokenText(item.outputTokens)} · 缓存 ${tokenText(item.cacheRead + item.cacheWrite)}`}
       detail={
         <span className="usage-model-meta">
-          <span className="usage-model-total">合计 {integer(item.totalTokens)} Token</span>
+          <span className="usage-model-total" title={integer(item.totalTokens) + " Token"}>合计 {tokenText(item.totalTokens)}</span>
           <span className="usage-model-bars">
             <span className="usage-bar-track">
               <span className="usage-bar usage-bar-input" style={{ width: inputShare + "%", background: color }} title={"输入 " + inputShare + "%"} />
@@ -110,7 +141,7 @@ function DonutChart({ items, total }: { items: UsageByModel[]; total: number }) 
           })}
         </g>
         <text x="84" y="77" textAnchor="middle" className="usage-donut-label">总 Token</text>
-        <text x="84" y="97" textAnchor="middle" className="usage-donut-value">{compact(total)}</text>
+        <text x="84" y="97" textAnchor="middle" className="usage-donut-value">{tokenNumber(total)}</text>
       </svg>
       <div className="usage-donut-legend">
         {items.map((item, index) => {
@@ -164,11 +195,11 @@ function StackedBars({ items }: { items: UsageByModel[] }) {
                   key={part.label}
                   className="usage-stack-seg"
                   style={{ width: (part.value / total) * 100 + "%", background: color, opacity: part.opacity }}
-                  title={`${part.label} ${integer(part.value)}`}
+                  title={`${part.label} ${tokenText(part.value)}`}
                 />
               ))}
             </span>
-            <span className="usage-stack-total">{compact(item.totalTokens)}</span>
+            <span className="usage-stack-total" title={integer(item.totalTokens) + " Token"}>{tokenText(item.totalTokens)}</span>
           </div>
         );
       })}
@@ -184,10 +215,10 @@ function EntryRow({ item }: { item: UsageEntry }) {
         <span className="usage-entry-time">{dateTime(item.at)}</span>
       </div>
       <div className="usage-entry-meta">
-        <span>输入 {integer(item.inputTokens)}</span>
-        <span>输出 {integer(item.outputTokens)}</span>
-        <span>缓存 {integer(item.cacheRead + item.cacheWrite)}</span>
-        <span>合计 {integer(item.totalTokens)}</span>
+        <span title={integer(item.inputTokens) + " Token"}>输入 {tokenText(item.inputTokens)}</span>
+        <span title={integer(item.outputTokens) + " Token"}>输出 {tokenText(item.outputTokens)}</span>
+        <span title={integer(item.cacheRead + item.cacheWrite) + " Token"}>缓存 {tokenText(item.cacheRead + item.cacheWrite)}</span>
+        <span title={integer(item.totalTokens) + " Token"}>合计 {tokenText(item.totalTokens)}</span>
       </div>
     </div>
   );
@@ -202,6 +233,8 @@ export function UsageView() {
   const [busy, setBusy] = useState(false);
   const [clearConfirmation, setClearConfirmation] = useState(false);
   const [byModelView, setByModelView] = useState<"list" | "chart">("chart");
+  const [pageIndex, setPageIndex] = useState(0);
+  const cursors = useRef<Array<number | undefined>>([undefined]);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -209,10 +242,12 @@ export function UsageView() {
     try {
       const [nextSummary, nextPage] = await Promise.all([
         api.usageSummary(),
-        api.usagePage({ limit: 50 }),
+        api.usagePage({ limit: PAGE_SIZE }),
       ]);
       setSummary(nextSummary);
       setPage(nextPage);
+      setPageIndex(0);
+      cursors.current = [undefined];
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -222,16 +257,18 @@ export function UsageView() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const loadMore = async () => {
-    if (!page?.next || busy) return;
+  const loadPage = async (index: number, before: number | undefined) => {
+    if (!page || busy || index < 0) return;
     setBusy(true);
+    setError("");
     try {
-      const next = await api.usagePage({ before: page.next, limit: 50 });
-      setPage(current => current ? {
-        items: [...current.items, ...next.items],
-        next: next.next,
-        total: current.total,
-      } : next);
+      const next = await api.usagePage({
+        limit: PAGE_SIZE,
+        ...(before === undefined ? {} : { before }),
+      });
+      cursors.current[index] = before;
+      setPage(next);
+      setPageIndex(index);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -273,6 +310,7 @@ export function UsageView() {
   if (!summary || !page) {
     return <p className="memory-empty">正在读取用量…</p>;
   }
+  const totalPages = Math.max(1, Math.ceil(page.total / PAGE_SIZE));
 
   return (
     <>
@@ -331,30 +369,34 @@ export function UsageView() {
         {page.items.length ? (
           <>
             {page.items.map(item => <EntryRow key={item.seq} item={item} />)}
-            {page.next !== null && (
-              <button type="button" className="settings-action-btn usage-load-more" onClick={() => void loadMore()} disabled={busy}>加载更多</button>
-            )}
+            <div className="usage-pagination" aria-label="消费明细分页">
+              <span className="usage-page-info">第 {pageIndex + 1} / {totalPages} 页</span>
+              <button type="button" className="settings-action-btn"
+                onClick={() => void loadPage(pageIndex - 1, cursors.current[pageIndex - 1])}
+                disabled={busy || pageIndex === 0}>上一页</button>
+              <button type="button" className="settings-action-btn"
+                onClick={() => { if (page.next !== null) void loadPage(pageIndex + 1, page.next); }}
+                disabled={busy || page.next === null || pageIndex + 1 >= totalPages}>下一页</button>
+            </div>
           </>
         ) : <EmptyState>暂无明细。每次模型调用会产生一条用量记录。</EmptyState>}
       </SettingsSection>
 
-      <SettingsSection title="数据管理" description="用量记录保存在本地数据库中，导出为 JSONL 文件">
+      <SettingsSection title="数据管理">
         <SettingsRow
           title="清空用量记录"
-          description="仅清空当前账号可见的用量记录"
           control={
-            clearConfirmation ? (
-              <div className="memory-confirm usage-clear-confirm">
-                <span>清空当前账号可见的全部用量记录？</span>
-                <button type="button" className="quiet" disabled={busy} onClick={() => setClearConfirmation(false)}>取消</button>
-                <button type="button" className="quiet memory-danger" disabled={busy} onClick={() => void clearAll()}>确认清空</button>
-              </div>
-            ) : (
-              <button type="button" className="settings-action-btn danger" onClick={() => setClearConfirmation(true)} disabled={busy}>清空</button>
-            )
+            <button type="button" className="settings-action-btn danger" onClick={() => setClearConfirmation(true)} disabled={busy}>清空</button>
           }
         />
       </SettingsSection>
+      {clearConfirmation && <ConfirmDialog
+        title="清空用量记录？"
+        description="将清空当前账号可见的全部用量记录，清空后无法恢复。"
+        busy={busy}
+        onCancel={() => setClearConfirmation(false)}
+        onConfirm={() => void clearAll()}
+      />}
     </>
   );
 }

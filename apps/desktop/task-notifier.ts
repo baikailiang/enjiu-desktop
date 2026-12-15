@@ -88,6 +88,10 @@ export function createTaskNotifier(options: {
     );
   }
 
+  function readRun(run: string) {
+    if (unread.delete(run)) updateBadge();
+  }
+
   function notify(task: FinishedTask) {
     if (task.status !== "completed" || inactive()) return;
     if (!taskVisible(task)) {
@@ -230,5 +234,5 @@ export function createTaskNotifier(options: {
     if (win && !win.isDestroyed()) setBadge(win, 0);
   }
 
-  return { notify, notifyPending, setActiveSession, onFocus, updateBadge, dispose };
+  return { notify, notifyPending, setActiveSession, onFocus, updateBadge, readRun, dispose };
 }

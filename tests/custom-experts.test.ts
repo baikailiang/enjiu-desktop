@@ -66,6 +66,31 @@ test("草稿可保存、启用、重复启用不产生新版本", async () => {
   assert.equal(service.listDrafts().length, 0);
 });
 
+test("增删 Word 模板保留宿主和创建会话，缺少指定模板时必须明确选择默认排版", async () => {
+  const { root, service, draft } = await setup();
+  const name = "验收报告模板.docx";
+  const path = join(root, name);
+  await writeFile(path, await wordReport("验收模板\n{{content}}"));
+  service.bindSession(draft.id, "builder-template");
+  service.bindHostSession(draft.id, "host-template");
+  const required = service.saveDraft(draft.id, draft.revision, { wordTemplate: name });
+  assert.throws(() => service.enableDraft(draft.id, required.revision), /请添加 Word 报告模板/);
+
+  const added = service.addResource(draft.id, path);
+  assert.equal(added.hostSessionId, "host-template");
+  assert.equal(added.sessionId, "builder-template");
+  assert.equal(added.wordTemplate, name);
+  service.validateForEnable(added);
+  const removed = service.removeResource(draft.id, name);
+  assert.equal(service.hostDraft("host-template")?.revision, removed.revision);
+  assert.equal(removed.sessionId, "builder-template");
+  assert.throws(() => service.enableDraft(draft.id, removed.revision), /请添加 Word 报告模板/);
+
+  const defaultLayout = service.saveDraft(draft.id, removed.revision, { wordTemplate: null });
+  const enabled = service.enableDraft(draft.id, defaultLayout.revision);
+  assert.equal(service.versionManifest(draft.id, enabled.version).wordTemplate, null);
+});
+
 test("放弃创建清除工作目录，过期请求不能删除已更新的创建进度", async () => {
   const { service, draft, root } = await setup();
   const resource = join(root, "sample.txt");
@@ -312,4 +337,26 @@ test("宿主会话记录创建子会话、草稿链接并在空会话时清理",
   assert.equal(store.sessionTitle(host), "");
   assert.notEqual(store.sessionTitle(child), "");
   store.db.close();
+});
+
+test("指令引用随包技能动作但没有可执行动作时拒绝启用与试运行", async () => {
+  const { service, draft } = await setup();
+  const next = service.saveDraft(draft.id, draft.revision, {
+    name: "交期验收",
+    description: "核对报价交期",
+    instructions: "先 load_skill 加载随包技能，再 run_skill_action 执行判定。",
+  });
+  assert.throws(() => service.validateForEnable(next), /没有保存任何脚本动作/);
+  assert.throws(() => service.validateSkillScripts(next), /没有保存任何脚本动作/);
+  const withAction = service.saveDraft(draft.id, next.revision, {
+    skills: [{
+      id: "quote-check", name: "交期判定", version: "1", instructions: "按 30 天判定。", tools: [],
+      actions: [{
+        id: "classify-delivery", description: "判定交期", language: "javascript",
+        input: "记录", output: "结果", script: "function run() { return {}; }",
+        cases: [{ input: {}, expected: {} }],
+      }],
+    }],
+  });
+  assert.doesNotThrow(() => service.validateSkillScripts(withAction));
 });

@@ -883,10 +883,12 @@ span.cap-done {
     width: 100%;
   }
   .search-box {
-    flex: 1;
+    flex: 1 1 180px;
+    min-width: 0;
   }
   .search-box input {
     width: 100%;
+    min-width: 0;
   }
   .cap-list {
     grid-template-columns: 1fr;

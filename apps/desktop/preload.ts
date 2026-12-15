@@ -154,7 +154,7 @@ const api: Api = {
   dictationTranscribe: request => ipcRenderer.invoke("dictation:transcribe", request),
   dictationCancel: id => ipcRenderer.invoke("dictation:cancel", id),
   start: (v) => ipcRenderer.invoke("start", v),
-  requestFullAccess: (session) => ipcRenderer.invoke("requestFullAccess", session),
+  requestFullAccess: (session, purpose) => ipcRenderer.invoke("requestFullAccess", session, purpose),
   revokeFullAccess: (token) => ipcRenderer.invoke("revokeFullAccess", token),
   fileProtectionList: query => ipcRenderer.invoke("fileProtection:list", query),
   restoreProtectedFile: id => ipcRenderer.invoke("fileProtection:restore", id),
@@ -171,6 +171,8 @@ const api: Api = {
   setTaskConcurrency: (value) => ipcRenderer.invoke("setTaskConcurrency", value),
   cancel: (id) => ipcRenderer.invoke("cancel", id),
   answer: (r, id, v) => ipcRenderer.invoke("answer", r, id, v),
+  answerTrialFiles: (run, id, note) => ipcRenderer.invoke("answerTrialFiles", run, id, note),
+  retryTrial: (run, supplement, pickWorkspace) => ipcRenderer.invoke("retryTrial", run, supplement, pickWorkspace),
   resumePending: (id, supplement) => ipcRenderer.invoke("resumePending", id, supplement),
   retryBatchApproval: (id) => ipcRenderer.invoke("retryBatchApproval", id),
   revealWebPrompt: () => ipcRenderer.invoke("revealWebPrompt"),
@@ -233,13 +235,24 @@ const api: Api = {
   saveScheduleTemplate: (id) => ipcRenderer.invoke("saveScheduleTemplate", id),
   exportScheduleLog: (query) => ipcRenderer.invoke("exportScheduleLog", query),
   connectorAccount: () => ipcRenderer.invoke("connectorAccount"),
-  connectorLogin: (endpoint, user, password) => ipcRenderer.invoke("connectorLogin", endpoint, user, password),
-  connectorLogout: () => ipcRenderer.invoke("connectorLogout"),
+  desktopAuthState: () => ipcRenderer.invoke("auth:state"),
+  desktopAuthStart: () => ipcRenderer.invoke("auth:start"),
+  desktopAuthCancel: () => ipcRenderer.invoke("auth:cancel"),
+  desktopAuthRestore: () => ipcRenderer.invoke("auth:restore"),
+  desktopAuthLogout: () => ipcRenderer.invoke("auth:logout"),
+  onDesktopAuthChanged: (fn) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof fn>[0]) => fn(state);
+    ipcRenderer.on("auth:changed", listener);
+    return () => ipcRenderer.removeListener("auth:changed", listener);
+  },
   connectorPlugins: () => ipcRenderer.invoke("connectorPlugins"),
   connectorMarket: (params) => ipcRenderer.invoke("connectorMarket", params),
   connectorMarketDetail: (slug) => ipcRenderer.invoke("connectorMarketDetail", slug),
   connectorMarketConfig: () => ipcRenderer.invoke("connectorMarketConfig"),
   connectorMarketInstall: (slug, version) => ipcRenderer.invoke("connectorMarketInstall", slug, version),
+  checkLocalConnector: (input, apiKey) => ipcRenderer.invoke("checkLocalConnector", input, apiKey),
+  saveLocalConnector: (checkId, allowedTools) => ipcRenderer.invoke("saveLocalConnector", checkId, allowedTools),
+  discardLocalConnectorCheck: (checkId) => ipcRenderer.invoke("discardLocalConnectorCheck", checkId),
   connectorMarketUninstall: (slug) => ipcRenderer.invoke("connectorMarketUninstall", slug),
   connectorMarketEnable: (slug, enabled) => ipcRenderer.invoke("connectorMarketEnable", slug, enabled),
   connectorOAuthStart: (slug) => ipcRenderer.invoke("connectorOAuthStart", slug),
@@ -307,6 +320,7 @@ const api: Api = {
   setStartup: (enabled: boolean) => ipcRenderer.invoke("startup:set", enabled),
   setActiveSession: (session) => ipcRenderer.invoke("setActiveSession", session),
   markRead: (session, run) => ipcRenderer.invoke("markRead", session, run),
+  copyText: (value) => ipcRenderer.invoke("copyText", value),
   onOpenSchedules: (fn) => {
     const listener = () => fn();
     ipcRenderer.on("open-schedules", listener);

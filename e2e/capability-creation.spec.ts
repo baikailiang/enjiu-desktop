@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 
 test("带引号的专家和技能创建请求进入对应的草稿流程", async () => {
   const profile = await mkdtemp(join(tmpdir(), "steplume-capability-creation-"));

@@ -12,7 +12,9 @@ import {
   shell,
   systemPreferences,
 } from "electron";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { localPathInputs } from "../../packages/contracts/local-path-input";
+import { resolveLocalSources } from "../../packages/agent-engine/local-sources";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -34,6 +36,7 @@ import { lstat, mkdir, open, readFile, realpath, rm, stat, unlink, writeFile } f
 import { createAgentEngine, type Engine, type ScheduledExecution, type TaskNetworkApproval } from "../../packages/agent-engine";
 import { openMaterial } from "../../packages/agent-engine/files";
 import { searchFiles } from "../../packages/agent-engine/materials";
+import { wordTemplateText } from "../../packages/agent-engine/office";
 import { localImageRequest } from "../../packages/agent-engine/file-conversion";
 import { scheduleConversationSummary, workMatch, type WorkHit, type WorkToolServices } from "../../packages/agent-engine/work-tools";
 import { redactSecurityText } from "../../packages/agent-engine/security-policy";
@@ -51,6 +54,7 @@ import { createCollabClient } from "./collab-client";
 import { createCollabFileActions } from "./collab-files-main";
 import { sharedTeamResult } from "../../packages/contracts/team";
 import { createConnectorInstaller } from "./connector-installer";
+import { createLocalConnectors } from "./local-connectors";
 import { createConnectorMarketService } from "./connector-market-service";
 import { createConnectorRuntime, type PreparedConnectorRun } from "./connector-runtime";
 import { createConnectorVault } from "./connector-vault";
@@ -69,7 +73,7 @@ import type {
   UiSelection,
   UpdateMode,
 } from "../../packages/contracts";
-import { defaultTaskConcurrency, isApprovalMode } from "../../packages/contracts";
+import { defaultTaskConcurrency, isApprovalMode, isPendingTask } from "../../packages/contracts";
 import {
   defaultProvider,
   modelProviders,
@@ -122,6 +126,7 @@ import { skillActionsFile, writeSkillActions } from "../../packages/skills/actio
 import * as tar from "tar";
 import { builderId, builderSpec } from "../../packages/custom-experts/builder";
 import brand from "../../brand.config.json";
+import { createDesktopAuth, desktopLoginConfig, readLoginCallback, type DesktopCredentials } from "./desktop-auth";
 const appId = brand.appId;
 let pendingShareCode = "";
 function shareCodeFromArgs(argv: string[]) {
@@ -136,6 +141,15 @@ function shareCodeFromArgs(argv: string[]) {
   return "";
 }
 pendingShareCode = shareCodeFromArgs(process.argv);
+let pendingDesktopLogin = process.argv.map(value => readLoginCallback(value, brand.protocol)).find(Boolean);
+let acceptDesktopLogin: ((callback: NonNullable<typeof pendingDesktopLogin>) => void) | undefined;
+function receiveDesktopLogin(argv: string[]) {
+  const callback = argv.map(value => readLoginCallback(value, brand.protocol)).find(Boolean);
+  if (!callback) return false;
+  if (acceptDesktopLogin) acceptDesktopLogin(callback);
+  else pendingDesktopLogin = callback;
+  return true;
+}
 if (process.defaultApp)
   app.setAsDefaultProtocolClient(brand.protocol, process.execPath, [app.getAppPath()]);
 else
@@ -157,29 +171,78 @@ let win: BrowserWindow,
 app.setAppUserModelId(appId);
 function repairDevTaskbarIcon() {
   if (process.platform !== "win32" || app.isPackaged) return;
-  const file = join(
-      app.getPath("appData"),
-      "Microsoft",
-      "Windows",
-      "Start Menu",
-      "Programs",
-      "Electron.lnk",
-    ),
-    icon = join(dir, "brand.ico");
+  const programs = join(
+    app.getPath("appData"),
+    "Microsoft",
+    "Windows",
+    "Start Menu",
+    "Programs",
+  );
+  const icon = join(dir, "brand.ico");
+  const canonical = join(programs, brand.appName + ".lnk");
   try {
-    if (!existsSync(file) || !existsSync(icon)) return;
-    const link = shell.readShortcutLink(file);
-    if (link.target.toLowerCase() !== process.execPath.toLowerCase()) return;
-    if (link.appUserModelId !== appId) return;
-    if ((link.icon || "").toLowerCase() === icon.toLowerCase()) return;
-    shell.writeShortcutLink(file, "update", {
+    if (!existsSync(programs) || !existsSync(icon)) return;
+    // 按当前 AUMID 查找指向同一开发可执行文件的快捷方式；旧 AUMID（如 cn.enjiu.workbench 的 Electron.lnk）忽略不动。
+    const current = readdirSync(programs)
+      .filter((name) => name.toLowerCase().endsWith(".lnk"))
+      .flatMap((name) => {
+        const file = join(programs, name);
+        try {
+          const link = shell.readShortcutLink(file);
+          if (link.target.toLowerCase() !== process.execPath.toLowerCase()) return [];
+          if (link.appUserModelId !== appId) return [];
+          return [{ file, link, time: lstatSync(file).mtimeMs }];
+        } catch {
+          return [];
+        }
+      })
+      .sort((left, right) => right.time - left.time);
+    const args = `"${app.getAppPath()}"`;
+    const fallbackClsid = current.find((item) => item.link.toastActivatorClsid)?.link.toastActivatorClsid ?? "";
+    const existing = current.find((item) => item.file.toLowerCase() === canonical.toLowerCase());
+    if (!existing && !current.length) {
+      shell.writeShortcutLink(canonical, "create", {
+        target: process.execPath,
+        args,
+        cwd: app.getAppPath(),
+        description: brand.productName,
+        icon,
+        iconIndex: 0,
+        appUserModelId: appId,
+        ...(fallbackClsid ? { toastActivatorClsid: fallbackClsid } : {}),
+      });
+      return;
+    }
+    // 同名不同版本的旧快捷方式（如 Enlane Desktop.lnk）会干扰系统解析通知应用名，只保留标准名称。
+    const base = existing ?? current[0];
+    if (base.file.toLowerCase() !== canonical.toLowerCase()) renameSync(base.file, canonical);
+    for (const item of current) {
+      if (item.file.toLowerCase() !== canonical.toLowerCase()) rmSync(item.file, { force: true });
+    }
+    const link = base.link;
+    const clsid = link.toastActivatorClsid || fallbackClsid;
+    if (
+      link.description === brand.productName &&
+      link.args === args &&
+      link.cwd === app.getAppPath() &&
+      (link.icon || "").toLowerCase() === icon.toLowerCase() &&
+      link.appUserModelId === appId &&
+      (!clsid || link.toastActivatorClsid === clsid)
+    )
+      return;
+    shell.writeShortcutLink(canonical, "update", {
       ...link,
+      target: process.execPath,
+      args,
+      cwd: app.getAppPath(),
       description: brand.productName,
       icon,
       iconIndex: 0,
+      appUserModelId: appId,
+      ...(clsid ? { toastActivatorClsid: clsid } : {}),
     });
   } catch {
-    // 开发态任务栏图标修复失败不影响启动
+    // 开发态快捷方式修复失败不影响启动
   }
 }
 app.on("before-quit", () => {
@@ -188,6 +251,7 @@ app.on("before-quit", () => {
 });
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  if (receiveDesktopLogin([url])) return;
   const code = shareCodeFromArgs([url]);
   if (!code) return;
   pendingShareCode = code;
@@ -196,6 +260,7 @@ app.on("open-url", (event, url) => {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", (_event, argv) => {
+    receiveDesktopLogin(argv);
     const code = shareCodeFromArgs(argv);
     if (code) {
       pendingShareCode = code;
@@ -272,29 +337,51 @@ else {
               JSON.parse(safeStorage.decryptString(readFileSync(config))),
             )
           : normalizeSettings(null);
-      const accountFile = join(data, "connector-account.enc");
-      const connectorService = createConnectorService(
-        () => {
-          try {
-            return JSON.parse(safeStorage.decryptString(readFileSync(accountFile)));
-          } catch {
-            return null;
+      function encryptedLoginStorage<T>(name: string) {
+        const file = join(data, name);
+        return {
+          read(): T | null {
+            try { return JSON.parse(safeStorage.decryptString(readFileSync(file))); }
+            catch { return null; }
+          },
+          write(value: T | null) {
+            if (value === null) { rmSync(file, { force: true }); return; }
+            if (!safeStorage.isEncryptionAvailable()) throw Error("系统凭据加密不可用，请检查系统设置");
+            writeFileSync(file + ".tmp", safeStorage.encryptString(JSON.stringify(value)));
+            renameSync(file + ".tmp", file);
+          },
+        };
+      }
+      const desktopAuth = createDesktopAuth({
+        config: desktopLoginConfig(!app.isPackaged),
+        credentials: encryptedLoginStorage<DesktopCredentials>("connector-account.enc"),
+        pending: encryptedLoginStorage("desktop-login-pending.enc"),
+        open: url => shell.openExternal(url),
+        changed: state => { if (win && !win.isDestroyed()) win.webContents.send("auth:changed", state); },
+        accountChanged: (previous, next) => {
+          if (quitting || exiting || win.isDestroyed()) return;
+          if (previous) {
+            for (const { id } of pendingAccountRuns())
+              void engine.cancel(id).catch(() => undefined);
+          }
+          clearAccountContext();
+          if (next) {
+            // 升级后首次校验通过的账号承接旧版未标注归属的会话和计划。
+            const db = engine.store.db;
+            engine.store.tx(() => {
+              db.prepare("INSERT OR IGNORE INTO connector_session_owners(session,owner) SELECT id,? FROM sessions").run(next.owner);
+              db.prepare("UPDATE schedule_plans SET owner=? WHERE owner=''").run(next.owner);
+              db.prepare("UPDATE schedule_templates SET owner=? WHERE owner=''").run(next.owner);
+              db.prepare("UPDATE schedule_conversation_drafts SET owner=? WHERE owner=''").run(next.owner);
+              db.prepare("INSERT OR IGNORE INTO schedule_defaults(owner,body) SELECT ?,body FROM schedule_defaults WHERE owner=''").run(next.owner);
+              db.prepare("DELETE FROM schedule_defaults WHERE owner=''").run();
+            });
+            requestScheduleTick();
+            engine.warmRuntime();
           }
         },
-        (account) => {
-          if (account === null) {
-            try {
-              rmSync(accountFile, { force: true });
-            } catch {
-              throw Error("无法删除本地登录凭据，请重试退出账号");
-            }
-            return;
-          }
-          if (!safeStorage.isEncryptionAvailable()) throw Error("Windows 凭据加密不可用");
-          writeFileSync(accountFile + ".tmp", safeStorage.encryptString(JSON.stringify(account)));
-          renameSync(accountFile + ".tmp", accountFile);
-        },
-      );
+      });
+      const connectorService = createConnectorService(desktopAuth.current);
       let notification: NodeJS.Timeout | undefined;
       repairDevTaskbarIcon();
       win = new BrowserWindow({
@@ -331,6 +418,17 @@ else {
           relaunchDisplayName: brand.productName,
         });
       }
+      // 启动屏在页面加载期就要能同步窗口按钮颜色，处理器需在 loadFile 之前注册。
+      // 窗口控制按钮（最小化/最大化/关闭）由系统绘制，颜色需随应用深浅色同步更新
+      handle("window:theme", (theme: string) => {
+        const dark = theme === "dark";
+        win.setTitleBarOverlay({
+          color: dark ? "#1e1f23" : "#ffffff",
+          symbolColor: dark ? "#e6e7e9" : "#1f2124",
+          height: 48,
+        });
+        win.setBackgroundColor(dark ? "#16171a" : "#ffffff");
+      });
       // 网页人工操作窗口在引擎之后创建；通知点击时通过这个引用把它恢复到前台。
       let revealWebPrompt = () => false;
       notifier = createTaskNotifier({
@@ -357,6 +455,20 @@ else {
       win.on("focus", () => notifier?.onFocus());
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
+      win.webContents.on("context-menu", (_event, params) => {
+        const { isEditable, selectionText, editFlags } = params;
+        if (!isEditable && (!selectionText || !editFlags.canCopy)) return;
+
+        const copy: Electron.MenuItemConstructorOptions = {
+          label: "复制", role: "copy", enabled: editFlags.canCopy,
+        };
+        const menu = Menu.buildFromTemplate(isEditable ? [
+          { label: "剪切", role: "cut", enabled: editFlags.canCut },
+          copy,
+          { label: "粘贴", role: "paste", enabled: editFlags.canPaste },
+        ] : [copy]);
+        menu.popup({ window: win, x: params.x, y: params.y, sourceType: params.menuSourceType });
+      });
       // 语音输入是唯一放行的权限：只有用户在输入框点了麦克风后的短时间内，
       // 受信任的主窗口才能申请音频；其它权限请求仍一律拒绝。
       let dictationArmedAt = 0;
@@ -417,7 +529,7 @@ else {
         request: connectorService.authenticatedJson,
         binary: connectorService.authenticatedBinary,
       });
-      const connectorInstaller = createConnectorInstaller(join(data, "connectors"));
+      const connectorInstaller = createConnectorInstaller(join(data, "connectors"), { currentOwner: connectorService.owner });
       const connectorMarketService = createConnectorMarketService({
         request: connectorService.authenticatedJson,
         binary: connectorService.authenticatedBinary,
@@ -440,6 +552,12 @@ else {
         vault: connectorVault,
         siteAllowed: host => !engine?.security.hostBlocked(host),
         cacheOwner: () => connectorService.owner() ?? "",
+      });
+      const localConnectors = createLocalConnectors({
+        installer: connectorInstaller,
+        owner: connectorService.owner,
+        vault: connectorVault,
+        siteAllowed: host => !engine?.security.hostBlocked(host),
       });
       const gateSnapshots = new Map<string, MarketGate>();
       const gateFile = join(data, "plugins", "expert-market-gates.json");
@@ -539,7 +657,7 @@ else {
         plugin: join(dir, "tools.mjs"),
         settings,
         concurrency: () => taskConcurrency,
-        canDispatch: () => !update?.blocked && !quitting && !exiting,
+        canDispatch: () => Boolean(desktopAuth.current()) && !update?.blocked && !quitting && !exiting,
         legacyConnectors: false,
         web: {
           cli: join(dir, "..", "node_modules", "@playwright", "mcp", "cli.js"),
@@ -591,12 +709,30 @@ else {
         },
         finished: (task) => {
           requestScheduleTick();
-          if (!schedules?.isScheduled(task.id) && !engine.store.sessionExecution(task.session)?.teamThread) notifier?.notify(task);
+          if (schedules?.isScheduled(task.id) || engine.store.sessionExecution(task.session)?.teamThread) return;
+          notifier?.notify({ ...task, session: notificationSession(task.id, task.session) });
         },
         // 新登记的待处理事项：窗口失焦、最小化或隐藏时由通知器发系统通知。
         onPending: (item) => notifier?.notifyPending(item),
         pendingChanged: () => notifier?.updateBadge(),
       });
+      /** 通知器按渲染进程实际展示线程的会话计数：创建/试运行子会话归到宿主会话。 */
+      function notificationSession(run: string, session: string) {
+        const row = engine.store.db.prepare("SELECT draftId FROM runs WHERE id=?").get(run) as
+          | { draftId?: string | null }
+          | undefined;
+        const draftId = row?.draftId ? String(row.draftId) : "";
+        if (draftId) {
+          try {
+            const host = draftsFor(draftId).getDraft(draftId).hostSessionId;
+            if (host) return host;
+          } catch {}
+        }
+        const host = engine.store.db
+          .prepare("SELECT hostSessionId FROM sessions WHERE id=?")
+          .get(session) as { hostSessionId?: string | null } | undefined;
+        return host?.hostSessionId ? String(host.hostSessionId) : session;
+      }
       const capabilities = createCapabilityState(
         join(data, "capabilities.json"),
         settings,
@@ -654,23 +790,21 @@ else {
             event.senderFrame.url !== pathToFileURL(page).href
           )
             throw Error("窗口未授权");
+          if (!["window:theme", "startup:wait", "auth:state", "auth:start", "auth:cancel", "auth:restore", "auth:logout"].includes(name))
+            requireDesktopAccount();
           return fn(...(args as T));
         });
       }
       handle("agents", () => []);
-      // 窗口控制按钮（最小化/最大化/关闭）由系统绘制，颜色需随应用深浅色同步更新
-      handle("window:theme", (theme: string) => {
-        const dark = theme === "dark";
-        win.setTitleBarOverlay({
-          color: dark ? "#1e1f23" : "#ffffff",
-          symbolColor: dark ? "#e6e7e9" : "#1f2124",
-          height: 48,
-        });
-        win.setBackgroundColor(dark ? "#16171a" : "#ffffff");
-      });
+      function requireDesktopAccount() {
+        const account = desktopAuth.current();
+        if (!account) throw Error("请先登录 Steplume 桌面端");
+        return account;
+      }
       function mayReadSession(id: string) {
         const owner = engine.store.connectorOwner(id);
-        return !owner || owner === connectorService.owner();
+        const currentOwner = connectorService.owner();
+        return Boolean(currentOwner && owner === currentOwner);
       }
       handle("fileProtection:list", (query = "") => {
         if (typeof query !== "string") throw Error("搜索条件无效");
@@ -791,15 +925,22 @@ else {
             ? engine.liveAnswer(run.id) : undefined;
           return liveText ? { ...run, liveText } : run;
         });
+        // 宿主线程包含创建子会话；草稿放弃后仍按会话关系返回这些 run 的事件。
+        const childSessions = new Set(cursor
+          ? sessions.filter((item) => item.hostSessionId === cursor.session).map((item) => item.id)
+          : []);
         const visible = cursor
-          ? runs.filter((run) => run.session === cursor.session || fromDraft(run))
+          ? runs.filter((run) => run.session === cursor.session || childSessions.has(run.session) || fromDraft(run))
           : runs;
-        const artifactStates = Object.fromEntries(engine.store.db.prepare(`SELECT a.id,a.run,a.format,f.state,f.message,f.name,e.detail
+        const artifactStates = Object.fromEntries(engine.store.db.prepare(`SELECT a.id,a.run,a.format,f.state,f.message,f.name,e.detail,r.trial
            FROM artifacts a LEFT JOIN artifact_files f ON f.id=a.id
+           JOIN runs r ON r.id=a.run
            LEFT JOIN events e ON e.run=a.run AND e.ref=a.id AND e.type='artifact.created'
            WHERE a.run IN (SELECT value FROM json_each(?))`)
           .all(JSON.stringify(visible.map(r=>r.id))).map(row=>[row.id,{
-             state: !schedules?.canExport(String(row.run)) ? "review" : row.state || "pending", message: String(row.message || ""),
+             // 没有落盘记录时区分试运行预览和历史遗留的未保存产物，只有真实记录 pending 才表示正在保存。
+             state: !schedules?.canExport(String(row.run)) ? "review"
+               : row.state || (row.trial ? "trial" : "unsaved"), message: String(row.message || ""),
              name: row.state === "saved" && row.name ? String(row.name) : undefined,
               title: projects.artifactPresentation(String(row.id), { format: String(row.format), detail: String(row.detail || "") }).title,
           }]));
@@ -1002,30 +1143,32 @@ else {
         dictationArmedAt = 0;
       });
       handle("connectorAccount", () => connectorService.account());
-      handle("connectorLogin", async (endpoint: string, user: string, password: string) => {
-        if (engine.activeRuns.length) throw Error("请等待任务结束后切换账号");
-        await connectorService.login(endpoint, user, password);
+      function pendingAccountRuns() {
+        return engine.store.db.prepare(`SELECT id FROM runs
+          WHERE status IN ('queued','preparing','running','waiting','cancelling')`).all() as Array<{ id: string }>;
+      }
+      function clearAccountContext() {
         dictation.cancelAll();
         dictationArmedAt = 0;
         attachments.clearDraft();
-        engine.clearSessionApprovals();
+        fullAccessGrant = undefined;
+        materialGrants.clear();
+        engine.clearSessionApprovals(true);
         collab.disconnect();
         collabFiles.reset();
         clearLibraryTeams();
-      });
-      handle("connectorLogout", () => {
-        if (engine.activeRuns.length) throw Error("请等待任务结束后退出账号");
-        dictation.cancelAll();
-        dictationArmedAt = 0;
-        connectorService.logout();
-        attachments.clearDraft();
-        engine.clearSessionApprovals();
-        collab.disconnect();
-        collabFiles.reset();
-        clearLibraryTeams();
+      }
+      handle("auth:state", desktopAuth.state);
+      handle("auth:start", desktopAuth.start);
+      handle("auth:cancel", desktopAuth.cancel);
+      handle("auth:restore", desktopAuth.restore);
+      handle("auth:logout", () => {
+        if (pendingAccountRuns().length) throw Error("请等待任务结束或手动停止任务后再退出账号");
+        return desktopAuth.logout();
       });
       const connectorRows = () =>
         connectorInstaller.list().map((item) => ({
+          source: item.localOwner ? "local" as const : "market" as const,
           slug: item.slug,
           name: item.plugin.name,
           version: item.version,
@@ -1036,7 +1179,7 @@ else {
           category: item.plugin.category,
           authType: item.plugin.auth.type,
           mcpUrl: item.plugin.mcpUrl,
-          scheduledTools: item.plugin.allowedTools,
+          scheduledTools: item.localOwner ? undefined : item.plugin.allowedTools,
           status: (() => {
             try {
               return connectorRuntime.status(item.slug);
@@ -1046,6 +1189,12 @@ else {
           })(),
         }));
       handle("connectorPlugins", () => connectorRows());
+      handle("checkLocalConnector", localConnectors.check);
+      handle("saveLocalConnector", async (id: string, tools: string[]) => {
+        const slug = await localConnectors.save(id, tools);
+        return { slug, plugins: connectorRows() };
+      });
+      handle("discardLocalConnectorCheck", localConnectors.discard);
       handle("connectorMarket", (params?: Parameters<typeof connectorMarketService.list>[0]) =>
         connectorMarketService.list(params),
       );
@@ -1063,7 +1212,7 @@ else {
       handle("connectorMarketUninstall", async (slug: string) => {
         const owner = connectorService.owner();
         const removed = await connectorRuntime.uninstall(String(slug));
-        if (removed && owner && owner === connectorService.owner()) {
+        if (removed && !removed.localOwner && owner && owner === connectorService.owner()) {
           await connectorMarketService.report(removed.slug, { version: removed.version, deviceId, uninstall: true })
             .catch(() => undefined);
         }
@@ -1128,12 +1277,26 @@ else {
           typeof session === "string" ? session : "",
         ),
       );
+      handle("copyText", (value: unknown) => {
+        if (typeof value === "string" && value) clipboard.writeText(value);
+      });
       handle("markRead", (session: string, run: string) => {
         if (typeof session !== "string" || typeof run !== "string" || !session || !run) return;
         if (!mayReadSession(session)) throw Error("当前账号无权查看此任务");
-        const row = engine.store.db.prepare("SELECT session FROM runs WHERE id=?").get(run);
-        if (!row || String(row.session) !== session) return;
+        const row = engine.store.db.prepare("SELECT session FROM runs WHERE id=?").get(run) as
+          | { session?: string }
+          | undefined;
+        if (!row) return;
+        const runSession = String(row.session ?? "");
+        // 创建助手的 run 记在宿主会话的子会话里，阅读宿主线程时一并标记。
+        if (runSession !== session) {
+          const child = engine.store.db
+            .prepare("SELECT hostSessionId FROM sessions WHERE id=?")
+            .get(runSession) as { hostSessionId?: string | null } | undefined;
+          if (!child || String(child.hostSessionId ?? "") !== session) return;
+        }
         engine.store.markRead(run);
+        notifier?.readRun(run);
       });
       async function chooseFolder(title: string) {
         const result = await dialog.showOpenDialog(win,{title,properties:["openDirectory","createDirectory"]});
@@ -2205,6 +2368,7 @@ else {
             tags: manifest.category ? [manifest.category.slice(0, 24)] : [],
             quickPrompts: manifest.samples.slice(0, 10).map((sample) => sample.slice(0, 200)),
             defaultInitPrompt: manifest.input.slice(0, 2000),
+            wordTemplate: manifest.wordTemplate,
             agentName: "main",
             agents: ["main"],
             skills,
@@ -2401,6 +2565,7 @@ else {
           repeated: result.repeated,
         };
       });
+      const discardingDrafts = new Set<string>();
       async function startCreation(message: string, service: typeof experts, skill: boolean, hostSession?: string, origin?: string) {
         if (typeof message !== "string" || !message.trim()) throw Error("请输入创建需求");
         const existingHost = hostSession && mayReadSession(hostSession)
@@ -2412,7 +2577,7 @@ else {
         }
         const host = existingHost
           ? String(hostSession)
-          : engine.store.createSession(askWorkspace, skill ? "创建技能" : "创建专家");
+          : engine.store.createSession(askWorkspace, skill ? "创建技能" : "创建专家", "", requireDesktopAccount().owner);
         const draft = service.createDraft();
         try {
           service.bindHostSession(draft.id, host);
@@ -2438,7 +2603,10 @@ else {
         if (answer === "调整需求") return { runId: run.id, result: "请在当前会话继续发送调整后的需求。" };
         const selection = heuristicCapabilityIntent(answer);
         const kind = answer === "专家" ? "expert" : answer === "技能" ? "skill" : answer === "连接器" ? "connector" : selection.kind;
-        if (kind === "connector") return { runId: run.id, result: "本机连接器创建需要可用的 MCP 服务地址。请在「能力扩展 → 连接器」查看可安装的连接器。" };
+        if (kind === "connector") {
+          engine.store.emit(run.id, "connector.creation-requested", "");
+          return { runId: run.id, result: "请打开连接器草稿，核对 MCP 地址和认证方式。" };
+        }
         if (kind !== "expert" && kind !== "skill") throw Error("请明确填写要创建的类型，例如「创建专家」。");
         const skill = kind === "skill";
         const type = skill ? "技能" : "专家";
@@ -2467,7 +2635,7 @@ else {
           groupId: input.groupId, projectId: input.projectId, workspace, agentId, prompt: message, bases: [] }, {
           spec: { id: agentId, name: "通用任务", prompt: "", tools: [], limits: { timeoutSeconds: 900, maxToolCalls: 48 } },
           version: "", kind: "builtin",
-        }, { question: {
+        }, { connectorOwner: requireDesktopAccount().owner, question: {
           value: { question, options: ["创建专家", "创建技能", "创建连接器", "调整需求"] },
           answer: async (reply, run) => (await continueCapabilityCreation(message, reply, run)).result,
         } });
@@ -2501,9 +2669,10 @@ else {
             };
           } catch {}
         }
+        const connectorRequest = /连接器|\bMCP\b/i.test(input.message);
         return classifyCapabilityIntent({
-          message: input.message.trim(),
-          recent,
+          message: connectorRequest ? redactSecurityText(input.message.trim()) : input.message.trim(),
+          recent: connectorRequest ? recent.map(item => ({ ...item, text: redactSecurityText(item.text) })) : recent,
           draft,
           settings: settings(),
         });
@@ -2512,27 +2681,64 @@ else {
         if (!session || !mayReadSession(session)) return undefined;
         return draftsFor(id).sessionDraft(id, session);
       });
+      function readExpertDraft(id: string) {
+        const service = draftsFor(id);
+        const draft = service.getDraft(id);
+        if (draft.hostSessionId || !draft.sessionId || !mayReadSession(draft.sessionId)) return draft;
+        // 旧版本增删资源时可能漏写草稿状态里的宿主会话，按数据库中的双向关联恢复。
+        const parent = engine.store.db.prepare(`
+          SELECT host.id FROM sessions AS child JOIN sessions AS host ON host.id=child.hostSessionId
+          WHERE child.id=? AND child.agentId=? AND host.hostDraftId=?
+        `).get(draft.sessionId, builderId, id) as { id: string } | undefined;
+        if (!parent || !mayReadSession(parent.id)) return draft;
+        service.bindHostSession(id, parent.id);
+        return service.getDraft(id);
+      }
       handle("expertDraftForSession", (session: string) => {
         if (!session || !mayReadSession(session)) return undefined;
+        const linked = engine.store.db.prepare("SELECT hostDraftId FROM sessions WHERE id=?").get(session) as
+          { hostDraftId?: string } | undefined;
+        if (linked?.hostDraftId) {
+          try {
+            const draft = readExpertDraft(linked.hostDraftId);
+            if (draft.hostSessionId === session) return draft;
+          } catch { /* 旧会话可能仍指向已移除的草稿。 */ }
+        }
         return experts.hostDraft(session) ?? localSkills.hostDraft(session);
       });
-      handle("discardExpertCreation", (input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId">) => {
+      handle("discardExpertCreation", async (input: Pick<ExpertDraft, "id" | "revision" | "generation" | "sessionId"> & { keepHost?: boolean }) => {
         if (!input || !/^(?:custom|skill)-[a-f0-9]{8}$/.test(input.id) || !Number.isSafeInteger(input.revision))
           throw Error("创建记录无效");
-        if (engine.activeRuns.some(task => task.expert?.draftId === input.id)) throw Error("请等待本轮任务结束");
-        if (input.sessionId && !mayReadSession(input.sessionId)) throw Error("当前账号无权操作该会话");
         const service = draftsFor(input.id);
-        const draft = service.getDraft(input.id);
-        service.discardCreation(input);
-        if (draft.hostSessionId) {
-          engine.store.clearSessionDraft(draft.hostSessionId);
-          engine.store.dropEmptySession(draft.hostSessionId);
-        }
-        if (draft.sessionId) {
-          const turn = engine.store.db.prepare(
-            "SELECT id FROM runs WHERE session=? AND draftId=? AND trial=0 ORDER BY rowid DESC LIMIT 1",
-          ).get(draft.sessionId, draft.id) as { id: string } | undefined;
-          if (turn) engine.store.emit(turn.id, "expert.discarded", "已放弃本次创建。");
+        const draft = service.getOpenDraft(input.id);
+        if ([draft.sessionId, draft.hostSessionId].some(session => session && !mayReadSession(session)))
+          throw Error("当前账号无权操作该会话");
+        if (draft.enabledVersion && draft.enabledRevision === draft.revision) throw Error("该版本已启用");
+        if (draft.generation !== input.generation || draft.sessionId !== input.sessionId)
+          throw Error("创建进度已更新，请重新打开后操作");
+        if (discardingDrafts.has(draft.id)) throw Error("正在放弃本次创建");
+
+        discardingDrafts.add(draft.id);
+        try {
+          const runs = engine.store.db.prepare("SELECT id, status FROM runs WHERE draftId=?").all(draft.id) as
+            Array<{ id: string; status: string }>;
+          await Promise.all(runs.filter(run => isPendingTask(run.status)).map(run => engine.cancel(run.id)));
+          // 用户确认放弃的是整次创建。同一草稿在停止前可能又保存了一次进度。
+          const latest = service.getOpenDraft(draft.id);
+          service.discardCreation({ ...input, revision: latest.revision });
+          if (draft.hostSessionId) {
+            engine.store.clearSessionDraft(draft.hostSessionId);
+            // 从会话页放弃时保留宿主会话，让当前页面和已有对话继续展示。
+            if (!input.keepHost) engine.store.dropEmptySession(draft.hostSessionId);
+          }
+          if (draft.sessionId) {
+            const turn = engine.store.db.prepare(
+              "SELECT id FROM runs WHERE session=? AND draftId=? AND trial=0 ORDER BY rowid DESC LIMIT 1",
+            ).get(draft.sessionId, draft.id) as { id: string } | undefined;
+            if (turn) engine.store.emit(turn.id, "expert.discarded", "已放弃本次创建。");
+          }
+        } finally {
+          discardingDrafts.delete(draft.id);
         }
       });
       handle("createSkillDraft", () => localSkills.createDraft());
@@ -2579,7 +2785,7 @@ else {
             .map((plan) => plan.draft.name),
         };
       });
-      handle("expertDraft", (id: string) => draftsFor(String(id)).getDraft(String(id)));
+      handle("expertDraft", (id: string) => readExpertDraft(String(id)));
       handle("saveExpertDraft", (value: {
         id?: unknown;
         revision?: unknown;
@@ -2601,7 +2807,7 @@ else {
         );
       });
       handle("addExpertResource", async (id: string) => {
-        const draft = draftsFor(String(id)).getDraft(String(id));
+        const draft = readExpertDraft(String(id));
         const picked = await dialog.showOpenDialog(win, {
           title: "添加专家模板或样例",
           properties: ["openFile"],
@@ -2613,25 +2819,38 @@ else {
           ],
         });
         if (picked.canceled || !picked.filePaths[0]) return undefined;
-        return draftsFor(draft.id).addResource(draft.id, picked.filePaths[0]);
+        const file = picked.filePaths[0];
+        if (/\.docx$/i.test(file)) await wordTemplateText(file);
+        const service = draftsFor(draft.id);
+        if (service.getOpenDraft(draft.id).generation !== draft.generation)
+          throw Error("创建进度已更新，请重新选择文件");
+        return service.addResource(draft.id, file);
       });
-      handle("removeExpertResource", (id: string, name: string) =>
-        draftsFor(String(id)).removeResource(String(id), String(name)),
-      );
-      handle("enableExpert", (value: { id?: unknown; revision?: unknown }) => {
+      handle("removeExpertResource", (id: string, name: string) => {
+        const draft = readExpertDraft(String(id));
+        return draftsFor(draft.id).removeResource(draft.id, String(name));
+      });
+      handle("enableExpert", async (value: { id?: unknown; revision?: unknown }) => {
         if (
           !value ||
           typeof value.id !== "string" ||
           !Number.isSafeInteger(value.revision)
         )
           throw Error("启用参数无效");
+        if (discardingDrafts.has(value.id)) throw Error("正在放弃本次创建");
         const skill = isSkillId(value.id);
         const service = draftsFor(value.id);
-        const draft = service.getDraft(value.id);
+        const draft = readExpertDraft(value.id);
         if (skill && (draft.skillRefs?.length || draft.skills.length))
           throw Error("独立技能不能包含其他技能");
         for (const ref of draft.skillRefs ?? []) {
           if (!localSkills.isInstalled(ref.id)) throw Error("引用技能未安装：" + ref.id);
+        }
+        if (draft.wordTemplate && draft.revision === value.revision) {
+          service.validateForEnable(draft);
+          await wordTemplateText(service.resourceFile(draft.id, draft.wordTemplate).path, draft.wordTemplate);
+          if (discardingDrafts.has(draft.id)) throw Error("正在放弃本次创建");
+          if (service.getDraft(draft.id).generation !== draft.generation) throw Error("创建进度已更新，请重新打开后操作");
         }
         const result = service.enableDraft(value.id, Number(value.revision));
         if (skill) localSkills.setInstalled(value.id, true);
@@ -2713,22 +2932,26 @@ else {
         };
       }
 
-      let fullAccessGrant: { token: string; session?: string; owner?: string } | undefined;
-      handle("requestFullAccess", (session?: string) => {
+      let fullAccessGrant: { token: string; session?: string; owner?: string; purpose?: "local-read" } | undefined;
+      handle("requestFullAccess", (session?: string, purpose?: "local-read") => {
+        if (purpose !== undefined && purpose !== "local-read") throw Error("完全访问用途无效");
         if (fullAccessRestricted(engine.security.rules())) throw Error("设备规则已关闭完全访问");
         if (session !== undefined && (typeof session !== "string" || !session || !mayReadSession(session)))
           throw Error("当前账号无权打开此会话");
         const owner = connectorService.owner();
         const token = randomUUID();
-        fullAccessGrant = { token, session, owner };
+        fullAccessGrant = { token, session, owner, purpose };
         return token;
       });
       handle("revokeFullAccess", (token: string) => {
         if (fullAccessGrant?.token === token) fullAccessGrant = undefined;
       });
 
-      async function startTask(input: Start, scheduled?: ScheduledExecution, shared?: { thread: string; owner: string }, fullAccessToken?: string, recoverBatch?: string) {
-        if (!input || (input.approvalMode !== undefined && !isApprovalMode(input.approvalMode)))
+      async function startTask(input: Start, scheduled?: ScheduledExecution, shared?: { thread: string; owner: string },
+        fullAccessToken?: string, recoverBatch?: string, usePromptSources = false) {
+        const sessionOwner = requireDesktopAccount().owner;
+        if (!input || (input.approvalMode !== undefined && !isApprovalMode(input.approvalMode)) ||
+            (input.localReadApprovalMode !== undefined && !isApprovalMode(input.localReadApprovalMode)))
           throw Error("操作审批档位无效");
         // 只有普通聊天/任务和追问支持本轮附件；草稿试运行、团队与定时计划不接收
         if (scheduled || shared || input.builderDraftId || input.trialDraftId || input.trialSkillDraftId)
@@ -2797,7 +3020,7 @@ else {
           else if (!engine.store.group(input.groupId)) throw Error("目标分组已被删除，请重新选择分组");
         }
         input = {...input, projectId: engine.store.projectFor(input), fileRefs: undefined};
-        const hasFiles = Boolean(input.materialFiles?.length);
+        let hasFiles = Boolean(input.materialFiles?.length);
         const mediaFiles: MediaInput[] = [];
         if (!scheduled) {
           const processImageLocally = !shared && !input.trial && !input.builderDraftId && !input.trialDraftId && !input.trialSkillDraftId && localImageRequest(input.prompt);
@@ -2824,12 +3047,16 @@ else {
           throw Error("已安排更新，任务结束后将自动重启，暂不能开始新任务");
         const mode = input.mode === "ask" ? "ask" : "do";
         const approvalMode = input.approvalMode;
-        if (approvalMode && (mode !== "do" || scheduled || shared || input.execution === "team" || input.trial ||
-          input.builderDraftId || input.trialDraftId || input.trialSkillDraftId ||
-          (input.session && engine.store.sessionExecution(input.session)?.execution === "team")))
+        const restrictedRun = scheduled || shared || input.execution === "team" || input.trial ||
+          input.builderDraftId || input.trialDraftId || input.trialSkillDraftId || recoverBatch ||
+          (input.session && engine.store.sessionExecution(input.session)?.execution === "team");
+        const localReadApprovalMode = input.localReadApprovalMode;
+        if ((approvalMode && (mode !== "do" || restrictedRun)) ||
+            (localReadApprovalMode && (mode !== "ask" || restrictedRun || !usePromptSources)))
           throw Error("此任务类型使用独立的操作审批规则");
         if (shared && mediaFiles.length) throw Error("请在桌面任务中使用媒体附件");
-        const owner = shared?.owner ?? scheduled?.owner ?? referenceOwner ?? ((input.connectorSelections?.length || input.plazaRefs?.length || mediaFiles.length || attachmentRows.length) ? connectorService.owner() : undefined);
+        const owner = shared?.owner ?? scheduled?.owner ?? referenceOwner ?? sessionOwner;
+        if (owner !== sessionOwner || sessionOwner !== connectorService.owner()) throw Error("Steplume 账号已变化，请重新发起任务");
         if (mediaFiles.length && (!owner || owner !== connectorService.owner()))
           throw Error("请登录 Steplume 账号后使用图片、音频或视频附件");
         if ((input.connectorSelections?.length || input.plazaRefs?.length) && !owner)
@@ -2840,17 +3067,26 @@ else {
             version: selection?.version ?? connectorInstaller.get(selection?.slug)?.version,
           })) };
         let fullAccessConfirmed = false;
-        if (approvalMode === "full") {
+        if (approvalMode === "full" || localReadApprovalMode === "full") {
           if (typeof input.prompt !== "string" || !input.prompt.trim()) throw Error("请输入任务");
+          if (fullAccessRestricted(engine.security.rules())) throw Error("设备规则已关闭完全访问");
           if (!fullAccessGrant || fullAccessGrant.token !== fullAccessToken || fullAccessGrant.session !== input.session ||
-              fullAccessGrant.owner !== connectorService.owner())
+              fullAccessGrant.owner !== connectorService.owner() ||
+              fullAccessGrant.purpose !== (localReadApprovalMode === "full" ? "local-read" : undefined))
             throw Error("请重新选择「完全访问」并确认本轮授权");
           fullAccessGrant = undefined;
           fullAccessConfirmed = true;
         }
+        const localSources = usePromptSources && !restrictedRun && typeof input.prompt === "string"
+          ? (await resolveLocalSources(localPathInputs(input.prompt, process.platform === "win32"),
+              [data, app.isPackaged ? dirname(app.getPath("exe")) : app.getAppPath()]))
+            .filter(source => source.kind === "folder" || !input.materialFiles?.some(grant => !relative(grant.path, source.path)))
+          : undefined;
+        hasFiles ||= Boolean(localSources?.length);
         const projectFolders = input.projectId ? JSON.stringify(projects.materialFolders(input.projectId)) : undefined;
         const prepare = (check?: (signal: AbortSignal) => Promise<void> | void) => ({
           request, scheduled, connectorOwner: owner, teamThread: shared?.thread, fullAccessConfirmed,
+          localSources, localReadApprovalMode,
           taskReference: resolvedReference?.source,
           mediaPreparation: mediaFiles.length > 0,
           recoverBatch,
@@ -2930,6 +3166,8 @@ else {
           },
         });
 
+        const requestedDraft = input.builderDraftId ?? input.trialDraftId ?? input.trialSkillDraftId;
+        if (requestedDraft && discardingDrafts.has(requestedDraft)) throw Error("正在放弃本次创建");
         if (input.builderDraftId) {
           const service = draftsFor(String(input.builderDraftId));
           const draft = service.getOpenDraft(String(input.builderDraftId));
@@ -2977,6 +3215,7 @@ else {
           const draft = experts.getDraft(String(input.trialDraftId));
           if (!draft.instructions.trim())
             throw Error("请先填写工作指令再试运行");
+          experts.validateSkillScripts(draft);
           if (
             input.draftRevision !== undefined &&
             input.draftRevision !== draft.revision
@@ -3016,6 +3255,7 @@ else {
               skillDocs: resolved.skills,
               skillTools: resolved.skillTools,
               resources: draft.resources,
+              wordTemplate: draft.wordTemplate,
               resourceFile: (name) => experts.resourceFile(draft.id, name).path,
               draftId: draft.id,
               draftRevision: draft.revision,
@@ -3027,8 +3267,14 @@ else {
           );
         }
 
-        const requested = input.expertId ?? input.agentId;
-        const before = input.session ? engine.store.sessionExpertState({ ...input }) : undefined;
+        const skillTrial = input.trialSkillDraftId;
+        if (skillTrial) {
+          const draft = localSkills.getOpenDraft(skillTrial);
+          if ([draft.sessionId, draft.hostSessionId].some(session => session && !mayReadSession(session)))
+            throw Error("当前账号无权访问该草稿");
+        }
+        const requested = skillTrial ? undefined : input.expertId ?? input.agentId;
+        const before = !skillTrial && input.session ? engine.store.sessionExpertState({ ...input }) : undefined;
         if (before && requested && before.agentId !== requested &&
             (before.agentId === builderId || requested === builderId))
           throw Error("专家创建会话不能切换助手");
@@ -3050,9 +3296,9 @@ else {
                 expertId: undefined,
                 expertVersion: "",
                 expertKind: "builtin",
-                skills: input.skills,
-                connectors: input.connectors,
-                trial: false,
+                skills: skillTrial ? [] : input.skills,
+                connectors: skillTrial ? [] : input.connectors,
+                trial: Boolean(skillTrial),
                 mode,
                 workspace,
                 fileAccess:
@@ -3123,6 +3369,7 @@ else {
                   tools: item.tools,
                   limits: item.limits,
                   skillRefs: item.skillRefs,
+                  wordTemplate: item.wordTemplate,
                 },
               };
             })();
@@ -3172,6 +3419,7 @@ else {
           skillDocs: resolved.skills,
           skillTools: resolved.skillTools,
           resources: resolved.resources,
+          wordTemplate: resolved.manifest.wordTemplate,
           resourceFile: (name: string) =>
             market
               ? marketRegistry.resourceFile(market.id, name, version)
@@ -3239,7 +3487,7 @@ else {
       }
       handle("start", (input: Start) => startTask(input));
       handle("submitTask", async (input: Start, fullAccessToken?: string) => {
-        const runId = await startTask(input, undefined, undefined, fullAccessToken);
+        const runId = await startTask(input, undefined, undefined, fullAccessToken, undefined, true);
         const row = engine.store.db.prepare("SELECT session FROM runs WHERE id=?").get(runId);
         if (!row) throw Error("任务记录不存在");
         return { runId, sessionId: String(row.session) };
@@ -3305,7 +3553,7 @@ else {
       let tray: Tray | undefined;
       const scheduleNotifications = new Set<Notification>();
       function requestScheduleTick() {
-        if (!quitting && !exiting) void schedules?.tick().catch((error) => console.error("定时工作处理失败", error));
+        if (!quitting && !exiting && desktopAuth.current()) void schedules?.tick().catch((error) => console.error("定时工作处理失败", error));
       }
       function showWindow() {
         if (win.isDestroyed()) return;
@@ -3445,6 +3693,93 @@ else {
         requireRunAccess(run);
         engine.answer(run, id, value);
       });
+      handle("answerTrialFiles", async (run: string, id: string, note: string) => {
+        requireRunAccess(run);
+        if (typeof note !== "string" || note.length > 4000) throw Error("补充说明过长");
+        const trial = engine.trialFileQuestion(run, id);
+        const owner = connectorService.owner();
+        const extensions = [
+          ...(trial.tools.includes("read_excel") ? ["xlsx"] : []),
+          ...(trial.tools.includes("read_text") ? ["txt", "md", "csv", "docx", "pdf"] : []),
+        ];
+        const picked = await dialog.showOpenDialog(win, {
+          title: "添加本次试运行的资料", properties: ["openFile", "multiSelections"],
+          filters: [{ name: "可读取的试运行资料", extensions }],
+        });
+        if (picked.canceled || !picked.filePaths.length) return false;
+        if (picked.filePaths.length > 10) throw Error("每次最多补充 10 份试运行资料");
+        const files = await Promise.all(picked.filePaths.map(async selected => {
+          const path = await realpath(selected);
+          if (!(await stat(path)).isFile() || !extensions.includes(extname(path).slice(1).toLowerCase()))
+            throw Error("请选择可读取的试运行资料");
+          return { id: randomUUID(), name: basename(path), path };
+        }));
+        if (owner !== connectorService.owner()) throw Error("账号已切换，请在原问题卡重新操作");
+        requireRunAccess(run);
+        engine.answerTrialFiles(run, id, files, note.trim());
+        return true;
+      });
+      const retryingDraftTrials = new Set<string>();
+      async function restartTrial(runId: string, supplement: string, pickWorkspace = false, question?: string) {
+        if (typeof supplement !== "string" || !supplement.trim() || supplement.length > 8000)
+          throw Error("请输入要补充给试运行的信息");
+        requireRunAccess(runId);
+        const previous = engine.store.db.prepare(`
+          SELECT r.prompt, r.result, r.status, r.draftId, r.draftRevision, s.workspace, s.agentId,
+            (SELECT at FROM events WHERE run=r.id AND type='run.queued' ORDER BY seq LIMIT 1) AS startedAt
+          FROM runs r JOIN sessions s ON s.id=r.session WHERE r.id=? AND r.trial=1
+        `).get(runId) as { prompt: string; result: string; status: string; draftId: string; draftRevision: number;
+          workspace: string; agentId: string; startedAt: number | null } | undefined;
+        if (!previous?.draftId || isPendingTask(previous.status)) throw Error("请等待这次试运行结束，或直接回答原问题卡");
+        const draftId = previous.draftId;
+        const service = draftsFor(draftId);
+        const checkDraft = () => {
+          const draft = service.getOpenDraft(draftId);
+          if (draft.hostSessionId && !mayReadSession(draft.hostSessionId)) throw Error("当前账号无权访问该草稿");
+          if ((draft.enabledVersion && draft.enabledRevision === draft.revision) || draft.revision !== previous.draftRevision ||
+              (previous.startedAt !== null && previous.startedAt < Date.parse(draft.createdAt)))
+            throw Error("草稿已变化，请从当前草稿重新发起试运行");
+          const busy = engine.store.db.prepare(`
+            SELECT 1 FROM runs WHERE draftId=? AND status IN ('queued','preparing','running','waiting','cancelling') LIMIT 1
+          `).get(draftId);
+          if (busy) throw Error("当前草稿还有进行中的任务，请先处理这轮任务");
+          return draft;
+        };
+        if (retryingDraftTrials.has(draftId)) throw Error("正在重新试运行");
+        retryingDraftTrials.add(draftId);
+        const owner = connectorService.owner();
+        try {
+          checkDraft();
+          let workspace = previous.workspace;
+          if (pickWorkspace) {
+            const picked = await chooseFolder("选择本次重新试运行的资料目录");
+            if (!picked) return undefined;
+            workspace = await engine.workspace(picked);
+          }
+          if (owner !== connectorService.owner()) throw Error("账号已切换，请重新发起试运行");
+          requireRunAccess(runId);
+          const draft = checkDraft();
+          service.validateSkillScripts(draft);
+          const forSkill = isSkillId(draftId);
+          const mode = engine.store.workspaceKind(workspace) === "ask" ? "ask" : "do";
+          const next = await startTask({
+            requestId: randomUUID(), workspace, mode,
+            ...(forSkill ? { trialSkillDraftId: draftId } : {
+              trialDraftId: draftId, agentId: previous.agentId, expertId: previous.agentId,
+            }),
+            draftRevision: draft.revision, skills: forSkill ? [] : draft.skills.map(skill => skill.id), bases: [],
+            prompt: ["根据用户补充重新试运行。", "原试运行请求：\n" + previous.prompt.slice(0, 10000),
+              question ? "此前待回答的问题：\n" + question : "",
+              previous.result ? "此前试运行结果，仅供参考：\n" + previous.result.slice(0, 6000) : "",
+              "用户本次补充：\n" + supplement.trim()].filter(Boolean).join("\n\n"),
+          });
+          engine.store.emit(next, "run.continued", "已补充信息并重新试运行", runId);
+          return { runId: next };
+        } finally {
+          retryingDraftTrials.delete(draftId);
+        }
+      }
+      handle("retryTrial", (run: string, supplement: string, pickWorkspace?: boolean) => restartTrial(run, supplement, pickWorkspace === true));
       /** 待处理事项的继续入口：只接受当前账号可见、仍可继续的记录。 */
       function pendingForResume(id: string, recover: "supplement" | "repreview") {
         if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw Error("待处理事项无效");
@@ -3467,8 +3802,8 @@ else {
         const session = engine.store.db.prepare("SELECT workspace,agentId,projectId FROM sessions WHERE id=?")
           .get(item.session) as { workspace?: string; agentId?: string; projectId?: string | null } | undefined;
         if (!session?.workspace) throw Error("原会话已不存在，请从历史中找到任务后重新发起");
-        const run = engine.store.db.prepare("SELECT mode,approvalMode,prompt FROM runs WHERE id=?")
-          .get(item.run) as { mode?: string; approvalMode?: string | null; prompt?: string } | undefined;
+        const run = engine.store.db.prepare("SELECT mode,approvalMode,prompt,trial FROM runs WHERE id=?")
+          .get(item.run) as { mode?: string; approvalMode?: string | null; prompt?: string; trial?: number } | undefined;
         return { session, run };
       }
       handle("resumePending", async (id: string, supplement: string) => {
@@ -3478,6 +3813,7 @@ else {
         if (!engine.pendingItems.claim(id)) throw Error("该事项已发起新一轮，请查看当前进度");
         try {
           const { session, run } = pendingSessionContext(item);
+          if (run?.trial) return await restartTrial(item.run, supplement, false, item.prompt);
           const decision = engine.store.db.prepare(
             "SELECT 1 FROM events WHERE run=? AND ref=? AND type='interaction.expert-options' AND detail='task-question'",
           ).get(item.run, item.id);
@@ -3807,8 +4143,19 @@ else {
       });
       startup.resolve();
       if (quitting || exiting || win.isDestroyed()) return;
-      requestScheduleTick();
-      engine.warmRuntime();
+      acceptDesktopLogin = callback => {
+        showWindow();
+        void desktopAuth.complete(callback).catch(() => undefined);
+      };
+      const callback = pendingDesktopLogin;
+      pendingDesktopLogin = undefined;
+      void desktopAuth.restore().then(() => {
+        if (callback) acceptDesktopLogin?.(callback);
+      }).catch(() => undefined);
+      const loginCheck = setInterval(() => void desktopAuth.verify().catch(() => undefined), 30_000);
+      loginCheck.unref();
+      win.on("focus", () => void desktopAuth.verify().catch(() => undefined));
+      app.on("before-quit", () => { clearInterval(loginCheck); acceptDesktopLogin = undefined; });
       if (!app.isPackaged) {
         let reloadTimer: NodeJS.Timeout | undefined;
         const devWatcher = watch(dir, { recursive: true }, (_event, file) => {

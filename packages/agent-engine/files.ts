@@ -62,6 +62,11 @@ export async function openMaterial(
   return open(target, "r");
 }
 export async function material(root: string, relative: string, beforeRead?: MaterialRead) {
+  // read_text 只读文本类资料；表格用 read_excel，避免误报“格式不受支持”。
+  if (/\.xlsx$/i.test(relative) || /\.xlsm$/i.test(relative))
+    throw Error("read_text 不支持表格文件，请改用 read_excel 读取");
+  if (/\.xls$/i.test(relative))
+    throw Error("暂不支持 .xls 旧版表格，请另存为 .xlsx 后用 read_excel 读取");
   const file = await openMaterial(root, relative, /\.(md|txt|csv)$/i, beforeRead);
   try {
     const stat = await file.stat();

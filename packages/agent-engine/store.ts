@@ -290,12 +290,15 @@ export class Store {
     return row ? String(row.title) : "";
   }
   /** 先建一条空会话作为可见线程锚点；第一条任务开始前它没有 run。 */
-  createSession(workspace: string, title: string, agentId = "") {
+  createSession(workspace: string, title: string, agentId = "", owner?: string) {
     this.root(workspace);
     const id = randomUUID();
-    this.db.prepare(
-      "INSERT INTO sessions(id,workspace,title,agentId,expertVersion,trial) VALUES (?,?,?,?,?,0)",
-    ).run(id, workspace, title.slice(0, 56), agentId, "");
+    this.tx(() => {
+      this.db.prepare(
+        "INSERT INTO sessions(id,workspace,title,agentId,expertVersion,trial) VALUES (?,?,?,?,?,0)",
+      ).run(id, workspace, title.slice(0, 56), agentId, "");
+      if (owner) this.db.prepare("INSERT INTO connector_session_owners(session,owner) VALUES (?,?)").run(id, owner);
+    });
     this.changed();
     return id;
   }
@@ -613,8 +616,20 @@ export class Store {
   }
   eventsSince(runIds: string[], after: number): Entry[] {
     if (!runIds.length) return [];
-    return this.db.prepare("SELECT * FROM events WHERE run IN (SELECT value FROM json_each(?)) AND seq>? ORDER BY seq")
+    const events = this.db.prepare("SELECT * FROM events WHERE run IN (SELECT value FROM json_each(?)) AND seq>? ORDER BY seq")
       .all(JSON.stringify(runIds), after) as unknown as Entry[];
+    const completedDrafts = events.filter(event => event.type === "tool.finished" &&
+      event.text === "expert_draft_patch" && event.callId && !event.detail);
+    if (completedDrafts.length) {
+      // 旧回合只在工具的成功结果中记录保存后的确切版本。
+      const lookup = this.db.prepare(`SELECT CASE WHEN json_valid(result) THEN json_extract(result, '$.revision') END AS revision
+        FROM calls WHERE run=? AND id=?`);
+      for (const event of completedDrafts) {
+        const revision = lookup.get(event.run, event.callId!)?.revision;
+        if (typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0) event.detail = String(revision);
+      }
+    }
+    return events;
   }
   snapshot(includeEvents = true): Snapshot {
     const runs = this.db
@@ -817,10 +832,14 @@ export class Store {
     const args: Array<string | number> = [owner];
     if (query.provider) { conditions.push("u.provider=?"); args.push(query.provider); }
     if (query.model) { conditions.push("u.model=?"); args.push(query.model); }
-    if (typeof query.before === "number" && Number.isFinite(query.before)) { conditions.push("u.event_seq<?"); args.push(query.before); }
+    const filterWhere = conditions.length ? " AND " + conditions.join(" AND ") : "";
+    const filterArgs = [...args];
+    const hasBefore = typeof query.before === "number" && Number.isFinite(query.before);
+    if (hasBefore) { conditions.push("u.event_seq<?"); args.push(query.before as number); }
     const where = conditions.length ? " AND " + conditions.join(" AND ") : "";
     const scope = this.usageScope(owner);
-    const count = (this.db.prepare(`SELECT COUNT(*) AS n ${scope}${where}`).get(...args) as { n: number }).n;
+    // total 表示筛选条件下的记录总数，翻页游标 before 不改变总数。
+    const count = (this.db.prepare(`SELECT COUNT(*) AS n ${scope}${filterWhere}`).get(...filterArgs) as { n: number }).n;
     const rows = this.db.prepare(`SELECT u.event_seq,u.run,u.session,u.at,u.provider,u.model,
       u.input_tokens,u.output_tokens,u.cache_read,u.cache_write,u.total_tokens ${scope}${where}
       ORDER BY u.event_seq DESC LIMIT ?`).all(...args, limit + 1) as {

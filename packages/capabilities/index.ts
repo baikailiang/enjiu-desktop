@@ -59,6 +59,7 @@ const nonGlobalTools = new Set([
   "task_file",
   "expert_draft_get",
   "expert_draft_question",
+  "ask_trial_question",
   "expert_draft_patch",
   "plaza_read_document",
   "media_search",

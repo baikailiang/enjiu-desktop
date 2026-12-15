@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import type { PlazaItem } from "../packages/contracts/plaza";
 import type { Start } from "../packages/contracts";
 

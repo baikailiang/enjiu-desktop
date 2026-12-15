@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { wordReport } from "../packages/agent-engine/office";
 import { material } from "../packages/agent-engine/files";
 import { readDocxBlocks, readPdfPages } from "../packages/agent-engine/materials";
@@ -47,6 +48,22 @@ test("表格工具支持筛选、合并、分组与 xlsx 回写", async () => {
   const reread = await readSheetTable(root, "结果.xlsx");
   assert.equal(reread.sheet, "汇总");
   assert.equal(reread.rows.length, 2);
+});
+
+test("带命名空间前缀的 xlsx 也能读取，read_text 会引导改用 read_excel", async () => {
+  const root = await mkdtemp(join(tmpdir(), "steplume-prefixed-"));
+  // 模拟 WPS 类导出：SpreadsheetML 元素全部带 x: 前缀（规范合法，但 ExcelJS 默认按元素名匹配）。
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", '<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" /><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" /><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /></Types>');
+  zip.file("_rels/.rels", '<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/xl/workbook.xml" Id="R1" /></Relationships>');
+  zip.file("xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet1.xml" Id="R2" /></Relationships>');
+  zip.file("xl/workbook.xml", '<?xml version="1.0" encoding="utf-8"?><x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheets><x:sheet name="报价" sheetId="1" r:id="R2" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" /></x:sheets></x:workbook>');
+  zip.file("xl/worksheets/sheet1.xml", '<?xml version="1.0" encoding="utf-8"?><x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1" t="str"><x:v>供应商</x:v></x:c><x:c r="B1" t="str"><x:v>金额</x:v></x:c></x:row><x:row r="2"><x:c r="A2" t="str"><x:v>甲公司</x:v></x:c><x:c r="B2" t="n"><x:v>12</x:v></x:c></x:row></x:sheetData></x:worksheet>');
+  await writeFile(join(root, "报价.xlsx"), await zip.generateAsync({ type: "nodebuffer" }));
+  const table = await readSheetTable(root, "报价.xlsx", "报价");
+  assert.deepEqual(table.columns, ["供应商", "金额"]);
+  assert.deepEqual(table.rows, [{ 供应商: "甲公司", 金额: 12 }]);
+  await assert.rejects(() => material(root, "报价.xlsx"), /read_text 不支持表格文件/);
 });
 
 test("docx 按段落读取、csv 直接读取、文本 PDF 按页读取", async () => {

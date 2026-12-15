@@ -156,7 +156,7 @@ export function CapabilityDirectory(props: {
   onDetail: (value: Detail | null) => void;
   onRealHire: (id: string, hired: boolean) => Promise<unknown>;
   onUseExpert: (id: string, sample?: string) => Promise<void>;
-  onUseSkill: (id: string) => void;
+  onUseSkill: (id: string, sample?: string) => void;
   onSkillPackage: (action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall", id?: string) => Promise<boolean>;
   market: ExpertMarketList | null;
   marketDetail: ExpertMarketDetail | null;
@@ -206,6 +206,7 @@ export function CapabilityDirectory(props: {
   onOpenDraft: (id: string) => void;
   errorText: (error: unknown, fallback?: string) => string;
   onCreate: (tab: Exclude<MarketTab, "连接器">) => void;
+  onCreateConnector: () => void;
 }) {
   const tab = props.tab;
   const { notify } = useFeedback();
@@ -577,7 +578,7 @@ export function CapabilityDirectory(props: {
           : action === "disable" ? "技能已停用，包和版本仍保留"
           : action === "install" || action === "enable" ? "技能已启用"
           : action === "export" || action === "export-market" ? "技能包已导出"
-          : "技能草稿已创建，请在对话中确认安装";
+          : "技能草稿已创建";
         showToast(message);
         if (action === "uninstall") props.onDetail(null);
       }
@@ -670,6 +671,9 @@ export function CapabilityDirectory(props: {
             <button type="button" className="primary" onClick={() => props.onCreate(tab)}>
               ＋ {createLabels[tab]}
             </button>
+          )}
+          {tab === "连接器" && (
+            <button type="button" className="primary" onClick={props.onCreateConnector}>＋ 创建本地连接器</button>
           )}
         </div>
       </div>
@@ -1031,7 +1035,7 @@ export function CapabilityDirectory(props: {
                     marketSlug && props.skillMarketBusy === marketSlug,
                   )}
                   onClose={() => props.onDetail(null)}
-                  onUse={() => props.onUseSkill(activeDetail.id)}
+                  onUse={(sample) => props.onUseSkill(activeDetail.id, sample)}
                   onPackage={(action) =>
                     runSkillPackage(action, activeSkill?.packageId)
                   }
@@ -1363,7 +1367,7 @@ function ConnectorDetail(props: {
     <>
       <ExpertHero
         name={name}
-        source="连接器市场"
+        source={plugin?.source === "local" ? "本地创建" : "连接器市场"}
         status={status}
         active={connected}
         description={description}
@@ -1422,7 +1426,7 @@ function SkillDetail(props: {
   disabled: boolean;
   pending: boolean;
   onClose: () => void;
-  onUse: () => void;
+  onUse: (sample?: string) => void;
   onPackage: (action: "export" | "export-market" | "install" | "disable" | "enable" | "uninstall") => Promise<boolean>;
   onMarketInstall: () => Promise<void>;
   onMarketUninstall: () => Promise<void>;
@@ -1462,14 +1466,8 @@ function SkillDetail(props: {
         <ExpertPrompts
           title="技能可以这样用"
           samples={skill.samples}
-          onUse={async () => props.onUse()}
+          onUse={async (sample) => props.onUse(sample)}
         />
-      )}
-      {!!skill?.versions?.length && (
-        <section className="expert-section">
-          <h3>版本记录</h3>
-          <div className="drawer-note">{skill.versions.map((version) => "v" + version).join(" · ")}</div>
-        </section>
       )}
       <div className="drawer-foot">
         {marketItem && !installed && (

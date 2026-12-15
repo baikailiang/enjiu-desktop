@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 
 test("新建任务切换首帧位置连续，两种模式在切换结束后各自居中", async () => {
   const profile = await mkdtemp(join(tmpdir(), "steplume-entry-layout-"));

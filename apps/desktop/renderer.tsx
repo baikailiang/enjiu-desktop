@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { DraftConfirmation, TaskTurn } from "./task-turn";
+import { draftReplyText } from "./task-timeline";
 import { mediaFormat, type MediaPreviewRequest } from "../../packages/contracts/media";
 import { AttachmentCards, type AttachmentCard } from "./attachment-cards";
 import { attachmentChunkBytes, attachmentMaxCount } from "../../packages/contracts/attachments";
@@ -37,7 +38,8 @@ import type {
   UpdateState,
   ApprovalMode,
 } from "../../packages/contracts";
-import { defaultApprovalMode, isPendingTask } from "../../packages/contracts";
+import { approvalModeLabels, defaultApprovalMode, isApprovalMode, isPendingTask } from "../../packages/contracts";
+import { localPathInputs } from "../../packages/contracts/local-path-input";
 import { pendingKindLabels, type PendingItem } from "../../packages/contracts/pending";
 import { fullAccessRestricted } from "../../packages/contracts/security";
 import { toolGroup } from "../../packages/capabilities";
@@ -58,7 +60,10 @@ import {
 import { ModeSwitch, OwnershipBar, TaskComposer, type OwnershipChoice, type OwnershipOption } from "./composer";
 import { TaskApprovalControl } from "./task-approval-control";
 import { TaskReferenceControl, useTaskReferenceDraft } from "./task-reference-composer";
-import { ConnectorAccountSettings, ConnectorApiKeyDialog } from "./connector-view";
+import { ConnectorApiKeyDialog } from "./connector-view";
+import { DesktopLoginGate } from "./desktop-login-view";
+import { LocalConnectorDialog } from "./local-connector-view";
+import { connectorDraftFromMessage } from "./local-connector-draft";
 import type { PlazaReference } from "../../packages/contracts/plaza";
 import { PlazaPage } from "./plaza-view";
 import { CollabPage } from "./collab-view";
@@ -79,7 +84,20 @@ import { LearnedMemoryView } from "./learned-memory-view";
 /** 草稿里的附件比历史多带一个来源标记，用来做粘贴去重。 */
 type DraftAttachment = AttachmentCard & { source?: string };
 
+/** 会话输入区的草稿：切换页面/会话后回来时恢复已选内容。 */
+type SessionComposerDraft = {
+  skills: string[];
+  nextExpert: string;
+  skillsChanged: boolean;
+  connectors: string[];
+  materialFiles: Array<{ id: string; name: string }>;
+  plazaRefs: PlazaReference[];
+  attachments: DraftAttachment[];
+  attachmentSources: string[];
+};
+
 const api = window.desk,  empty: Snapshot = { groups: [], workspaces: [], sessions: [], runs: [], events: [] };
+const hasLocalPathInput = (message: string) => localPathInputs(message, /^Win/i.test(navigator.platform)).length > 0;
 const marketPageSize = 24;
 const enableNewTeamExecution = false;
 const states: Record<string, string> = {
@@ -184,6 +202,40 @@ function EntryIcon({ name }: { name: EntryIconName }) {
     >
       {paths[name]}
     </svg>
+  );
+}
+
+function messageTime(at?: number | null) {
+  if (!at) return "";
+  const date = new Date(at);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function PromptBubble({ text, at, copied, onCopy }: {
+  text: string; at?: number | null; copied: boolean; onCopy: () => void;
+}) {
+  const time = messageTime(at);
+  return (
+    <div className="prompt-wrap">
+      <div className="prompt">{text}</div>
+      <div className="prompt-meta">
+        {time && <time dateTime={new Date(at!).toISOString()}>{time}</time>}
+        <button type="button" className="prompt-copy" title={copied ? "已复制" : "复制"}
+          aria-label={copied ? "已复制" : "复制这条消息"} onClick={onCopy}>
+          {copied
+            ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m3.4 8.3 2.9 2.9 6.3-6.3" />
+              </svg>
+            : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5.2" y="5.2" width="7.6" height="7.6" rx="1.5" />
+                <path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v5.8a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+              </svg>}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -310,6 +362,22 @@ function expertName(caps: CapabilityCatalog | null, id?: string) {
 
 const skillInstallationCommand = /^(?:确认安装(?:技能)?|安装(?:这个|该)?技能)[。！!]?$/u;
 const isSkillDraft = (id: string) => /^skill-[a-f0-9]{8}$/.test(id);
+type ApprovalPreferences = { task: ApprovalMode; localRead: ApprovalMode };
+const defaultApprovalPreferences: ApprovalPreferences = { task: defaultApprovalMode, localRead: defaultApprovalMode };
+const sessionApprovalKey = (session: string) => "steplume-session-approval:" + session;
+
+function readSessionApprovals(session: string): ApprovalPreferences {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sessionApprovalKey(session)) ?? "null");
+    return {
+      task: isApprovalMode(saved?.task) ? saved.task : defaultApprovalMode,
+      localRead: isApprovalMode(saved?.localRead) ? saved.localRead : defaultApprovalMode,
+    };
+  } catch {
+    return defaultApprovalPreferences;
+  }
+}
+
 const expertActivationCommand =
   /^(?:确认启用(?:专家)?|启用(?:这个|该)?专家)[。！!]?$/u;
 const expertTrialCommand =
@@ -349,7 +417,7 @@ function packageSkillInfos(expert?: ExpertInfo): SkillInfo[] {
   }));
 }
 
-function App() {
+function App({ account }: { account: ConnectorAccount }) {
   type AppView = "home" | "directory" | "session" | "settings" | "schedule" | "plaza" | "collab" | "library";
   const { notify } = useFeedback();
   const [data, setData] = useState(empty),
@@ -388,9 +456,10 @@ function App() {
     [directoryTab, setDirectoryTab] = useState<MarketTab>("专家"),
     [mode, setMode] = useState<TaskMode>("ask"),
     [teamExecution, setTeamExecution] = useState(false),
-    [newApprovalMode, setNewApprovalMode] = useState<ApprovalMode>(defaultApprovalMode),
-    [nextApprovalMode, setNextApprovalMode] = useState<{ session: string; mode: ApprovalMode }>(),
+    [draftApprovals, setDraftApprovals] = useState(defaultApprovalPreferences),
+    [savedApprovals, setSavedApprovals] = useState(new Map<string, ApprovalPreferences>()),
     [prompt, setPrompt] = useState(""),
+    [copiedMessage, setCopiedMessage] = useState(""),
     [composerVersion, setComposerVersion] = useState(0),
     [composerEpoch, setComposerEpoch] = useState(0),
     [ownership, setOwnership] = useState<OwnershipChoice>({ kind: "none" }),
@@ -426,7 +495,10 @@ function App() {
     [connectorMarketError, setConnectorMarketError] = useState(""),
     [connectorOAuthBusy, setConnectorOAuthBusy] = useState<string | null>(null),
     [connectorApiKeyTarget, setConnectorApiKeyTarget] = useState<ConnectorPluginInfo | null>(null),
-    [connectorAccount, setConnectorAccount] = useState<ConnectorAccount | null>(null),
+    [localConnectorDraft, setLocalConnectorDraft] = useState<{
+      seed: ReturnType<typeof connectorDraftFromMessage>; message?: string; session?: string;
+    }>(),
+    [connectorAccount, setConnectorAccount] = useState<ConnectorAccount | null>(account),
     [plazaRefs, setPlazaRefs] = useState<PlazaReference[]>([]),
     [picker, setPicker] = useState<
       "root" | "files" | "experts" | "skills" | "connectors" | null
@@ -440,9 +512,10 @@ function App() {
     } | null>(null),
     [detail, setDetail] = useState<Detail | null>(null),
     [followDrafts, setFollowDrafts] = useState(new Map<string, string>()),
+    [composerOwner, setComposerOwner] = useState(""),
     [draft, setDraft] = useState<ExpertDraft | null>(null),
     [createPending, setCreatePending] = useState(false),
-    [trialExpertId, setTrialExpertId] = useState(""),
+    [draftConfirmationError, setDraftConfirmationError] = useState<{ id: string; revision: number; message: string }>(),
     [trialWorkspace, setTrialWorkspace] = useState(""),
     [libraryPick, setLibraryPick] = useState<((files: MaterialPick[]) => void) | null>(null),
     [readingHistory, setReadingHistory] = useState(false),
@@ -465,7 +538,7 @@ function App() {
       resolve: (ok: boolean) => void;
     } | null>(null),
     [pending, setPending] = useState(false),
-    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; approvalMode?: ApprovalMode; session?: string; runId?: string; attachments?: AttachmentCard[] } | null>(null),
+    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; session?: string; runId?: string; attachments?: AttachmentCard[] } | null>(null),
     /** 正在判断这条输入的意图：判断期间禁止重复提交。 */
     [intentPending, setIntentPending] = useState(false),
     /** 从创建入口进来时的引导类型；只影响标题/占位，不参与意图判断。 */
@@ -514,6 +587,8 @@ function App() {
     attachmentSources = useRef(new Set<string>()),
     removedAttachmentKeys = useRef(new Set<string>()),
     draftAttachmentsRef = useRef<DraftAttachment[]>([]),
+    composerOwnerRef = useRef(""),
+    sessionComposerDrafts = useRef(new Map<string, SessionComposerDraft>()),
     sidebarWidthRef = useRef(252),
     settingsMenuWidthRef = useRef(240),
     settingsReturn = useRef<Exclude<AppView, "settings">>("home"),
@@ -545,6 +620,53 @@ function App() {
       return next;
     });
   }
+  function changeComposerOwner(owner: string) {
+    composerOwnerRef.current = owner;
+    setComposerOwner(owner);
+  }
+  function saveComposerDraft(owner = composerOwnerRef.current) {
+    if (!owner) return;
+    sessionComposerDrafts.current.set(owner, {
+      skills: skillsList,
+      nextExpert: nextSessionExpert,
+      skillsChanged: followSkillsChanged.current,
+      connectors: connectorSelections,
+      materialFiles,
+      plazaRefs,
+      attachments: draftAttachmentsRef.current,
+      attachmentSources: [...attachmentSources.current],
+    });
+  }
+  function restoreComposerDraft(owner: string, fallbackSkills: string[]) {
+    const saved = sessionComposerDrafts.current.get(owner);
+    if (saved) {
+      setSkillsList(saved.skills);
+      setNextSessionExpert(saved.nextExpert);
+      followSkillsChanged.current = saved.skillsChanged;
+      setConnectorSelections(saved.connectors);
+      setMaterialFiles(saved.materialFiles);
+      setPlazaRefs(saved.plazaRefs);
+      draftAttachmentsRef.current = saved.attachments;
+      attachmentSources.current = new Set(saved.attachmentSources);
+      setDraftAttachments(saved.attachments);
+    } else {
+      setSkillsList(fallbackSkills);
+      setNextSessionExpert("");
+      followSkillsChanged.current = false;
+      setConnectorSelections([]);
+      setMaterialFiles([]);
+      setPlazaRefs([]);
+      draftAttachmentsRef.current = [];
+      attachmentSources.current.clear();
+      setDraftAttachments([]);
+    }
+    connectorDraftSession.current = owner;
+    changeComposerOwner(owner);
+  }
+  useEffect(() => {
+    if (!composerOwner) return;
+    saveComposerDraft(composerOwner);
+  }, [composerOwner, skillsList, nextSessionExpert, connectorSelections, materialFiles, plazaRefs, draftAttachments]);
   const visibleDraft = view === "session" ? draft?.id : undefined;
   const scopeKey = JSON.stringify([visibleSession, visibleDraft]);
   scopeRef.current = { session: visibleSession, draftId: visibleDraft, key: scopeKey };
@@ -580,7 +702,9 @@ function App() {
   async function revealInteraction(targetSession: string, run: string, interactionId: string) {
     try {
       const next = await refresh();
-      const found = next.sessions.find(item => item.id === targetSession);
+      const trial = next.runs.find(item => item.id === run && item.trial && item.draftId);
+      const host = trial && next.sessions.find(item => item.hostDraftId === trial.draftId);
+      const found = host ?? next.sessions.find(item => item.id === targetSession);
       if (!found) {
         setError("待处理事项所在会话已不存在");
         return;
@@ -1113,10 +1237,16 @@ function App() {
     setConnectorMarketBusy(slug);
     setConnectorMarketError("");
     try {
-      setConnectorPlugins(await api.connectorMarketInstall(slug, version || undefined));
-      notify("连接器已安装，可在新建任务时选用");
+      const plugins = await api.connectorMarketInstall(slug, version || undefined);
+      setConnectorPlugins(plugins);
+      const installed = plugins.find(plugin => plugin.slug === slug && (!version || plugin.version === version));
+      if (!installed) {
+        setConnectorMarketError("暂未确认连接器安装结果，请刷新后查看。");
+        return;
+      }
+      notify("已安装连接器「" + (installed.displayName || installed.name) + "」 · v" + installed.version + "。当前状态为「" + installed.status + "」。");
     } catch (cause) {
-      setConnectorMarketError(friendlyError(cause, "连接器安装失败，请重试"));
+      setConnectorMarketError("连接器安装失败。" + friendlyError(cause, "请重试。"));
     } finally {
       setConnectorMarketBusy(null);
     }
@@ -1233,15 +1363,13 @@ function App() {
     setPlazaRefs([]);
   }
 
-  async function changeConnectorAccount(action: () => Promise<void>) {
-    await action();
-    connectorOperation.current++;
-    setConnectorAccount(await api.connectorAccount());
-    setConnectorSelections([]);
-    resetConnectorDraft();
-    await refresh();
-    await refreshConnectorAccount().catch(() => undefined);
-    await Promise.all([loadConnectorPlugins(), loadConnectorMarket()]);
+  async function leaveAccount(switchAccount = false) {
+    try {
+      await api.desktopAuthLogout();
+      if (switchAccount) await api.desktopAuthStart();
+    } catch (error) {
+      notify(friendlyError(error, "暂时无法退出登录，请重试。"), "error");
+    }
   }
 
   async function openSettings(
@@ -1387,6 +1515,7 @@ function App() {
       next.revision < draftRef.current.revision
     )
       return;
+    draftRef.current = next;
     setDraft(next);
   }
 
@@ -1401,7 +1530,6 @@ function App() {
     setSession(target);
     setWorkspace(data.sessions.find((item) => item.id === target)?.workspace ?? "");
     setTrialWorkspace("");
-    setTrialExpertId("");
     setView("session");
     setDetail(null);
     setPicker(null);
@@ -1484,10 +1612,11 @@ function App() {
     }
   }
 
-  async function routeCapabilityCreation(message: string, kind: CapabilityIntentKind) {
+  async function routeCapabilityCreation(message: string, kind: CapabilityIntentKind, intent?: CapabilityIntent) {
     try {
       if (kind === "connector") {
-        setError("本机连接器创建需要可用的 MCP 服务地址；请先在「能力扩展 → 连接器」安装市场连接器。");
+        setLocalConnectorDraft({ seed: connectorDraftFromMessage(message, intent), message,
+          session: view === "session" ? session : undefined });
         return;
       }
       await startInPageDraft(message, kind === "skill");
@@ -1532,11 +1661,14 @@ function App() {
     }
     setCreatePending(true);
     setError("");
+    const navigation = draftNavigation.current;
     try {
       const host = view === "session" && session && !sessionObj?.trial &&
         !sessionObj?.scheduled && sessionObj?.execution !== "team" ? session : undefined;
       const next = forSkill ? await api.startSkillCreation(message, host) : await api.startExpertCreation(message, host);
       const hostSession = next.hostSessionId;
+      if (hostSession && !host && view === "home") rememberSessionApprovals(hostSession, draftApprovals);
+      if (navigation !== draftNavigation.current || viewRef.current !== view) return;
       if (hostSession) creationModes.current.set(hostSession, host ? sessionMode : mode);
       if (!hostSession) {
         // 兼容没有宿主会话的旧草稿：退回页内面板。
@@ -1553,7 +1685,9 @@ function App() {
         return;
       }
       const snapshot = await api.state({ session: hostSession, draftId: next.id, after: 0 });
+      if (navigation !== draftNavigation.current || viewRef.current !== view) return;
       const hostInfo = snapshot.sessions.find((item) => item.id === hostSession);
+      if (view === "home") setDraftApprovals(defaultApprovalPreferences);
       setDraft(next);
       setSession(hostSession);
       setWorkspace(hostInfo?.workspace ?? workspace);
@@ -1620,21 +1754,33 @@ function App() {
     }
   }
 
+  async function confirmDraft(value: ExpertDraft) {
+    const { id, revision } = value;
+    setDraftConfirmationError(undefined);
+    try {
+      return await api.enableExpert({ id, revision });
+    } catch (error) {
+      const action = isSkillDraft(id) ? "安装技能" : "启用专家";
+      setDraftConfirmationError({ id, revision, message: action + "失败。" + friendlyError(error, "请重试。") });
+      return undefined;
+    }
+  }
+
+  function confirmationErrorFor(value: ExpertDraft) {
+    if (draftConfirmationError?.id === value.id && draftConfirmationError.revision === value.revision)
+      return draftConfirmationError.message;
+  }
+
   async function enableInPageDraft() {
     if (!inPageDraft || panelBusy) return;
     setPanelBusy(true);
     setError("");
     try {
-      const result = await api.enableExpert({
-        id: inPageDraft.draft.id,
-        revision: inPageDraft.draft.revision,
-      });
+      const result = await confirmDraft(inPageDraft.draft);
+      if (!result) return;
       setCaps(result.catalog);
-      setInPageDraft((current) => current ? { ...current, draft: result.draft } : current);
+      setInPageDraft((current) => current?.draft.id === result.draft.id ? { ...current, draft: result.draft } : current);
       notify(isSkillDraft(inPageDraft.draft.id) ? "技能已安装" : "专家已启用");
-      await loadCapabilities();
-    } catch (e) {
-      setError(friendlyError(e));
     } finally {
       setPanelBusy(false);
     }
@@ -1666,26 +1812,45 @@ function App() {
 
   async function addDraftResource() {
     if (!draft) return;
+    const navigation = draftNavigation.current;
     try {
       const next = await api.addExpertResource(draft.id);
-      if (next) {
-        setDraft(next);
+      if (next && navigation === draftNavigation.current && draftRef.current?.id === next.id) {
+        applyRemoteDraft(next);
         notify("资源已加入草稿");
         await loadCapabilities();
       }
     } catch (e) {
-      setError(friendlyError(e));
+      if (navigation === draftNavigation.current) setError(friendlyError(e));
     }
   }
 
   async function removeDraftResource(name: string) {
     if (!draft) return;
+    const navigation = draftNavigation.current;
     try {
       const next = await api.removeExpertResource(draft.id, name);
-      setDraft(next);
-      notify("资源已移除");
+      if (navigation === draftNavigation.current && draftRef.current?.id === next.id) {
+        applyRemoteDraft(next);
+        notify("资源已移除");
+      }
     } catch (e) {
-      setError(friendlyError(e));
+      if (navigation === draftNavigation.current) setError(friendlyError(e));
+    }
+  }
+
+  async function chooseDraftWordTemplate(wordTemplate: string | null) {
+    if (!draft || createPending || active) return;
+    const navigation = draftNavigation.current;
+    setCreatePending(true);
+    setError("");
+    try {
+      const next = await api.saveExpertDraft({ id: draft.id, revision: draft.revision, patch: { wordTemplate } });
+      if (navigation === draftNavigation.current && draftRef.current?.id === next.id) applyRemoteDraft(next);
+    } catch (e) {
+      if (navigation === draftNavigation.current) setError(friendlyError(e));
+    } finally {
+      setCreatePending(false);
     }
   }
 
@@ -1751,19 +1916,12 @@ function App() {
   }
 
   const hiredExperts = caps?.experts.filter((expert) => expert.hired) ?? [];
-  const skillTrialExpert = hiredExperts.find((expert) => expert.id === trialExpertId) ?? hiredExperts[0];
-  const missingTrialExpert = "请先聘用一位专家，再试运行此技能。";
 
   async function startTrial(message?: string) {
     if (!draft || active || createPending) return;
     const forSkill = isSkillDraft(draft.id);
     if (!draft.instructions.trim()) {
       setError(forSkill ? "请先在对话中说明技能要怎么做，再试运行" : "请先在对话中说明专家要怎么做，再试运行");
-      return;
-    }
-    const trialAgentId = forSkill ? skillTrialExpert?.id : draft.id;
-    if (!trialAgentId) {
-      setError(missingTrialExpert);
       return;
     }
     setCreatePending(true);
@@ -1781,9 +1939,7 @@ function App() {
       await api.start({
         requestId: crypto.randomUUID(),
         mode: workspaceId ? "do" : "ask",
-        agentId: trialAgentId,
-        expertId: trialAgentId,
-        ...(forSkill ? { trialSkillDraftId: draft.id } : { trialDraftId: draft.id }),
+        ...(forSkill ? { trialSkillDraftId: draft.id } : { trialDraftId: draft.id, agentId: draft.id, expertId: draft.id }),
         draftRevision: draft.revision,
         workspace: workspaceId || undefined,
         prompt: message?.trim() || (forSkill ? "按本轮载入的技能试运行，并说明结果。" : "用测试材料试运行这个专家。"),
@@ -1804,27 +1960,24 @@ function App() {
   }
 
   async function discardExpertCreation() {
-    if (!draft || createPending || active) return;
+    if (!draft || createPending) return;
+    const navigation = draftNavigation.current;
     if (!(await confirmDiscardCreation(isSkillDraft(draft.id)))) return;
+    if (navigation !== draftNavigation.current || draftRef.current?.id !== draft.id) return;
     setCreatePending(true);
+    setError("");
     try {
       const { id, revision, generation, sessionId } = draft;
-      const host = draft.hostSessionId;
-      const keepThread = Boolean(host && data.runs.some((run) => run.session === host));
-      await api.discardExpertCreation({ id, revision, generation, sessionId });
-      draftRef.current = null;
-      if (keepThread) {
+      // 从当前会话页放弃时保留会话本身，页面和已有对话继续展示。
+      await api.discardExpertCreation({ id, revision, generation, sessionId, keepHost: true });
+      if (navigation === draftNavigation.current) {
+        draftRef.current = null;
         setDraft(null);
         setFollowPrompt("");
         setComposerVersion((value) => value + 1);
-        notify("已放弃本次创建");
-        await Promise.all([refresh(), loadCapabilities()]);
-      } else {
-        setDraft(null);
-        newTask();
-        notify("已放弃本次创建");
-        await Promise.all([refresh(), loadCapabilities()]);
       }
+      notify("已放弃本次创建");
+      await Promise.all([refresh(), loadCapabilities()]);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -1837,17 +1990,16 @@ function App() {
     setCreatePending(true);
     setError("");
     try {
-      const result = await api.enableExpert({
-        id: draft.id,
-        revision: draft.revision,
-      });
+      const result = await confirmDraft(draft);
+      if (!result) return;
       setCaps(result.catalog);
       applyRemoteDraft(result.draft);
       setFollowPrompt("");
       setComposerVersion((value) => value + 1);
+      notify(isSkillDraft(result.draft.id) ? "技能已安装" : "专家已启用");
       await refresh();
     } catch (e) {
-      setError(friendlyError(e));
+      setError(friendlyError(e, "确认已完成，刷新会话失败。"));
     } finally {
       setCreatePending(false);
     }
@@ -2041,41 +2193,6 @@ function App() {
     }
   }, [data.events.at(-1)?.seq, data.runs, pendingTurn?.message, scopeKey, Boolean(artifactPreview)]);
   useEffect(() => setArtifactPreview(undefined), [view, session]);
-  const unreadKey = view === "session"
-    ? data.runs.filter(run => run.session === session && run.status === "completed" && run.unread).map(run => run.id).join(",")
-    : "";
-  useEffect(() => {
-    if (!unreadKey) return;
-    const box = history.current;
-    if (!box) return;
-    const anchors = Array.from(box.querySelectorAll<HTMLElement>("[data-unread-run]"));
-    const done = new Set<string>();
-    const visible = (el: HTMLElement) => {
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return false;
-      const rect = el.getBoundingClientRect(), area = box.getBoundingClientRect();
-      return rect.bottom > area.top && rect.top < area.bottom;
-    };
-    const confirm = () => {
-      for (const el of anchors) {
-        const run = el.dataset.unreadRun;
-        if (!run || done.has(run) || !visible(el)) continue;
-        done.add(run);
-        void api.markRead(session, run).catch(() => done.delete(run));
-      }
-    };
-    const observer = new IntersectionObserver(confirm, { root: box });
-    for (const el of anchors) observer.observe(el);
-    window.addEventListener("focus", confirm);
-    document.addEventListener("visibilitychange", confirm);
-    box.addEventListener("scroll", confirm, { passive: true });
-    confirm();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("focus", confirm);
-      document.removeEventListener("visibilitychange", confirm);
-      box.removeEventListener("scroll", confirm);
-    };
-  }, [view, session, unreadKey]);
   const eventsByRun = useMemo(() => {
     const grouped = new Map<string, Entry[]>();
     for (const event of data.events) {
@@ -2117,11 +2234,53 @@ function App() {
   );
   const sessionRuns = data.runs.filter((item) => item.session === session);
   const hostThread = Boolean(draft && draft.hostSessionId === session);
+  // 宿主会话下的创建子会话，即使草稿已放弃也保留在宿主线程里展示。
+  const childThreadSessions = new Set(
+    data.sessions.filter((item) => item.hostSessionId === session).map((item) => item.id),
+  );
   // 宿主线程把创建会话的 run 一起算进来；创建助手仍然是独立身份。
-  const threadRuns = draft && (draft.hostSessionId === session || draft.sessionId === session)
-    ? data.runs.filter((run) => run.session === session || run.draftId === draft.id)
-    : sessionRuns;
+  const threadRuns = data.runs.filter((run) =>
+    run.session === session ||
+    childThreadSessions.has(run.session) ||
+    (draft && (draft.hostSessionId === session || draft.sessionId === session) && run.draftId === draft.id),
+  );
   const lastRun = threadRuns.at(-1);
+  // 未读按整条线程计算：宿主会话与它内联的创建子会话共用同一个蓝点。
+  const unreadKey = view === "session"
+    ? threadRuns.filter(run => run.status === "completed" && run.unread).map(run => run.id).join(",")
+    : "";
+  useEffect(() => {
+    if (!unreadKey) return;
+    const box = history.current;
+    if (!box) return;
+    const anchors = Array.from(box.querySelectorAll<HTMLElement>("[data-unread-run]"));
+    const done = new Set<string>();
+    const visible = (el: HTMLElement) => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return false;
+      const rect = el.getBoundingClientRect(), area = box.getBoundingClientRect();
+      return rect.bottom > area.top && rect.top < area.bottom;
+    };
+    const confirm = () => {
+      for (const el of anchors) {
+        const run = el.dataset.unreadRun;
+        if (!run || done.has(run) || !visible(el)) continue;
+        done.add(run);
+        void api.markRead(session, run).catch(() => done.delete(run));
+      }
+    };
+    const observer = new IntersectionObserver(confirm, { root: box });
+    for (const el of anchors) observer.observe(el);
+    window.addEventListener("focus", confirm);
+    document.addEventListener("visibilitychange", confirm);
+    box.addEventListener("scroll", confirm, { passive: true });
+    confirm();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("focus", confirm);
+      document.removeEventListener("visibilitychange", confirm);
+      box.removeEventListener("scroll", confirm);
+    };
+  }, [view, session, unreadKey]);
   const taskStatuses = new Map(data.runs.filter(run => isPendingTask(run.status)).map(run => [run.session, run.status]));
   const taskIndicators = new Map<string, SidebarTaskState>();
   for (const run of data.runs) {
@@ -2185,6 +2344,18 @@ function App() {
   const archivedGroups = allGroups.filter(group => group.archivedAt);
   const conversationGroups = allGroups.filter(group => !group.archivedAt);
   const ungroupedSessions = normalSessions.filter((item) => !item.groupId);
+  // 最近任务悬停时间：按展示线程取宿主与其创建子会话里最新的一次执行时间。
+  const latestTaskAt = useMemo(() => {
+    const hosts = new Map<string, string>();
+    for (const item of data.sessions) if (item.hostSessionId) hosts.set(item.id, item.hostSessionId);
+    const latest = new Map<string, number>();
+    for (const item of data.sessions) {
+      if (!item.updatedAt) continue;
+      const key = hosts.get(item.id) ?? item.id;
+      if ((latest.get(key) ?? 0) < item.updatedAt) latest.set(key, item.updatedAt);
+    }
+    return latest;
+  }, [data.sessions]);
   const pinnedRecentSessions = ungroupedSessions.filter(item => item.pinnedAt);
   const activeRecentSessions = ungroupedSessions.filter((item) => {
     if (item.pinnedAt) return false;
@@ -2208,23 +2379,25 @@ function App() {
     ...(caps?.skills ?? []).filter((skill) => skill.installed && skill.source !== "expert" &&
       (!skillOwner || skill.applicableTo.includes(skillOwner.id))),
   ];
-  const sessionMode = hostThread
+  const sessionMode = hostThread || childThreadSessions.size > 0
     ? (sessionRuns.at(-1)?.mode ?? creationModes.current.get(session) ?? "do")
     : (lastRun?.mode ?? "do");
-  const sessionApprovalMode = nextApprovalMode?.session === session
-    ? nextApprovalMode.mode
-    : lastRun?.approvalMode === "auto" ? "auto" : defaultApprovalMode;
-  const sessionSupportsApproval = sessionMode === "do" && sessionObj?.execution !== "team" &&
+  const sessionSupportsLocalApproval = sessionObj?.execution !== "team" &&
     !sessionObj?.trial && !sessionObj?.scheduled && sessionObj?.agentId !== "expert-builder";
-  const fullAccessDraft = useRef<{ token: string; session?: string } | undefined>(undefined);
+  const sessionSupportsApproval = sessionMode === "do" && sessionSupportsLocalApproval;
+  const sessionApprovals = useMemo(() => session
+    ? savedApprovals.get(session) ?? readSessionApprovals(session)
+    : defaultApprovalPreferences, [session, savedApprovals]);
+  const fullAccessDraft = useRef<{ token: string; session?: string; readOnly: boolean } | undefined>(undefined);
+  const pendingFullFollow = useRef(false);
+  const followUpRef = useRef<((force?: boolean) => void) | undefined>(undefined);
   const [fullAccessPending, setFullAccessPending] = useState(false);
-  const [fullAccessAsk, setFullAccessAsk] = useState<{ session?: string; navigation: number }>();
+  const [fullAccessAsk, setFullAccessAsk] = useState<{ session?: string; navigation: number; readOnly: boolean }>();
 
   function takeFullAccess() {
     const token = fullAccessDraft.current?.token;
     fullAccessDraft.current = undefined;
-    setNewApprovalMode(previous => previous === "full" ? defaultApprovalMode : previous);
-    setNextApprovalMode(previous => previous?.mode === "full" ? undefined : previous);
+    pendingFullFollow.current = false;
     return token;
   }
 
@@ -2232,30 +2405,53 @@ function App() {
     if (token) void api.revokeFullAccess(token).catch(() => undefined);
   }
 
+  function discardFullAccess() {
+    revokeFullAccess(takeFullAccess());
+  }
+
+  function rememberSessionApprovals(targetSession: string, prefs: ApprovalPreferences) {
+    setSavedApprovals(previous => new Map(previous).set(targetSession, prefs));
+    try { localStorage.setItem(sessionApprovalKey(targetSession), JSON.stringify(prefs)); } catch {}
+  }
+
+  function saveApprovalMode(value: ApprovalMode, readOnly: boolean, targetSession?: string) {
+    const field = readOnly ? "localRead" : "task";
+    if (targetSession) {
+      const previous = savedApprovals.get(targetSession) ?? readSessionApprovals(targetSession);
+      rememberSessionApprovals(targetSession, { ...previous, [field]: value });
+    } else setDraftApprovals(previous => ({ ...previous, [field]: value }));
+  }
+
+  function copyMessage(id: string, text: string) {
+    void api.copyText(text).then(() => {
+      setCopiedMessage(id);
+      window.setTimeout(() => setCopiedMessage(current => current === id ? "" : current), 1400);
+    }).catch(() => undefined);
+  }
+
   useEffect(() => {
     const grant = fullAccessDraft.current;
     if (!grant) return;
     const sameDraft = grant.session === undefined
-      ? view === "home" && mode === "do" && !newTeamExecution
-      : view === "session" && grant.session === session && sessionSupportsApproval;
-    if (!sameDraft) revokeFullAccess(takeFullAccess());
-  }, [view, mode, newTeamExecution, session, sessionSupportsApproval]);
+      ? view === "home" && mode === (grant.readOnly ? "ask" : "do") && !newTeamExecution
+      : view === "session" && grant.session === session && sessionSupportsLocalApproval &&
+        sessionMode === (grant.readOnly ? "ask" : "do");
+    if (!sameDraft) discardFullAccess();
+  }, [view, mode, newTeamExecution, session, sessionMode, sessionSupportsLocalApproval]);
 
-  async function chooseApprovalMode(value: ApprovalMode, targetSession?: string) {
-    const update = () => targetSession
-      ? setNextApprovalMode({ session: targetSession, mode: value })
-      : setNewApprovalMode(value);
+  async function chooseApprovalMode(value: ApprovalMode, targetSession?: string, readOnly = false) {
     if (value !== "full") {
-      revokeFullAccess(takeFullAccess());
-      update();
+      discardFullAccess();
+      saveApprovalMode(value, readOnly, targetSession);
       return;
     }
-    const existing = fullAccessDraft.current;
-    if (fullAccessPending || (existing && existing.session === targetSession)) return;
+    // 已经是完全访问档位时不再重复确认；只有从其他档位切换过来才弹授权。
+    const preferences = targetSession ? sessionApprovals : draftApprovals;
+    if (preferences[readOnly ? "localRead" : "task"] === "full" || fullAccessPending) return;
     const navigation = draftNavigation.current;
     try {
       if (fullAccessRestricted(await api.securityRules())) throw Error("设备规则已关闭完全访问");
-      if (navigation === draftNavigation.current) setFullAccessAsk({ session: targetSession, navigation });
+      if (navigation === draftNavigation.current) setFullAccessAsk({ session: targetSession, navigation, readOnly });
     } catch (error) {
       if (navigation === draftNavigation.current) setError(friendlyError(error));
     }
@@ -2264,18 +2460,23 @@ function App() {
   async function confirmFullAccess() {
     const ask = fullAccessAsk;
     if (!ask || fullAccessPending) return;
+    // 上一轮发送因缺少本轮授权而挂起时，确认后继续发出。
+    const resume = pendingFullFollow.current;
+    pendingFullFollow.current = false;
     setFullAccessAsk(undefined);
     setFullAccessPending(true);
     try {
-      const token = await api.requestFullAccess(ask.session);
+      const token = await api.requestFullAccess(ask.session, ask.readOnly ? "local-read" : undefined);
       if (!token) return;
       if (ask.navigation !== draftNavigation.current || viewRef.current !== (ask.session ? "session" : "home")) {
         revokeFullAccess(token);
         return;
       }
-      fullAccessDraft.current = { token, session: ask.session };
-      if (ask.session) setNextApprovalMode({ session: ask.session, mode: "full" });
-      else setNewApprovalMode("full");
+      fullAccessDraft.current = { token, session: ask.session, readOnly: ask.readOnly };
+      saveApprovalMode("full", ask.readOnly, ask.session);
+      if (resume) setTimeout(() => {
+        if (ask.navigation === draftNavigation.current) followUpRef.current?.(true);
+      }, 0);
     } catch (error) {
       setError(friendlyError(error));
     } finally {
@@ -2410,6 +2611,10 @@ function App() {
     if (accountKeyRef.current === accountKey) return;
     accountKeyRef.current = accountKey;
     clearDraftAttachments();
+    for (const draft of sessionComposerDrafts.current.values())
+      for (const item of draft.attachments)
+        if (item.id) void api.removeAttachment(item.id).catch(() => undefined);
+    sessionComposerDrafts.current.clear();
   }, [accountKey]);
 
   function goDirectory(tab: MarketTab) {
@@ -2619,6 +2824,7 @@ function App() {
   }
 
   async function pickAttachments() {
+    setPicker(null);
     try {
       const results = await api.pickAttachments();
       if (!results.length) return;
@@ -2641,13 +2847,14 @@ function App() {
   }
 
   /** 换任务、换会话或发送成功后清空草稿附件；已发送的副本由任务记录接管。 */
-  function clearDraftAttachments() {
+  function clearDraftAttachments(preserveStored = false) {
     const items = draftAttachmentsRef.current;
     for (const item of items) if (item.state === "adding") removedAttachmentKeys.current.add(item.key);
     draftAttachmentsRef.current = [];
     attachmentSources.current.clear();
     setDraftAttachments([]);
-    for (const item of items) if (item.id) void api.removeAttachment(item.id).catch(() => undefined);
+    if (!preserveStored)
+      for (const item of items) if (item.id) void api.removeAttachment(item.id).catch(() => undefined);
   }
 
   function saveAttachment(item: AttachmentCard, runId?: string) {
@@ -2671,6 +2878,16 @@ function App() {
     setCaps(value);
     const expert = value.experts.find((item) => item.id === id);
     if (!expert?.hired) throw Error("专家尚未聘用，请重新聘用后再开工");
+    // 点击展示案例：总是新开一个「新建任务」并把案例文案填进输入框。
+    if (sample !== undefined) {
+      newTask();
+      setMode("do");
+      setExpertId(id);
+      setSkillsList(skillIdsFor(expert));
+      setPrompt(sample);
+      setComposerVersion((value) => value + 1);
+      return;
+    }
     const switchingSession = Boolean(sessionObj && sessionObj.agentId !== "expert-builder" && !sessionObj.trial);
     if (switchingSession) {
       setNextSessionExpert(id === sessionObj?.agentId ? "" : id);
@@ -2681,7 +2898,10 @@ function App() {
     setExpertId(id);
     setSkillsList(skillIdsFor(expert));
     if (!switchingSession && workspaceObj?.kind === "ask") setWorkspace("");
-    if (sample) setPrompt(sample);
+    if (sample) {
+      if (switchingSession) setFollowPrompt(sample);
+      else setPrompt(sample);
+    }
     setComposerVersion((value) => value + 1);
     setView(switchingSession ? "session" : "home");
     setDetail(null);
@@ -2712,7 +2932,18 @@ function App() {
       setSkillsList((list) => list.filter((key) => !key.startsWith(id + "@")));
     return true;
   }
-  function useSkill(id: string) {
+  function useSkill(id: string, sample?: string) {
+    // 点击展示案例：新开一个「新建任务」，输入框填入对应文案。
+    if (sample !== undefined) {
+      newTask();
+      setMode("do");
+      const owner = hiredExperts[0];
+      const info = caps?.skills.find((skill) => skill.id === id);
+      if (info && (!owner || info.applicableTo.includes(owner.id))) setSkillsList([id]);
+      setPrompt(sample);
+      setComposerVersion((value) => value + 1);
+      return;
+    }
     if (!applicableSkills.some((skill) => skill.id === id)) {
       setError("该技能不适用于当前专家，请先选择对应专家");
       return;
@@ -2741,23 +2972,17 @@ function App() {
     classifyNav.current++;
     setIntentPending(false);
     setPendingTurn(null);
-    if (item.id !== session) clearDraftAttachments();
+    const previousOwner = composerOwnerRef.current;
+    if (previousOwner) saveComposerDraft(previousOwner);
+    else if (viewRef.current !== "session") clearDraftAttachments();
     if (fullAccessDraft.current && fullAccessDraft.current.session !== item.id)
-      revokeFullAccess(takeFullAccess());
+      discardFullAccess();
     if (item.projectId && !item.trial && !item.scheduled) {
       const project = data.projects?.find(entry => entry.id === item.projectId);
       if (project) expandWorkspace(item.projectId);
     }
-    setNextSessionExpert("");
-    followSkillsChanged.current = false;
-    if (connectorDraftSession.current !== item.id) {
-      taskReferenceDraft.clear();
-      resetConnectorDraft();
-      setMaterialFiles([]);
-    }
-    setSkillsList(runs.findLast((run) => run.session === item.id)?.skills ?? []);
+    restoreComposerDraft(item.id, runs.findLast((run) => run.session === item.id)?.skills ?? []);
     setComposerVersion((value) => value + 1);
-    connectorDraftSession.current = item.id;
     const navigation = ++draftNavigation.current;
     setDraft(initialDraft);
     if (!initialDraft && item.agentId !== "expert-builder") {
@@ -2766,7 +2991,6 @@ function App() {
       }).catch(() => undefined);
     }
     setTrialWorkspace("");
-    setTrialExpertId("");
     setSession(item.id);
     setWorkspace(item.workspace);
     setView("session");
@@ -2881,19 +3105,21 @@ function App() {
   }
 
   function newTask() {
-    if (fullAccessDraft.current) revokeFullAccess(takeFullAccess());
+    discardFullAccess();
+    setDraftApprovals(defaultApprovalPreferences);
     pendingSessionRef.current = "";
     classifyNav.current++;
     setIntentPending(false);
     setEntryIntent("");
-    taskReferenceDraft.clear();
-    clearDraftAttachments();
+    if (viewRef.current !== "session") taskReferenceDraft.clear();
+    const previousOwner = composerOwnerRef.current;
+    if (previousOwner) saveComposerDraft(previousOwner);
+    clearDraftAttachments(Boolean(previousOwner));
+    changeComposerOwner("");
     setPendingTurn(null);
     followSkillsChanged.current = false;
     setOwnership({ kind: "none" });
     setTeamExecution(false);
-    setNewApprovalMode(defaultApprovalMode);
-    setNextApprovalMode(undefined);
     setMaterialFiles([]);
     setNextSessionExpert("");
     setExpertId("");
@@ -2921,6 +3147,7 @@ function App() {
     newTask();
     setMode("ask");
     if (draft) {
+      setDraftApprovals(draftApprovals);
       setPrompt(draft);
       setComposerVersion((value) => value + 1);
     }
@@ -2930,14 +3157,16 @@ function App() {
     newTask();
     setMode("do");
     if (draft) {
+      setDraftApprovals(draftApprovals);
       setPrompt(draft);
       setComposerVersion((value) => value + 1);
     }
   }
   async function showFirstRun({ runId, sessionId }: { runId: string; sessionId: string }, navigation: number, groupId?: string) {
+    rememberSessionApprovals(sessionId, draftApprovals);
     const d = await refresh();
     if (navigation !== draftNavigation.current || viewRef.current !== "home") return false;
-    setPendingTurn(turn => turn ? { ...turn, runId } : turn);
+    setPendingTurn(turn => turn ? { ...turn, session: sessionId, runId } : turn);
     taskReferenceDraft.clear();
     connectorDraftSession.current = sessionId;
     const nextSession = d.sessions.find(item => item.id === sessionId);
@@ -2948,8 +3177,10 @@ function App() {
         ? groups.expandedGroupIds : [groupId, ...groups.expandedGroupIds].slice(0, 200) });
     }
     setSession(sessionId);
+    setDraftApprovals(defaultApprovalPreferences);
     if (nextSession) setWorkspace(nextSession.workspace);
     pendingSessionRef.current = sessionId;
+    changeComposerOwner(sessionId);
     setView("session");
     remember(nextSession?.workspace ?? workspace, sessionId);
     return true;
@@ -2979,6 +3210,9 @@ function App() {
     const message = prompt.trim();
     const groupId = newGroupId || undefined;
     const projectId = newProject || undefined;
+    const approvalMode = mode === "do" && !newTeamExecution ? draftApprovals.task : undefined;
+    const hasTypedSources = hasLocalPathInput(message);
+    const localReadApprovalMode = mode === "ask" && hasTypedSources ? draftApprovals.localRead : undefined;
     // 入口只提供输入引导；这条消息到底走哪条流程，由统一意图判断决定。
     const { intent, cancelled } = await classifyIntent(message, mode, undefined, draft?.id);
     if (cancelled) return;
@@ -2987,7 +3221,7 @@ function App() {
       return;
     }
     if (intent?.action === "create" && intent.kind) {
-      await routeCapabilityCreation(message, intent.kind);
+      await routeCapabilityCreation(message, intent.kind, intent);
       return;
     }
     const chosen = expertId;
@@ -2998,22 +3232,36 @@ function App() {
     }
     if (!taskReferenceDraft.ready(message, materialFiles.length + plazaRefs.length === 1)) return;
     const reference = taskReferenceDraft.selected;
-    if (mode === "do" && requiresLocalFiles && !hasFileAccess) {
-      setError("请通过＋添加文件，或选择一个分组");
+    if (mode === "do" && requiresLocalFiles && !hasFileAccess && !hasTypedSources) {
+      setError("请输入本地文件路径，或通过＋添加资料");
       return;
+    }
+    // 档位已选为完全访问时直接签发本轮授权；只有从其他档位切换时才需要手动确认。
+    const navigation = draftNavigation.current;
+    let fullAccessToken: string | undefined;
+    if (approvalMode === "full" || localReadApprovalMode === "full") {
+      const readOnly = localReadApprovalMode === "full";
+      const grant = fullAccessDraft.current;
+      fullAccessToken = grant && !grant.session && grant.readOnly === readOnly ? takeFullAccess() : undefined;
+      if (!fullAccessToken) {
+        try {
+          fullAccessToken = (await api.requestFullAccess(undefined, readOnly ? "local-read" : undefined)) ?? undefined;
+          if (!fullAccessToken) throw Error("未能获取完全访问授权，请重新选择「完全访问」并确认");
+        } catch (error) { setError(friendlyError(error)); return; }
+      }
+      if (navigation !== draftNavigation.current || viewRef.current !== "home") {
+        revokeFullAccess(fullAccessToken);
+        return;
+      }
     }
     setPending(true);
     setError("");
     setPicker(null);
     followLatest.current = true;
     setReadingHistory(false);
-    const navigation = draftNavigation.current;
-    const approvalMode = mode === "do" && !newTeamExecution ? newApprovalMode : undefined;
-    const fullAccessToken = approvalMode === "full" ? takeFullAccess() : undefined;
     setPendingTurn({
       message,
       mode,
-      approvalMode,
       attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
     });
     // 新任务切到会话后，乐观占位要留到真正的任务记录进入状态快照，
@@ -3026,6 +3274,7 @@ function App() {
         mode,
         execution: newTeamExecution ? "team" : undefined,
         approvalMode,
+        localReadApprovalMode,
         expertId: chosen || undefined,
         projectId,
         groupId,
@@ -3059,7 +3308,7 @@ function App() {
     }
   }
 
-  async function followUp() {
+  async function followUp(force = false) {
     if (workspaceHistory) return;
     const draftOpen = Boolean(draft && !(draft.enabledVersion && draft.enabledRevision === draft.revision));
     // 宿主线程里的创建回合仍然走创建助手；启用后自动回到普通任务。
@@ -3068,7 +3317,7 @@ function App() {
       if (draft && draftOpen) await sendCreate();
       return;
     }
-    if (!sessionObj || !followPrompt.trim() || pending || active || intentPending || fullAccessPending) return;
+    if (!sessionObj || !followPrompt.trim() || pending || active || intentPending || (!force && fullAccessPending)) return;
     if (draftAttachments.some((item) => item.state === "adding")) {
       setError("附件正在添加，请稍候再发送");
       return;
@@ -3090,24 +3339,41 @@ function App() {
       return;
     }
     if (intent?.action === "create" && intent.kind) {
-      await routeCapabilityCreation(message, intent.kind);
+      await routeCapabilityCreation(message, intent.kind, intent);
       return;
     }
     const supportsReference = !sessionObj.trial && !sessionObj.scheduled;
     const followFileCount = materialFiles.length + (connectorDraftSession.current === sessionObj.id ? plazaRefs.length : 0);
     if (supportsReference && !taskReferenceDraft.ready(message, followFileCount === 1)) return;
     const reference = supportsReference ? taskReferenceDraft.selected : undefined;
+    const approvalMode = sessionSupportsApproval ? sessionApprovals.task : undefined;
+    const localReadApprovalMode = sessionMode === "ask" && sessionSupportsLocalApproval && hasLocalPathInput(message)
+      ? sessionApprovals.localRead : undefined;
+    // 档位已选为完全访问时直接签发本轮授权；只有从其他档位切换时才需要手动确认。
+    let fullAccessToken: string | undefined;
+    if (approvalMode === "full" || localReadApprovalMode === "full") {
+      const readOnly = localReadApprovalMode === "full";
+      const grant = fullAccessDraft.current;
+      fullAccessToken = grant?.session === sessionObj.id && grant.readOnly === readOnly ? takeFullAccess() : undefined;
+      if (!fullAccessToken) {
+        try {
+          fullAccessToken = (await api.requestFullAccess(sessionObj.id, readOnly ? "local-read" : undefined)) ?? undefined;
+          if (!fullAccessToken) throw Error("未能获取完全访问授权，请重新选择「完全访问」并确认");
+        } catch (error) { setError(friendlyError(error)); return; }
+      }
+      if (viewRef.current !== "session" || scopeRef.current.session !== sessionObj.id) {
+        revokeFullAccess(fullAccessToken);
+        return;
+      }
+    }
     setPending(true);
     setError("");
     setPicker(null);
     followLatest.current = true;
     setReadingHistory(false);
-    const approvalMode = sessionSupportsApproval ? sessionApprovalMode : undefined;
-    const fullAccessToken = approvalMode === "full" ? takeFullAccess() : undefined;
     setPendingTurn({
       message,
       mode: sessionMode,
-      approvalMode,
       session: sessionObj.id,
       attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
     });
@@ -3117,6 +3383,7 @@ function App() {
         requestId: crypto.randomUUID(),
         mode: sessionMode,
         approvalMode,
+        localReadApprovalMode,
         agentId: nextSessionExpert || sessionObj.agentId,
         skills: followSkillsChanged.current || nextSessionExpert ? skillsList : undefined,
         connectorSelections: connectorSelections.length
@@ -3135,7 +3402,6 @@ function App() {
       }, fullAccessToken);
       setPendingTurn((turn) => turn ? { ...turn, runId: id } : turn);
       setFollowPrompt("");
-      setNextApprovalMode(undefined);
       clearDraftAttachments();
       if (viewRef.current !== "session" || scopeRef.current.session !== sessionObj.id) {
         await refresh();
@@ -3155,6 +3421,7 @@ function App() {
       setComposerVersion((value) => value + 1);
     }
   }
+  followUpRef.current = followUp;
   function openUpdate() {
     setUpdateOpen(true);
     setUpdateError("");
@@ -3212,7 +3479,7 @@ function App() {
       ? ({
           left: Math.max(
             12,
-            Math.min(pickerAnchor.left, window.innerWidth - 540),
+            Math.min(pickerAnchor.left, window.innerWidth - 640),
           ),
           alignItems: openBelow ? "flex-start" : "flex-end",
           ["--pick-space" as string]: pickSpace + "px",
@@ -3384,7 +3651,7 @@ function App() {
                           }
                           key={skill.id}
                           aria-pressed={skillsList.includes(skill.id)}
-                          onClick={() => toggleSkill(skill.id)}
+                          onClick={() => { toggleSkill(skill.id); setPicker(null); }}
                         >
                           <span
                             className="pk-square"
@@ -3427,7 +3694,6 @@ function App() {
               {picker === "connectors" && (
                 <>
                   {search("搜索连接器")}
-                  {!connectorAccount && <button type="button" className="pkrow" onClick={() => void openSettings("connection")}>登录 Steplume 账号</button>}
                   {!connectorPlugins.length && (
                     <div className="pklist">
                       <EmptyState compact>请先从连接器市场安装连接器。</EmptyState>
@@ -3453,7 +3719,7 @@ function App() {
                               }
                               key={item.slug}
                               aria-pressed={connectorSelections.includes(item.slug)}
-                              onClick={() => toggleConnectorPlugin(item.slug)}
+                              onClick={() => { toggleConnectorPlugin(item.slug); setPicker(null); }}
                             >
                               <span
                                 className="pk-square"
@@ -3499,12 +3765,16 @@ function App() {
       </>
     );
   }
-  function taskComposer(inSession = false, creation?: { creating: boolean; skill: boolean; locked: boolean }) {
+  function taskComposer(inSession = false, creation?: { creating: boolean; locked: boolean }) {
     const bound = inSession && view === "session" && Boolean(sessionObj);
+    const approvalPreferences = bound ? sessionApprovals : draftApprovals;
     const pendingHere = pendingTurn && (pendingTurn.session === session || !bound && !pendingTurn.session);
     const composerMode = inSession ? pendingHere && pendingTurn ? pendingTurn.mode : sessionMode : mode;
     // 创建回合跑在同一条线程的子会话里，停止/排队状态按整条线程显示。
     const currentRun = bound && active ? active : undefined;
+    const readOnlyApproval = composerMode === "ask" && !creation?.creating &&
+      hasLocalPathInput(inSession ? currentRun?.prompt ?? followPrompt : prompt);
+    const waitingTrial = currentRun?.trial && currentRun.status === "waiting";
     const canSelectTeamExecution = enableNewTeamExecution && !bound &&
       data.projects?.some((item) => item.id === newProject);
     const existingTeam = bound && sessionObj?.execution === "team";
@@ -3603,13 +3873,21 @@ function App() {
         )}
       </>
     );
+    const selectedSkills = skillsList.flatMap((id) => {
+      const skill = applicableSkills.find((item) => item.id === id)
+        ?? caps?.skills?.find((item) => item.id === id);
+      return skill ? [skill] : [];
+    });
     const hasMetaChips = Boolean(
-      effectiveExpert || connectorSelections.length,
+      effectiveExpert || connectorSelections.length || selectedSkills.length,
     );
     const metaChips = (
       <>
         {effectiveExpert && (
-          <span className="connector-pill">
+          <span className="connector-pill" data-kind="expert" title={effectiveExpert.name}>
+            <span className="connector-pill-kind" aria-hidden="true">
+              <PickerIcon name="profile" /><em>专家</em>
+            </span>
             <button
               type="button"
               className="connector-pill-label"
@@ -3630,7 +3908,10 @@ function App() {
           const plugin = connectorPlugins.find((item) => item.slug === slug);
           const name = plugin?.displayName ?? slug;
           return (
-            <span className="connector-pill" key={slug}>
+            <span className="connector-pill" data-kind="connector" key={slug}>
+              <span className="connector-pill-kind" aria-hidden="true">
+                <PickerIcon name="db" /><em>连接器</em>
+              </span>
               <button
                 type="button"
                 className="connector-pill-label"
@@ -3648,6 +3929,27 @@ function App() {
             </span>
           );
         })}
+        {selectedSkills.map((skill) => (
+          <span className="connector-pill" data-kind="skill" key={"skill:" + skill.id} title={skill.name}>
+            <span className="connector-pill-kind" aria-hidden="true">
+              <PickerIcon name="spark" /><em>技能</em>
+            </span>
+            <button
+              type="button"
+              className="connector-pill-label"
+              onClick={(event) => void openPicker("skills", event.currentTarget)}
+            >
+              {skill.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSkill(skill.id)}
+              aria-label={"移出 " + skill.name}
+            >
+              ×
+            </button>
+          </span>
+        ))}
       </>
     );
     const hint = intentPending
@@ -3656,7 +3958,7 @@ function App() {
       ? "排队中，可以先写下一条"
       : currentRun ? "可以先写下一条，本轮结束后发送"
       : composerMode === "do" && requiresLocalFiles && !hasFileAccess && !inSession
-        ? "请通过＋添加资料文件夹，或选择一个分组"
+        ? "可输入本地资料路径，或通过＋添加资料"
         : "";
     const plus = (
       <button
@@ -3702,25 +4004,29 @@ function App() {
       mode={composerMode}
       value={inSession ? pendingHere ? "" : followPrompt : prompt}
       version={composerVersion}
-      placeholder={inSession && creation?.creating
-        ? creation.skill ? "继续补充要求，或输入「确认安装」…" : "继续补充要求，或输入「确认启用」…"
+      placeholder={waitingTrial ? "请在试运行的卡片里回复或确认操作" : inSession && creation?.creating
+        ? "继续补充要求…"
         : !inSession && entryIntent
           ? `描述你想创建的${entryIntent}；也可以直接问别的`
           : composerMode === "ask" ? "问问 Steplume：校本口径、材料要点" : "说清要交什么：给谁看、做什么用、有什么要求"}
       label={inSession ? "继续任务" : undefined}
       inputRef={inSession ? sessionInput : undefined}
-      disabled={pending || createPending || intentPending || Boolean(creation?.locked)}
+      disabled={pending || createPending || intentPending || Boolean(creation?.locked) || Boolean(waitingTrial)}
       onChange={inSession ? setFollowPrompt : setPrompt}
       onSubmit={submit}
       add={plus}
-      approval={composerMode === "do" && (inSession ? sessionSupportsApproval : !newTeamExecution) &&
+      approval={(composerMode === "do" || readOnlyApproval) && (inSession ? sessionSupportsLocalApproval : !newTeamExecution) &&
         <TaskApprovalControl
           key={bound ? session : "new"}
-          value={currentRun?.approvalMode ?? (pendingHere ? pendingTurn?.approvalMode : undefined) ??
-            (inSession ? sessionApprovalMode : newApprovalMode)}
-          disabled={pending || createPending || fullAccessPending || Boolean(currentRun)}
+          value={readOnlyApproval ? approvalPreferences.localRead : approvalPreferences.task}
+          readOnly={readOnlyApproval}
+          disabled={pending || createPending || intentPending || fullAccessPending || Boolean(currentRun)}
+          hint={creation?.creating ? "所选档位用于后续的普通任务。创建草稿使用专用流程。"
+            : currentRun?.approvalMode && currentRun.approvalMode !== approvalPreferences.task
+              ? `正在运行的任务使用「${approvalModeLabels[currentRun.approvalMode]}」，所选档位用于后续任务。`
+              : readOnlyApproval ? "此档位用于聊天中点名的本地资料读取" : undefined}
           onOpen={() => { setPicker(null); taskReferenceDraft.close(); }}
-          onChange={value => void chooseApprovalMode(value, inSession ? session : undefined)}
+          onChange={value => void chooseApprovalMode(value, bound ? session : undefined, readOnlyApproval)}
         />}
       send={submitButton}
       ownership={ownershipBar}
@@ -3756,7 +4062,7 @@ function App() {
     const samples = creationSamples.length ? creationSamples : expertSamples.length ? expertSamples : defaultAskSamples;
     const sampleIcons = ["search", "file", "chat"] as const;
     const recentAsks = normalSessions.filter((item) => recentRuns(item)?.mode === "ask").slice(0, 3);
-    const hint = mode === "do" && requiresLocalFiles && !hasFileAccess ? "请通过＋添加资料文件夹，或选择一个分组" : "";
+    const hint = mode === "do" && requiresLocalFiles && !hasFileAccess ? "可输入本地资料路径，或通过＋添加资料" : "";
 
     return (
       <section
@@ -3879,7 +4185,7 @@ function App() {
   function settingsView() {
     const tabs = [
       ["general", "通用", ["通用", "开机自启", "启动", "存储", "任务文件", "保存位置", "应用存储", "缓存", "清理", "数据目录", "文件夹"]],
-      ["connection", "连接", ["连接", "模型", "服务商", "模型名称", "API Key", "密钥", "Steplume 账号", "登录", "连接器"]],
+      ["connection", "连接", ["连接", "模型", "服务商", "模型名称", "API Key", "密钥", "连接器"]],
       ["memory", "记忆", ["记忆", "长期记忆", "偏好"]],
       ["security", "安全中心", ["安全中心", "AI 安全防护", "模型安全复核", "任务访问控制", "完全访问",
         "执行前风险审查", "工具内容注入防护", "敏感信息外发保护", "禁止工具", "禁止站点", "命令规则", "网址路径规则",
@@ -4131,13 +4437,6 @@ function App() {
               )}
             </SettingsSection>
           )}
-          {settingsTab === "connection" && (
-            <ConnectorAccountSettings key={connectorAccount?.endpoint + ":" + connectorAccount?.username}
-              account={connectorAccount}
-              login={(endpoint, username, password) => changeConnectorAccount(() => api.connectorLogin(endpoint, username, password))}
-              logout={() => changeConnectorAccount(() => api.connectorLogout())}
-            />
-          )}
           {settingsTab === "memory" && (
             <>
             <SettingsSection title="长期记忆">
@@ -4149,11 +4448,11 @@ function App() {
                 <p className="memory-part-desc">手动添加的偏好会在相关任务中优先使用。</p>
               {memory ? (
                 <>
-                  <div className="memory-compose">
+                  <div className={"memory-compose" + (editingMemory ? " editing" : "")}>
                     <textarea
                       value={memoryText}
                       maxLength={200}
-                      rows={4}
+                      rows={3}
                       placeholder="如：交付物默认导出 Word"
                       onChange={(event) => setMemoryText(event.target.value)}
                       onKeyDown={(event) => {
@@ -4164,6 +4463,9 @@ function App() {
                       }}
                     />
                     <div className="memory-compose-foot">
+                      <span className="memory-compose-meta">
+                        {editingMemory ? "正在编辑这条偏好" : "Enter 添加 · Shift + Enter 换行"} · {memoryText.length}/200
+                      </span>
                       {editingMemory && <button type="button" className="quiet" disabled={settingsBusy} onClick={() => {
                         setEditingMemory(undefined);
                         setMemoryText("");
@@ -4181,11 +4483,12 @@ function App() {
                   {!!memory.items.length && (
                     <div className="memory-list">
                       {memory.items.map((item) => (
-                        <div className="memory-row" key={item.id}>
+                        <div className={"memory-row" + (editingMemory === item.id ? " editing" : "")} key={item.id}>
                           <div>
                             <b>{item.text}</b>
                             <small>
-                              {item.createdAt} · {item.source}
+                              <span className="memory-date">{item.createdAt}</span>
+                              <span className="memory-tag">{item.source}</span>
                             </small>
                           </div>
                           {deletingMemory === item.id ? (
@@ -4310,7 +4613,8 @@ function App() {
     const status = enabled
       ? (skill ? "已安装" : "已启用")
       : waiting ? "待选择" : running ? "生成中" : stopped ? "已停止" : ready ? "待确认" : "待补充";
-    const message = (latest?.liveText || latest?.result || "").trim();
+    const message = latest ? draftReplyText(latest.liveText || latest.result, latest).trim() : "";
+    const confirmationError = !enabled && confirmationErrorFor(value);
     return (
       <aside className="in-page-draft" aria-label={skill ? "技能草稿" : "专家草稿"}>
         <header>
@@ -4353,6 +4657,7 @@ function App() {
           )}
         </div>
         <footer>
+          {confirmationError && <InlineMessage tone="error">{confirmationError}</InlineMessage>}
           <div className="draft-actions">
             {running && latest ? (
               <button type="button" disabled={panelBusy} onClick={() => void act(() => api.cancel(latest.id))}>
@@ -4367,7 +4672,7 @@ function App() {
               </button>
             )}
             {!enabled && (
-              <button type="button" disabled={panelBusy || running} onClick={() => void discardInPageDraft()}>
+              <button type="button" disabled={panelBusy} onClick={() => void discardInPageDraft()}>
                 放弃
               </button>
             )}
@@ -4417,7 +4722,7 @@ function App() {
     const pendingTitle = pendingTurn && (starting || pendingSessionRef.current === session)
       ? pendingTurn.message : "";
     const taskTitle = pendingTitle || sessionObj?.title || currentDraft?.name || (creatingSkill ? "创建技能" : creating ? "创建专家" : "未命名会话");
-    const turns = starting ? [] : currentDraft ? threadRuns : sessionRuns;
+    const turns = starting ? [] : threadRuns;
     const optimistic = pendingTurn &&
       (starting || pendingTurn.session === session || pendingSessionRef.current === session) &&
       !turns.some((run) => run.id === pendingTurn.runId) ? pendingTurn : null;
@@ -4432,6 +4737,25 @@ function App() {
           </EmptyState>
         </section>
       );
+    // 启用确认卡属于创建那一轮回复的内容，作为回复尾部渲染，复制/时间落在卡片之后。
+    function draftConfirmation() {
+      if (!canConfirmDraft || !currentDraft) return undefined;
+      return <div className="task-confirmation-row">
+        <DraftConfirmation
+          key={currentDraft.id + ":" + currentDraft.revision}
+          name={currentDraft.name}
+          skill={creatingSkill}
+          actions={[...(currentDraft.actions ?? []), ...currentDraft.skills.flatMap((skill) => skill.actions ?? [])]}
+          wordTemplate={currentDraft.wordTemplate}
+          wordTemplates={currentDraft.resources.filter(item => item.kind === "docx" && item.size > 0).map(item => item.name)}
+          chooseWordTemplate={name => void chooseDraftWordTemplate(name)}
+          busy={createPending}
+          error={confirmationErrorFor(currentDraft)}
+          confirm={() => void enableDraft()}
+          defer={() => sessionInput.current?.focus()}
+        />
+      </div>;
+    }
     return (
       <section className={"session conversation" + (inPageDraft && draftPanelOpen ? " with-draft-panel" : "")}>
         <div className="session-bar">
@@ -4450,10 +4774,11 @@ function App() {
               <p>描述任务，Steplume 会按本轮专家和能力执行。</p>
             </div>
           )}
-          {turns.map((run) => (
+          {turns.map((run, index) => (
             <div className="turn" key={run.id} data-run-id={run.id}>
               {!eventsByRun.get(run.id)?.some(event => event.type === "run.continued" && turns.some(item => item.id === event.ref)) &&
-                <div className="prompt">{run.prompt}</div>}
+                <PromptBubble text={run.prompt} at={eventsByRun.get(run.id)?.find(event => event.at)?.at}
+                  copied={copiedMessage === run.id} onCopy={() => copyMessage(run.id, run.prompt)} />}
               {!!run.attachments?.length && (
                 <AttachmentCards
                   items={run.attachments.map((item) => ({ key: item.id, ...item, state: "ready" as const }))}
@@ -4490,6 +4815,13 @@ function App() {
                   sessionInput.current?.focus();
                 }}
                 answer={api.answer} errorText={friendlyError} openLink={url => void act(() => api.openReplyLink(url))} artifactStates={data.artifactStates} fileAction={(id,action)=>void act(()=>api.projects.artifact(id,action))} exportReport={id => void act(() => api.exportReport(id))}
+                 answerTrialFiles={api.answerTrialFiles}
+                 retryTrial={run.trial && currentDraft && !enabled && !workspaceHistory &&
+                   run.draftId === currentDraft.id && run.draftRevision === currentDraft.revision ? async (supplement, pickWorkspace) => {
+                     const next = await api.retryTrial(run.id, supplement, pickWorkspace);
+                     if (next) await refresh();
+                     return Boolean(next);
+                   } : undefined}
                 pendingById={pendingById}
                 resumePending={async (id, supplement) => {
                   await api.resumePending(id, supplement);
@@ -4498,7 +4830,15 @@ function App() {
                 retryBatch={async (id) => {
                   await api.retryBatchApproval(id);
                   await refresh();
-                }} />
+                }}
+                copyText={copyMessage}
+                copiedKey={copiedMessage}
+                replyAt={eventsByRun.get(run.id)?.filter(event => event.at).at(-1)?.at}
+                tail={eventsByRun.get(run.id)?.some(event => event.type === "connector.creation-requested")
+                  ? <button type="button" className="draft-action"
+                      onClick={() => setLocalConnectorDraft({ seed: connectorDraftFromMessage(run.prompt) })}>
+                    打开连接器草稿
+                  </button> : index === turns.length - 1 ? draftConfirmation() : undefined} />
             </div>
           ))}
           {inPageRequests.filter((item) => item.session === session).map((item) => (
@@ -4513,35 +4853,17 @@ function App() {
             </div>
           ))}
           {optimistic && <div className="turn" data-pending-turn>
-            <div className="prompt">{optimistic.message}</div>
+            <PromptBubble text={optimistic.message}
+              copied={copiedMessage === "pending"} onCopy={() => copyMessage("pending", optimistic.message)} />
             {!!optimistic.attachments?.length && (
               <AttachmentCards items={optimistic.attachments} />
             )}
             <StatusText tone="muted" className="task-starting">{intentPending ? "正在判断这条消息的去向…" : "正在启动…"}</StatusText>
           </div>}
-          {enabled && (hostThread
-            ? !sessionRuns.length
-            : !threadRuns.some((run) =>
-                data.events.some((event) => event.run === run.id && event.type === "expert.enabled")
-              )) && (
-            <div className="turn"><p className="message">{creatingSkill ? "已安装技能" : "已启用专家"}「{currentDraft?.name}」 · v{currentDraft?.enabledVersion}{hostThread && !creatingSkill ? "，可以继续在这个会话里输入任务。" : "，可在「" + (creatingSkill ? "我的技能" : "我的专家") + "」使用。"}</p></div>
-          )}
+          {!turns.length && draftConfirmation()}
         </section>
         <ConversationOutline turns={turns} container={history} />
         </div>
-        {canConfirmDraft && (
-          <div className="task-confirmation-row">
-            <DraftConfirmation
-              key={currentDraft.id + ":" + currentDraft.revision}
-              name={currentDraft.name}
-              skill={creatingSkill}
-              actions={[...(currentDraft.actions ?? []), ...currentDraft.skills.flatMap((skill) => skill.actions ?? [])]}
-              busy={createPending}
-              confirm={() => void enableDraft()}
-              defer={() => sessionInput.current?.focus()}
-            />
-          </div>
-        )}
         <footer className="conversation-footer">
           {inPageDraft && (
             <div className="draft-bar">
@@ -4586,7 +4908,13 @@ function App() {
             <div className="draft-action-bar">
               <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
                 onClick={() => void addDraftResource()}>
-                <EntryIcon name="file" /><span>添加模板或样例</span>
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                  strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9.3 2H4.6A1.6 1.6 0 0 0 3 3.6v8.8A1.6 1.6 0 0 0 4.6 14h6.8a1.6 1.6 0 0 0 1.6-1.6V5.5Z" />
+                  <path d="M9.3 2v3.5H13" />
+                  <path d="M8 8.2v3.6M6.2 10h3.6" />
+                </svg>
+                <span>添加模板或样例</span>
               </button>
               {currentDraft.resources.map((resource) => (
                 <button type="button" key={resource.name} className="draft-action on"
@@ -4598,33 +4926,23 @@ function App() {
                 </button>
               ))}
               {currentDraft.instructions.trim() && (
-                creatingSkill && !skillTrialExpert ? (
-                  <HelpText as="span" className="draft-action-hint">{missingTrialExpert}</HelpText>
-                ) : (
-                  <>
-                    {creatingSkill && skillTrialExpert && (
-                      <select className="draft-action-select" aria-label="试运行专家"
-                        disabled={Boolean(active) || createPending}
-                        value={skillTrialExpert.id} onChange={(event) => setTrialExpertId(event.target.value)}>
-                        {hiredExperts.map((expert) => <option key={expert.id} value={expert.id}>{expert.name}</option>)}
-                      </select>
-                    )}
-                    <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
-                      onClick={() => void startTrial()}>
-                      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
-                        strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M5.2 3.4v9.2L12.6 8Z" />
-                      </svg>
-                      <span>试运行</span>
-                    </button>
-                  </>
-                )
+                <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
+                  onClick={() => void startTrial()}>
+                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+                    strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5.2 3.4v9.2L12.6 8Z" />
+                  </svg>
+                  <span>试运行</span>
+                </button>
               )}
-              <button type="button" className="draft-action" disabled={Boolean(active) || createPending}
+              <button type="button" className="draft-action" disabled={createPending}
                 onClick={() => void discardExpertCreation()}>
                 <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
-                  strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                  <path d="m4 4 8 8M12 4l-8 8" />
+                  strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2.6 4.1h10.8" />
+                  <path d="M6.2 4.1V2.9c0-.5.4-.9.9-.9h1.8c.5 0 .9.4.9.9v1.2" />
+                  <path d="m4.1 4.1.55 8.4c.05.72.65 1.3 1.37 1.3h4.06c.72 0 1.32-.58 1.37-1.3l.55-8.4" />
+                  <path d="M6.6 6.6v4.3M9.4 6.6v4.3" />
                 </svg>
                 <span>放弃本次创建</span>
               </button>
@@ -4632,7 +4950,6 @@ function App() {
           )}
           {!workspaceHistory && !historyOnly && taskComposer(true, {
             creating,
-            skill: creatingSkill,
             locked: Boolean(creating && (!currentDraft || enabled)),
           })}
         </footer>
@@ -4938,14 +5255,6 @@ function App() {
             </span>
             <span className="nav-label">定时工作</span>
           </button>
-          <button type="button" className={view === "collab" ? "on" : ""} aria-label="协作项目"
-            data-label="协作项目" onClick={() => { setView("collab"); setPicker(null); setDetail(null); }}>
-            <span className="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v2" />
-              </svg>
-            </span><span className="nav-label">协作项目</span><span className="nav-badge">Beta</span>
-          </button>
           <button type="button" className={view === "library" ? "on" : ""} aria-label="资料库"
             data-label="资料库" onClick={() => { setView("library"); setPicker(null); setDetail(null); }}>
             <span className="nav-icon" aria-hidden="true"><LibraryGlyph /></span>
@@ -5018,7 +5327,8 @@ function App() {
             {[...pinnedRecentSessions, ...activeRecentSessions, ...idleRecentSessions.slice(0, recentShown)].map((item) => {
               const indicator = taskIndicators.get(item.id);
               return <SessionRow key={item.id} task={item}
-                selected={session === item.id && view === "session"} indicator={indicator} updatedAt={item.updatedAt}
+                selected={session === item.id && view === "session"} indicator={indicator}
+                updatedAt={latestTaskAt.get(item.id) ?? item.updatedAt} relativeTime
                 onSelect={() => selectSession(item)}
                 onPin={() => void toggleTaskPin(item)}
                 onRename={() => setWorkspaceDialog({ kind: "renameTask", task: item })}
@@ -5052,10 +5362,10 @@ function App() {
           onClick={() => setAccountOpen((value) => !value)}
         >
           <span className="account-avatar" aria-hidden="true">
-            本
+            {account.username.slice(0, 1)}
           </span>
           <span className="account-text">
-            <b>本机用户</b>
+            <b>{account.username}</b>
             <small>个人工作台</small>
           </span>
         </button>
@@ -5066,6 +5376,12 @@ function App() {
               onClick={() => setAccountOpen(false)}
             />
             <div className="account-pop" role="menu" aria-label="用户菜单">
+              <button type="button" role="menuitem" className="account-pop-item" onClick={() => void leaveAccount(true)}>
+                切换账号
+              </button>
+              <button type="button" role="menuitem" className="account-pop-item" onClick={() => void leaveAccount()}>
+                退出登录
+              </button>
               <button
                 type="button"
                 role="menuitem"
@@ -5166,16 +5482,16 @@ function App() {
         )}
         {view === "collab" && <CollabPage
           key={connectorAccount ? connectorAccount.endpoint + ":" + connectorAccount.username : "signed-out"}
-          account={connectorAccount} api={api.collab} onLogin={() => void openSettings("connection")}
+          account={connectorAccount} api={api.collab} onLogin={() => void api.desktopAuthRestore()}
           openLibraryPicker={openLibraryPicker}
           openLink={url => void act(() => api.openReplyLink(url))} />}
         {view === "plaza" && <PlazaPage key={connectorAccount ? connectorAccount.endpoint + ":" + connectorAccount.username : "public"}
-          account={connectorAccount} onLogin={() => void openSettings("connection")} onQuote={quoteFromPlaza} />}
+          account={connectorAccount} onLogin={() => void api.desktopAuthRestore()} onQuote={quoteFromPlaza} />}
         {view === "library" && (
           <LibraryView
             accountKey={connectorAccount ? connectorAccount.endpoint + ":" + connectorAccount.username : ""}
             signedIn={Boolean(connectorAccount)}
-            onLogin={() => void openSettings("connection")}
+            onLogin={() => void api.desktopAuthRestore()}
             onOpenTask={openResultSession}
           />
         )}
@@ -5255,6 +5571,7 @@ function App() {
               onOpenDraft={(id) => void openDraft(id)}
               errorText={friendlyError}
               onCreate={createIntent}
+              onCreateConnector={() => setLocalConnectorDraft({ seed: connectorDraftFromMessage("") })}
               onSkillPackage={skillPackage}
             />
           ) : (
@@ -5308,6 +5625,25 @@ function App() {
         <button type="button" className="pending-notice-close" aria-label="关闭提示"
           onClick={() => setPendingNotice(null)}>×</button>
       </div>}
+      {localConnectorDraft && <LocalConnectorDialog
+        seed={localConnectorDraft.seed}
+        check={api.checkLocalConnector}
+        discard={api.discardLocalConnectorCheck}
+        close={() => setLocalConnectorDraft(undefined)}
+        save={async (id, tools) => {
+          const saved = await api.saveLocalConnector(id, tools);
+          setConnectorPlugins(saved.plugins);
+          if (localConnectorDraft.message && scopeRef.current.session === (localConnectorDraft.session ?? "")) {
+            const clearOriginal: (message: string) => string = message =>
+              message.trim() === localConnectorDraft.message ? "" : message;
+            if (localConnectorDraft.session) setFollowPrompt(clearOriginal(followPrompt));
+            else setPrompt(clearOriginal);
+            setComposerVersion(value => value + 1);
+          }
+          const name = saved.plugins.find(item => item.slug === saved.slug)?.displayName;
+          notify(name ? "已保存本地连接器「" + name + "」，现在可在任务中选用。" : "已保存本地连接器。");
+        }}
+      />}
       {connectorApiKeyTarget && (
         <ConnectorApiKeyDialog
           name={connectorApiKeyTarget.displayName}
@@ -5405,8 +5741,8 @@ function App() {
         label="放弃创建"
         danger
         description={discardConfirm.skill
-          ? "尚未安装的技能配置和随附资源将被删除。"
-          : "尚未启用的专家配置和随附资源将被删除。"}
+          ? "正在进行的创建或试运行会停止，尚未安装的技能配置和随附资源将被删除。"
+          : "正在进行的创建或试运行会停止，尚未启用的专家配置和随附资源将被删除。"}
         close={() => {
           discardConfirm.resolve(false);
           setDiscardConfirm(null);
@@ -5502,14 +5838,15 @@ function App() {
           </section>
         </div>
       )}
-      {fullAccessAsk && <FullAccessDialog close={() => setFullAccessAsk(undefined)} confirm={() => void confirmFullAccess()} />}
+      {fullAccessAsk && <FullAccessDialog readOnly={fullAccessAsk.readOnly}
+        close={() => { pendingFullFollow.current = false; setFullAccessAsk(undefined); }} confirm={() => void confirmFullAccess()} />}
       {mediaPreview && <TaskMediaPreview request={mediaPreview} load={api.taskMediaSource}
         close={() => setMediaPreview(undefined)} />}
     </main>
   );
 }
 
-function FullAccessDialog(props: { close: () => void; confirm: () => void }) {
+function FullAccessDialog(props: { readOnly: boolean; close: () => void; confirm: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = ref.current; if (dialog && !dialog.open) dialog.showModal(); }, []);
   return <dialog ref={ref} className="full-access-dialog" aria-label="完全访问授权"
@@ -5518,17 +5855,20 @@ function FullAccessDialog(props: { close: () => void; confirm: () => void }) {
     <div className="full-access-inner">
       <header className="full-access-head">
         <span className="full-access-mark" aria-hidden="true">!</span>
-        <div><h2>允许完全访问？</h2><p>Steplume 可以在当前设备上直接执行高权限操作。</p></div>
+        <div><h2>{props.readOnly ? "允许直接读取本地资料？" : "允许完全访问？"}</h2>
+          <p>{props.readOnly ? "本会话可直接读取你在消息中指定的文件和文件夹。" : "本会话可在当前设备上直接执行高权限操作。"}</p></div>
       </header>
+      {!props.readOnly && <>
       <ul className="full-access-scope">
         <li><b>文件和文件夹</b><span>查看、新建、更新、上传或移除设备上的文件与文件夹</span></li>
         <li><b>终端命令</b><span>执行终端命令、安装依赖，并调整必要的系统配置</span></li>
         <li><b>互联网和已连接的应用</b><span>打开网页、传输数据，并调用本轮选用的连接器或连接应用</span></li>
       </ul>
       <p className="full-access-risk">直接终端命令只保留调用记录。目录规则、站点规则和文件备份适用于受控工具及受限终端的写回。</p>
+      </>}
       <div className="full-access-actions">
         <button type="button" onClick={props.close}>取消</button>
-        <button type="button" className="full-access-confirm" onClick={props.confirm}>允许完全访问</button>
+        <button type="button" className="full-access-confirm" onClick={props.confirm}>{props.readOnly ? "允许直接读取" : "允许完全访问"}</button>
       </div>
     </div>
   </dialog>;
@@ -5537,7 +5877,7 @@ function FullAccessDialog(props: { close: () => void; confirm: () => void }) {
 void api.waitForStartup().then(() => {
   createRoot(document.getElementById("root")!).render(
     <FeedbackProvider>
-      <App />
+      <DesktopLoginGate api={api} app={account => <App key={account.endpoint + ":" + account.username} account={account} />} />
     </FeedbackProvider>,
   );
 }).catch((error) => {

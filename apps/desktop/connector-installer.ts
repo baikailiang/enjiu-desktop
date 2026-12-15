@@ -20,12 +20,14 @@ export interface InstalledConnector {
   installedAt: number;
   dir: string;
   plugin: ConnectorPlugin;
+  localOwner?: string;
 }
 
 interface RegistryEntry {
   version: string;
   enabled: boolean;
   installedAt: number;
+  localOwner?: string;
 }
 
 interface Registry {
@@ -66,7 +68,8 @@ function safeName(name: string) {
   return value;
 }
 
-export function createConnectorInstaller(root: string, options: ConnectorPluginOptions = {}) {
+export function createConnectorInstaller(root: string, options: ConnectorPluginOptions & { currentOwner?: () => string | undefined } = {}) {
+  const visible = (entry: RegistryEntry) => !entry.localOwner || entry.localOwner === options.currentOwner?.();
   function pathOf(slug: string, version: string) {
     return join(root, "packages", slug, version);
   }
@@ -75,6 +78,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
     const registry = readRegistry(root);
     const rows: InstalledConnector[] = [];
     for (const [slug, entry] of Object.entries(registry.items)) {
+      if (!visible(entry)) continue;
       try {
         const dir = pathOf(slug, entry.version);
         const plugin = parseConnectorDirectory(dir, entry.version, options);
@@ -86,6 +90,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
           installedAt: entry.installedAt,
           dir,
           plugin,
+          localOwner: entry.localOwner,
         });
       } catch {}
     }
@@ -96,6 +101,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
     bytes: Uint8Array;
     expectedSha256?: string;
     allowInsecureLocalhost?: boolean;
+    localOwner?: string;
   }): Promise<InstalledConnector> {
     const bytes = optionsValue.bytes;
     if (bytes.length > MAX_PACKAGE) throw Error("连接器包超过 24 MiB");
@@ -125,6 +131,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
       throw Error("连接器包根目录必须包含 plugin.json 和 mcp.json");
     const temp = join(root, "packages", ".tmp-" + randomUUID());
     await mkdir(temp, { recursive: true });
+    let unregisteredLocalPath: string | undefined;
     try {
       for (const [name, content] of contents) {
         const path = join(temp, ...name.split("/"));
@@ -137,21 +144,32 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
           optionsValue.allowInsecureLocalhost ?? options.allowInsecureLocalhost,
       });
       const target = pathOf(preview.slug, preview.version);
+      const localOwner = optionsValue.localOwner;
+      const checkTarget = (registry: Registry) => {
+        const current = registry.items[preview.slug];
+        if (localOwner && localOwner !== options.currentOwner?.()) throw Error("Steplume 账号已变化，请重新创建连接器");
+        if (current && (current.localOwner || localOwner)) throw Error("连接器标识已被使用");
+      };
+      checkTarget(readRegistry(root));
       await rm(target, { recursive: true, force: true });
       await mkdir(join(root, "packages", preview.slug), { recursive: true });
       await rename(temp, target);
+      if (localOwner) unregisteredLocalPath = target;
       const plugin = parseConnectorDirectory(target, preview.version, {
         ...options,
         allowInsecureLocalhost:
           optionsValue.allowInsecureLocalhost ?? options.allowInsecureLocalhost,
       });
       const registry = readRegistry(root);
+      checkTarget(registry);
       registry.items[plugin.slug] = {
         version: plugin.version,
         enabled: registry.items[plugin.slug]?.enabled !== false,
         installedAt: Date.now(),
+        localOwner,
       };
       writeRegistry(root, registry);
+      unregisteredLocalPath = undefined;
       return {
         slug: plugin.slug,
         version: plugin.version,
@@ -159,9 +177,12 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
         installedAt: registry.items[plugin.slug].installedAt,
         dir: target,
         plugin,
+        localOwner,
       };
     } catch (error) {
       await rm(temp, { recursive: true, force: true }).catch(() => undefined);
+      if (unregisteredLocalPath)
+        await rm(unregisteredLocalPath, { recursive: true, force: true }).catch(() => undefined);
       throw error;
     }
   }
@@ -169,7 +190,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
   function setEnabled(slug: string, enabled: boolean) {
     const registry = readRegistry(root);
     const entry = registry.items[slug];
-    if (!entry) throw Error("连接器未安装");
+    if (!entry || !visible(entry)) throw Error("连接器未安装");
     registry.items[slug] = { ...entry, enabled };
     writeRegistry(root, registry);
   }
@@ -177,7 +198,7 @@ export function createConnectorInstaller(root: string, options: ConnectorPluginO
   async function remove(slug: string) {
     const registry = readRegistry(root);
     const entry = registry.items[slug];
-    if (!entry) return;
+    if (!entry || !visible(entry)) return;
     await rm(join(root, "packages", slug), { recursive: true, force: true });
     delete registry.items[slug];
     writeRegistry(root, registry);

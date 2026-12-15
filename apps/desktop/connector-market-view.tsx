@@ -66,6 +66,7 @@ export function ConnectorMarketView(props: {
                     <div className="cap-description">{item.description || item.mcpUrl}</div>
                     <span className="cap-meta">
                       <span className="cap-tag">v{item.version}</span>
+                      {item.source === "local" && <span className="cap-tag">本地创建</span>}
                       <span className="cap-added">{item.status}</span>
                     </span>
                   </span>

@@ -2,7 +2,8 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import { Store } from "../packages/agent-engine/store";
 
 test("媒体附件位于输入框下方，历史引用可播放并定位原文件", async () => {

@@ -1,4 +1,4 @@
-# Steplume Desktop
+# Steplume
 
 Electron 主进程直接加载 TypeScript 引擎，官方 DSH SDK 通过 stdio 管理本机子进程。开发环境使用 Windows x64、Node 24 和 npm。
 
@@ -6,7 +6,14 @@ Electron 主进程直接加载 TypeScript 引擎，官方 DSH SDK 通过 stdio �
 
 直接运行 `release/portable/Steplume.exe`，或使用 `release/Steplume-Setup-x64.exe` 安装。便携版需要保留整个目录。安装包旁的 .sha256 文件可核对下载内容。本次构建使用 Electron 43.0.0 及 DSH 0.2.2-rc.2。两个版本需要配套升级验证，DSH 原生模块会校验 Electron 的具体运行时版本。
 
-首次使用时，先在左下角用户信息 → “设置 → 连接”中填写模型 API Key，再打开一个资料文件夹并提交任务。知识库连接可选。本版本面向内部试用，当前按 `update.config.json` 的配置跳过发行签名。
+首次使用时，点击「在浏览器登录」。在网页完成登录后，点击「打开 Steplume」返回工作台。登录后可在左下角用户菜单的「设置 → 连接」填写模型 API Key。本版本面向内部试用，当前按 `update.config.json` 的配置跳过发行签名。
+
+### 桌面网页登录部署
+
+- 后端执行 `alembic upgrade head` 应用 `0116_desktop_sessions`，通过现有 API 网关开放 `/api/v1/desktop-auth/*`。
+- 部署 Web 前端的 `/desktop/login` 页面。生成桌面发行包前，把 `STEPLUME_LOGIN_WEB_URL` 配置为该页面的 HTTPS 地址。若桌面 API 走独立地址，设置 `STEPLUME_LOGIN_API_URL`（以 `/api/v1` 结尾）。省略 API 地址时，使用网页登录域名下的 `/api/v1`。升级已有部署时沿用原桌面端的 API 地址，确保继续识别已有账号的数据归属。
+- 开发态默认使用 `http://127.0.0.1:4000/desktop/login` 和 `http://127.0.0.1:8000/api/v1`。开发态也可通过上述环境变量接入测试环境。
+- 登录回跳使用 `steplume://auth/callback`。Windows 和 macOS 安装版需要保存构建配置里的 `steplume` 协议关联。退出登录后在用户菜单重新登录，可切换账号。
 
 自动更新只支持 electron-builder 生成的安装版。本项目的更新目录为 `https://www.longrace.cn/mind/download`，安装包固定下载名为 `Steplume-Setup-x64.exe`。便携版不会自动更新，请重新下载安装包覆盖安装。
 
@@ -152,7 +159,7 @@ npm run release:win
 
 在左下角用户信息 → “设置 → 连接”中填写 DeepSeek API Key，打开含 UTF-8 Markdown 或文本材料的文件夹，再输入任务。例如“读取两份报价，对比交期，生成 Markdown 报告”。任务详情可批准保存，之后点击“另存 Markdown 报告”。模型推理使用云 API，读取的资料会进入模型上下文。
 
-Steplume 账号在「设置 → 连接」登录，Windows 加密保存 Steplume 会话。第三方 OAuth 授权及凭据由 Steplume 后端处理。
+Steplume 账号通过启动页在浏览器登录，桌面端使用系统凭据加密保存会话。第三方 OAuth 授权及凭据由 Steplume 后端处理。
 
 ## 引擎与迁移
 
@@ -171,7 +178,7 @@ Steplume 账号在「设置 → 连接」登录，Windows 加密保存 Steplume 
 
 ## OAuth 连接器
 
-首个连接器为 GitHub App。它提供获准访问的仓库列表及用户选中的 README 版本，按只读权限调用。Steplume 账号在「设置 → 连接 → Steplume 账号」登录，第三方授权在「能力扩展 → 连接器」完成。任务可从加号选择 GitHub 仓库工具，也可通过「添加文件 → GitHub」引用 README。旧企业令牌和网页代登录连接器已经下线。
+首个连接器为 GitHub App。它提供获准访问的仓库列表及用户选中的 README 版本，按只读权限调用。进入工作台后，从「能力扩展 → 连接器」完成第三方授权。任务可从加号选择 GitHub 仓库工具，也可通过「添加文件 → GitHub」引用 README。旧企业令牌和网页代登录连接器已经下线。
 
 部署时在 Steplume 后端配置 `DESKTOP_GITHUB_CLIENT_ID`、`DESKTOP_GITHUB_CLIENT_SECRET` 与 `DESKTOP_GITHUB_CALLBACK_URL`，执行数据库迁移 `0093_desktop_connector_revocation`。回调地址使用公开可达的 HTTPS 地址，例如 `https://api.example.com/api/v1/desktop-connectors/github/callback`。管理面与运行面分开部署时，目录和调用请求路由到管理面，OAuth 回调路由到运行面。网关回调访问日志省略查询字符串。GitHub App 使用 Contents Read-only 和 Metadata Read-only，启用可过期用户令牌，并安装到试点仓库。
 
@@ -188,6 +195,6 @@ Steplume 账号在「设置 → 连接」登录，Windows 加密保存 Steplume 
 
 ## 知识广场
 
-从左侧进入「知识广场」，使用「设置 → 连接 → Steplume 账号」登录。可按课程知识和工作经验浏览，也可搜索课程、标题、标签与分享人。支持关注分享人、收藏、从我的知识库发布或取消分享。文件沿用知识库导入流程，处理完成后可浏览解析正文。桌面内支持常见图片和 MP4 / WebM 的原始媒体预览，其他文件可查看解析文本或下载原件。预览和下载上限为 32 MB，单次从桌面添加的文件上限为 20 MB。
+登录桌面端后，从左侧进入「知识广场」。可按课程知识和工作经验浏览，也可搜索课程、标题、标签与分享人。支持关注分享人、收藏、从我的知识库发布或取消分享。文件沿用知识库导入流程，处理完成后可浏览解析正文。桌面内支持常见图片和 MP4 / WebM 的原始媒体预览，其他文件可查看解析文本或下载原件。预览和下载上限为 32 MB，单次从桌面添加的文件上限为 20 MB。
 
 「引用到工作」把所选文件或知识简介带入新任务。后端按当前账号、组织、文件权限和版本校验引用，每次读取前再次检查。取消分享保留原知识库和文件。桌面使用同一套 Steplume 账号与数据，后端部署时应用 Alembic 迁移 0092_desktop_plaza。

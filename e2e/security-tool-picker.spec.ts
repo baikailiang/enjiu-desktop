@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron, expect as baseExpect, test } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
+import { electron } from "./desktop-auth-fixture";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { createConnectorInstaller } from "../apps/desktop/connector-installer";
@@ -80,7 +81,7 @@ test("安全中心搜索与多选，真实任务拦截及解除，按审计预�
       providers: { custom: { apiKey: "fixture", baseURL: "http://127.0.0.1:" + port + "/v1" } },
     }), address.port);
     async function settings() {
-      await page.getByRole("button", { name: "本机用户 个人工作台" }).click();
+      await page.getByRole("button", { name: "测试用户 个人工作台" }).click();
       await page.getByRole("menuitem", { name: "设置", exact: true }).click();
       await page.getByRole("button", { name: "安全中心", exact: true }).click();
     }

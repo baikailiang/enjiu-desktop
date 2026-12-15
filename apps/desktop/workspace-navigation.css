@@ -301,3 +301,23 @@
 .trust-actions button.primary:hover { background: #000; border-color: #000; }
 .workspace-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .workspace-danger { background: #a64248; border-color: #a64248; color: #fff; }
+.workspace-danger:hover:not(:disabled),
+.workspace-danger:focus-visible {
+  background: #96393f;
+  border-color: #96393f;
+  color: #fff;
+}
+.workspace-danger:active:not(:disabled) {
+  background: #873238;
+  border-color: #873238;
+}
+html[data-theme="dark"] .workspace-danger:hover:not(:disabled),
+html[data-theme="dark"] .workspace-danger:focus-visible {
+  background: #b04a50;
+  border-color: #b04a50;
+  color: #fff;
+}
+html[data-theme="dark"] .workspace-danger:active:not(:disabled) {
+  background: #9a3f45;
+  border-color: #9a3f45;
+}

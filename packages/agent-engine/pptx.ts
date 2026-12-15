@@ -35,7 +35,7 @@ export async function buildPptxReport(report: PptxReport): Promise<Buffer> {
   const deck = new PptxGenJS();
   deck.layout = "LAYOUT_WIDE";
   deck.title = report.title;
-  deck.author = "Steplume Desktop";
+  deck.author = "Steplume";
   let page = 0;
 
   function newSlide(title: string, continuation = false, isSummary = false, cover = false) {

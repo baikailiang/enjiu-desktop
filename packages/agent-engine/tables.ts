@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { openMaterial, type MaterialRead } from "./files";
 
 export type Cell = string | number;
@@ -18,6 +19,25 @@ function cellText(value: ExcelJS.CellValue | undefined): Cell {
   return String(value);
 }
 
+const parseError = "工作簿无法解析，请确认是有效的 .xlsx 文件";
+
+async function parseWorkbook(bytes: Buffer) {
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(Uint8Array.from(bytes).buffer);
+  return book;
+}
+
+/** 仅去掉 XML 元素名上的命名空间前缀（<x:row> → <row>），保留 r:id 这类属性前缀。 */
+async function stripElementPrefixes(bytes: Buffer) {
+  const zip = await JSZip.loadAsync(bytes);
+  for (const name of Object.keys(zip.files)) {
+    if (!/\.xml$/i.test(name) || zip.files[name].dir) continue;
+    const text = await zip.file(name)!.async("string");
+    zip.file(name, text.replace(/<(\/?)[A-Za-z_][\w.-]*:/g, "<$1"));
+  }
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
 async function loadTableBook(root: string, relative: string, beforeRead?: MaterialRead) {
   const file = await openMaterial(root, relative, /\.xlsx$/i, beforeRead);
   let bytes: Buffer;
@@ -35,11 +55,23 @@ async function loadTableBook(root: string, relative: string, beforeRead?: Materi
   } finally {
     await file.close();
   }
-  const book = new ExcelJS.Workbook();
+  let book: ExcelJS.Workbook;
   try {
-    await book.xlsx.load(Uint8Array.from(bytes).buffer);
+    book = await parseWorkbook(bytes);
   } catch {
-    throw Error("工作簿无法解析，请确认是有效的 .xlsx 文件");
+    // 部分导出器（如 WPS）给 SpreadsheetML 元素加了命名空间前缀（<x:row>）。
+    // 规范允许任意前缀，但 ExcelJS 按元素名匹配；去掉元素前缀后重试。
+    let compatible: Buffer;
+    try {
+      compatible = await stripElementPrefixes(bytes);
+    } catch {
+      throw Error(parseError);
+    }
+    try {
+      book = await parseWorkbook(compatible);
+    } catch {
+      throw Error(parseError);
+    }
   }
   return book;
 }

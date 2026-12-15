@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 /**
  * 通用设置的分组容器。
@@ -59,5 +59,53 @@ export function SettingsRow({
       </div>
       {control && <div className="settings-row-control">{control}</div>}
     </div>
+  );
+}
+
+/** 设置页危险操作的二次确认弹框，视觉沿用完全访问授权弹框的对话框层级。 */
+export function ConfirmDialog({
+  title,
+  description,
+  busy,
+  confirmLabel = "确认清空",
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  description: ReactNode;
+  busy?: boolean;
+  confirmLabel?: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="confirm-dialog"
+      aria-label={title}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onCancel(); }}
+      onClick={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}
+    >
+      <div className="confirm-dialog-inner">
+        <header className="confirm-dialog-head">
+          <span className="confirm-dialog-mark" aria-hidden="true">!</span>
+          <div>
+            <h2>{title}</h2>
+            <p>{description}</p>
+          </div>
+        </header>
+        <div className="confirm-dialog-actions">
+          <button type="button" onClick={onCancel} disabled={busy}>取消</button>
+          <button type="button" className="confirm-dialog-danger" onClick={onConfirm} disabled={busy}>
+            {busy ? "正在清空…" : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }
