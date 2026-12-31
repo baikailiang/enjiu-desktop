@@ -17,6 +17,35 @@ Electron 主进程直接加载 TypeScript 引擎，官方 DSH SDK 通过 stdio �
 
 自动更新只支持 electron-builder 生成的安装版。本项目的更新目录为 `https://www.longrace.cn/mind/download`，安装包固定下载名为 `Steplume-Setup-x64.exe`。便携版不会自动更新，请重新下载安装包覆盖安装。
 
+## 多学校桌面配置与独立更新
+
+- 桌面端启动时读取并验签学校配置：
+  - Windows 机器级基础配置：`C:\ProgramData\Steplume\school-config.json`
+  - macOS 机器级基础配置：`/Library/Application Support/Steplume/school-config.json`
+  - 用户级刷新缓存：`%LOCALAPPDATA%\Steplume\school-config.cache.json` / `~/Library/Application Support/Steplume/school-config.cache.json`
+- 配置只填写 `serviceBaseUrl`，桌面端自动推导 `/desktop/login`、`/api/v1`，更新地址默认为 `/steplume/updates`
+- 登录页显示“登录 {schoolName}”；配置缺失或验签失败时显示配置错误，不提供地址输入，并可在应用内点击“重新读取配置”重新验签
+- 登录流程区分打开浏览器/等待登录/确认登录结果；回调不匹配保留等待并提示，过期或取消会清理登录请求并回到登录页
+- 启动、聚焦及定时向学校后端 `/api/v1/desktop-auth/config` 拉取更高版本签名配置，写入用户级缓存（不需要管理员权限）
+- 自动更新只检查学校配置的 `updateUrl` + 平台/架构目录，不回退统一更新源；更新不覆盖学校配置
+- 开发模式仍可用 `STEPLUME_LOGIN_WEB_URL` / `STEPLUME_LOGIN_API_URL` 兜底；可用 `STEPLUME_SCHOOL_CONFIG_PATH` 指向测试配置
+- 学校配置验签公钥必须显式提供：构建时注入 `STEPLUME_SCHOOL_CONFIG_PUBLIC_KEY`，本地联调也可设置同名环境变量；未配置时验签直接报错，客户端不再内置任何开发公钥
+- 测试环境如需让学校服务地址使用内网 IP 的 http，构建时注入 `STEPLUME_ALLOW_INSECURE_HTTP=1`（仅放行 10/172.16-31/192.168/127 段与 `.local`，公网仍强制 HTTPS，生产不要设置）
+
+打包脚本：
+
+```powershell
+# 通用应用本体（各构建一次）
+npm run build
+node scripts/package.mjs                 # Windows 核心安装包
+node scripts/package-mac.mjs             # macOS 核心 dmg/zip（需 macOS + 签名/公证环境）
+
+# 学校分发（不重新编译应用）
+node scripts/school-distribution.mjs wrapper --config school-config.json --core release/Steplume-Setup-x64.exe --out dist-school
+node scripts/school-distribution.mjs pkg --config school-config.json --app release-mac/mac/Steplume.app --version 0.2.3 --arch arm64 --out dist-school
+node scripts/school-distribution.mjs update-bundle --platform windows --arch x64 --core-dir release --out school-updates
+```
+
 ## 自动更新与发布
 
 安装版启动、从休眠恢复或窗口重新获得焦点时检查更新，运行期间约每小时检查一次。发现新版本后在后台下载；下载完成并通过 SHA-512 校验（配置发布者时还校验签名）后，侧栏显示“新版本 v0.3.0 · 重启并更新”，用户可选择重启更新或任务完成后更新。退出应用不会自动安装，已下载的安装包保留到下次启动。

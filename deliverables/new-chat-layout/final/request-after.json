@@ -1,0 +1,59 @@
+{
+  "intents": [
+    {
+      "message": "请分析这份材料",
+      "session": null,
+      "draftId": null,
+      "hasRequestId": true,
+      "clickedAtType": "number"
+    },
+    {
+      "message": "请分析，给出建议。",
+      "session": null,
+      "draftId": null,
+      "hasRequestId": true,
+      "clickedAtType": "number"
+    }
+  ],
+  "submissions": [
+    {
+      "hasRequestId": true,
+      "clickedAtNumber": true,
+      "payload": {
+        "mode": "ask",
+        "expertId": "<selected-expert>",
+        "prompt": "请分析这份材料",
+        "bases": [],
+        "skills": [
+          "rubric",
+          "standard-check"
+        ],
+        "connectorSelections": [
+          {
+            "slug": "campus-kb",
+            "tools": []
+          }
+        ],
+        "attachments": [
+          "fixture-pdf"
+        ]
+      }
+    },
+    {
+      "hasRequestId": true,
+      "clickedAtNumber": true,
+      "payload": {
+        "mode": "do",
+        "approvalMode": "always",
+        "prompt": "请分析，给出建议。",
+        "bases": [],
+        "skills": [
+          "rubric"
+        ],
+        "attachments": [
+          "fixture-pdf"
+        ]
+      }
+    }
+  ]
+}

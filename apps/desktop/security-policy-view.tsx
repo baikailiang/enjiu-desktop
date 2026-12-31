@@ -7,6 +7,7 @@ import {
   type SecurityRuleInput, type SensitiveDataPolicy,
 } from "../../packages/contracts/security";
 import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 import { SettingsRow, SettingsSection } from "./settings-ui";
 import { SecuritySelect } from "./security-select";
 import { builtinSecurityTools, connectorSecurityTools } from "./security-tool-catalog";
@@ -62,7 +63,7 @@ function draftOf(value: SecurityRules): Draft {
   };
 }
 
-/** 勾选框：整行只有控件，读屏名称由 aria-label 提供，点击区 36×36。 */
+/** 安全开关：与设置页「开机自启」一致的胶囊开关样式。 */
 function SecurityCheck({ checked, disabled, label, onChange }: {
   checked: boolean;
   disabled?: boolean;
@@ -70,7 +71,7 @@ function SecurityCheck({ checked, disabled, label, onChange }: {
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="security-check">
+    <label className="settings-switch security-switch">
       <input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
         onChange={event => onChange(event.currentTarget.checked)} />
     </label>
@@ -602,7 +603,7 @@ function SecurityAudit({ tools, rules, locked, select, saveState }: {
     <SettingsRow title="任务安全决策"
       description="可查询最近的放行、询问和拦截。日志保留目标与规则版本，省略请求正文、凭据和网页查询参数。"
       detail={<div className="security-directory-fields">
-        <label className="lib-search security-directory-path"><span aria-hidden="true">⌕</span>
+        <label className="lib-search security-directory-path"><MaskIcon icon="composer/picker-search" />
           <input aria-label="搜索安全审计" placeholder="搜索任务、工具或目标" value={text} maxLength={200}
             onChange={event => { resetPage(); setText(event.currentTarget.value); }} />
         </label>
@@ -638,7 +639,7 @@ function SecurityAudit({ tools, rules, locked, select, saveState }: {
         control={blocked ? <small>已禁止</small> : tool && <button type="button" disabled={locked}
           onClick={() => select(tool)}>禁止此工具</button>} />;
     })}
-    {(cursors.length > 0 || page?.next) && <SettingsRow title={`第 ${cursors.length + 1} 页`} control={<>
+    {(page?.items.length ?? 0) > 0 && <SettingsRow title={`第 ${cursors.length + 1} 页 · 每页 50 条`} control={<>
       <button type="button" disabled={!page || !cursors.length} onClick={() => { setPage(undefined); setCursors(cursors.slice(0, -1)); }}>上一页</button>
       <button type="button" disabled={!page?.next} onClick={() => {
         if (!page?.next) return;

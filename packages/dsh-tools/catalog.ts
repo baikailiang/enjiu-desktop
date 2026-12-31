@@ -2,14 +2,14 @@ export const workToolCatalog = [
   { name: "preview_file_operations", fields: ["operations"], description: 'Preview workspace-relative file operations for the user. operations is a JSON array of {kind:"mkdir"|"rename"|"copy"|"move",from?,to}. Put parent directory creation before dependent files. Use the returned batchId with apply_file_operations; only the user can approve the batch.' },
   { name: "apply_file_operations", fields: ["batchId"], description: "Submit an existing batch preview for explicit user approval, then execute only its conflict-free operations. Summarize the real receipt and include the batchId for future undo." },
   { name: "undo_file_operations", fields: ["batchId"], description: "After the user requests undo, show a fresh approval for the given batch in this conversation. Changed destination files are preserved." },
-  { name: "inspect_artifact", fields: ["artifactId"], optionalFields: ["selection"], description: 'Read an existing docx, xlsx or pptx artifact. Use its artifactId (with or without artifact:). Optional selection is JSON, e.g. {"sheet":"Sheet1","range":"A1:C8"} or {"start":1} or {"slide":2}. Returns the revision and exact editable positions.' },
-  { name: "edit_artifact", fields: ["artifactId", "revision", "operations"], optionalFields: ["title"], description: 'Save a new version after inspecting the artifact. operations is a JSON array: Word {operation:"replace_paragraph",paragraph,text,expected?}; Excel {operation:"set_cells",sheet,range,values} (2D array); PowerPoint {operation:"replace_slide_text",slide,block,text,expected?}, {operation:"delete_slide",slide:2}, {operation:"reorder_slides",order:[3,1,2]} (original slide numbers). Never re-create the whole document for a targeted edit.' },
+  { name: "inspect_artifact", fields: ["artifactId"], optionalFields: ["selection"], description: 'Read an existing docx, xlsx or pptx artifact. Use its artifactId (with or without artifact:). Optional selection is JSON, e.g. {"sheet":"Sheet1","range":"A1:C8"} or {"start":1} or {"slide":2}. Returns the revision and exact editable positions. Prefer this built-in inspection over terminal scripts.' },
+  { name: "edit_artifact", fields: ["artifactId", "revision", "operations"], optionalFields: ["title"], description: 'Save a new version after inspecting the artifact. operations is a JSON array: Word {operation:"replace_paragraph",paragraph,text,expected?}; Excel {operation:"set_cells",sheet,range,values} (2D array); PowerPoint {operation:"replace_slide_text",slide,block,text,expected?}, {operation:"delete_slide",slide:2}, {operation:"reorder_slides",order:[3,1,2]} (original slide numbers). Never re-create the whole document for a targeted edit; prefer this over terminal scripts.' },
   {
     name: "search_work", fields: ["filters"], optionalFields: ["purpose"],
     description: 'Search accessible workspace materials, personal library and historical artifacts. filters is JSON with query, sources (materials/library/history/team), extensions, after/before (YYYY-MM-DD inclusive), page (optional, 1-based). Date-only queries are supported. Set purpose for each call to "requested" when the user asks to find something and receive the results, or to "supporting" when the lookup only supports other work, such as finding a template to create a report. Use result references for reading, editing or converting.',
   },
   { name: "open_work_reference", fields: ["ref"], description: "Request user approval to attach a library, historical or team search result for the current turn. Use the returned file reference with read_text, read_excel or convert_files. For Office editing, use artifact IDs directly with inspect_artifact." },
-  { name: "convert_files", fields: ["plan"], description: 'Locally convert authorized file references. plan is JSON with operation and title. pdf_merge/image_pdf use sources in order; pdf_extract uses source and pages (1-based); pdf_split uses source and optional groups (arrays of pages); image_resize/image_compress use source, optional width/height, quality, format (jpeg/png/webp); xlsx_csv uses source and sheet. Returns preview links for the saved files.' },
+  { name: "convert_files", fields: ["plan"], description: 'Locally convert authorized file references. plan is JSON with operation and title. pdf_merge/image_pdf use sources in order; pdf_extract uses source and pages (1-based); pdf_split uses source and optional groups (arrays of pages); image_resize/image_compress use source, optional width/height, quality, format (jpeg/png/webp); xlsx_csv uses source and sheet. Returns preview links for the saved files. Prefer this over terminal scripts for file format conversion.' },
   { name: "draft_schedule", fields: ["description"], description: "Show an editable schedule draft in the conversation for an explicit recurring or future-work request. Pass the user's timing, scope and desired result. The user opens the draft, adjusts, and confirms. Do not claim a schedule was created before confirmation." },
 ];
 export const catalog = [
@@ -72,13 +72,14 @@ export const catalog = [
   {
     name: "create_report",
     description:
-      "Save a Markdown report after approval. Pass the actual document body in content as Markdown text. Put JSON examples inside fenced code blocks. Include evidence identifiers when relevant.",
+      "Save a Markdown document (.md) after approval. Use this for ordinary text documents such as plans, reports, summaries, meeting notes and explanations unless the user explicitly requests another format. Pass the actual document body in content as Markdown text; title is optional. Supports headings, ordered and unordered lists, bold/italic, Markdown tables, blockquotes, code blocks, links, images and {{table:<handle>}} references returned by transform_table. Put JSON examples inside fenced code blocks. Include evidence identifiers and rule sources when relevant.",
     fields: ["content"],
+    optionalFields: ["title"],
   },
   {
     name: "read_excel",
     description:
-      "Read an authorized XLSX sheet. Returns headers, row objects, sheet names and row range metadata. Pass sheet for one worksheet and range like A1:D30 or 2:60 for a row window.",
+      "Read an authorized XLSX sheet. Returns headers, row objects, sheet names and row range metadata. Pass sheet for one worksheet and range like A1:D30 or 2:60 for a row window. Prefer this built-in reader over terminal scripts.",
     fields: ["path"],
     optionalFields: ["sheet", "range"],
   },
@@ -97,14 +98,14 @@ export const catalog = [
   {
     name: "create_word_report",
     description:
-      "Create a Word document with user approval. Give the document a specific, descriptive title in title or as the first Markdown heading in content. The title is also used for the filename. Pass the actual document body in content as Markdown. Put JSON examples inside fenced code blocks. Include cell addresses and verified rule IDs when auditing worksheets. When the expert package provides a Word template, pass its resource name as template.",
+      "Create a Word document (.docx) with user approval. Use this when the user explicitly requests Word or a Word template, an expert requires Word, or the deliverable must preserve Word template layout; ordinary text documents without an explicit format should use create_report for Markdown instead. Prefer this built-in report writer over terminal scripts. Give the document a specific, descriptive title in title or as the first Markdown heading in content. content may be Markdown (including Markdown pipe tables and {{table:<handle>}} references returned by transform_table), or JSON {title, sections:[{heading?, paragraphs?: string[], bullets?: string[], table?: {source:\"table:<handle>\" or columns/rows}}]}. Referenced tables include complete row details unless the user explicitly asks for a summary. Put JSON examples inside fenced code blocks. Include cell addresses and verified rule IDs when auditing worksheets. When the expert package provides a Word template, pass its resource name as template.",
     fields: ["content"],
     optionalFields: ["title", "template"],
   },
   {
     name: "transform_table",
     description:
-      "Compute table operations locally from structured JSON and return statistics plus a sample, never the whole workbook. plan is JSON: {sources:[{ref,sheet?}], ops:[...]}. Ops: filter{column,op,value}, sort{by,order}, dedupe{by}, merge{with,leftKey,rightKey,how,suffix}, group{by,agg:[{column,fn,as}]}, compare{with,leftKey,rightKey,columns}. Returns table handle for create_excel_report or create_csv_report.",
+      "Compute table operations locally from structured JSON and return statistics plus a sample, never the whole workbook. Prefer this over terminal scripts for filtering, summarization and comparison. plan is JSON: {sources:[{ref,sheet?}], ops:[...]}. Ops: filter{column,op,value}, sort{by,order}, dedupe{by}, merge{with,leftKey,rightKey,how,suffix}, group{by,agg:[{column,fn,as}]}, compare{with,leftKey,rightKey,columns}. Returns a table handle for create_word_report, create_excel_report or create_csv_report.",
     fields: ["plan"],
   },
   {
@@ -164,7 +165,7 @@ export const catalog = [
   },
   {
     name: "run_skill_action",
-    description: "Run an available named action from a loaded, versioned skill. Use the exact key and action ID returned by load_skill. The declared language selects an isolated runtime. Pass input as a JSON string matching the action description; the result is JSON.",
+    description: "Run an available named action from a loaded, versioned skill. Prefer a matching skill action over terminal scripts for fixed calculation rules. Use the exact key and action ID returned by load_skill. The declared language selects an isolated runtime. Pass input as a JSON string matching the action description; the result is JSON.",
     fields: ["key", "action", "input"],
   },
   {

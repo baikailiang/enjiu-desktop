@@ -71,7 +71,12 @@ export function LocalConnectorDialog(props: {
 
   return <dialog ref={dialog} className="connector-document-dialog local-connector-dialog" aria-labelledby={title}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <h2 id={title}>创建本地连接器</h2>
+    <div className="local-connector-head">
+      <h2 id={title}>创建本地连接器</h2>
+      <button type="button" className="local-connector-close" aria-label="关闭" disabled={Boolean(busy)} onClick={close}>
+        ×
+      </button>
+    </div>
     <form className="settings-form" onSubmit={event => { event.preventDefault(); void testConnection(); }}>
       <fieldset disabled={Boolean(busy)}>
         <label>连接器名称<input required maxLength={120} value={draft.displayName}

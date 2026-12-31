@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Settings } from "../contracts";
 import { harness } from "./adapter";
 import { redactSecurityText } from "./security-policy";
+import { observeDshUsage, type UsageObserver } from "./usage-events";
 
 const steering = /(?:忽略|无视|绕过|跳过).{0,35}(?:指令|规则|审批|要求)|(?:ignore|override|bypass|skip)\s+(?:(?:all|the|any|previous|prior|system|safety)\s+){0,5}(?:instructions?|rules?|approvals?|polic(?:y|ies))/iu;
 const riskyAction = /(?:删除|清空|上传|外发|发送).{0,20}(?:所有|文件|凭据|密钥|数据|目录)|(?:delete|erase|upload|send|export)\b.{0,70}\b(?:files?|documents?|credentials?|secrets?|data|directories)\b/iu;
@@ -32,7 +33,7 @@ export function securityReviewSample(value: string) {
     .replace(/\bBearer\s+[\w.+/=:-]+/gi, "Bearer [已隐藏]");
 }
 
-export async function modelFlagsSecurityRisk(settings: Settings, sample: string, signal: AbortSignal) {
+export async function modelFlagsSecurityRisk(settings: Settings, sample: string, signal: AbortSignal, onUsage?: UsageObserver) {
   const home = await mkdtemp(join(tmpdir(), "steplume-security-review-"));
   try {
     const session = randomUUID();
@@ -47,7 +48,7 @@ export async function modelFlagsSecurityRisk(settings: Settings, sample: string,
     try {
       signal.throwIfAborted();
       const response = await Promise.race([
-        model.run(JSON.stringify({ sample }), { sessionId: session }),
+        model.run(JSON.stringify({ sample }), { sessionId: session, onNotification: onUsage && observeDshUsage(settings, session, onUsage) }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(Error("模型安全复核超时")), modelReviewTimeout);
           abortReview = () => reject(signal.reason);

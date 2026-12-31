@@ -52,6 +52,12 @@ function collectDraftChecks(events: readonly Entry[]) {
 
 export const isLive = isPendingTask;
 
+/** 普通会话中需要移到输入框上方处理的交互类型。 */
+export function dockableInteraction(type: string) {
+  return type === "interaction.question" || type === "interaction.expert-options" ||
+    type === "interaction.options" || type === "interaction.expert-scope" || type === "interaction.approval";
+}
+
 const draftConfirmationInstruction = new RegExp(
   "^(?:(?:如果|若)[^，,]{1,40}[，,]\\s*|(?:确认无误|检查无误|核对无误|没问题)后?[，,]?\\s*)?" +
   "(?:请|可以|可)?\\s*(?:(?:在(?:下方)?(?:输入框(?:中|里)?|对话(?:中|里)?|聊天(?:中|里)?))?\\s*(?:输入|回复|发送)|点击|选择)" +
@@ -158,9 +164,9 @@ export function projectTurn(run: Run, events: readonly Entry[]) {
     event.type === "task.resume-waiting" || event.type === "task.resumed");
   const waitingSlot = resumeEvent?.type === "task.resume-waiting";
   const tool = phase && events.findLast(event => event.seq > phase.seq && ["tool.started", "tool.finished", "tool.failed"].includes(event.type));
-  const runningMessage = tool?.type === "tool.started"
-    ? (/^create_(?:[a-z]+_)?report$/.test(tool.text) ? "正在生成文件…" : "正在执行工具…")
-    : phase?.text || "任务正在执行…";
+  const runningMessage = phase?.text || (tool?.type === "tool.started"
+    ? (/^create_(?:[a-z]+_)?report$/.test(tool.text) ? "正在生成报告…" : "正在执行工具…")
+    : "任务正在执行…");
   const liveStatus = !live ? "" : run.status === "cancelling" ? "正在停止任务…"
     : awaitingInput ? "" : run.status === "queued"
       ? (waitingSlot ? "已收到回复，等待继续执行" : "排队中，有空位后自动开始")

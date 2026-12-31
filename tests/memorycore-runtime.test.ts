@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MemoryCoreRuntime } from "../apps/desktop/memorycore-runtime";
+import type { ModelUsage } from "../packages/agent-engine/usage-store";
 
 const gateway = [
   'import { createServer } from "node:http";',
@@ -35,6 +36,7 @@ const gateway = [
   '      previous.push({ id: randomUUID(), content: body.messages[0].content });',
   '      scopes.set(scope, previous);',
   '      writeFileSync(join(data, "fixture.json"), JSON.stringify([...scopes]));',
+  '      process.send?.({ type: "steplume.memory.usage", model: "fixture", usage: { inputTokens: 11, outputTokens: 2 } });',
   '      return send({ total_count: body.messages.length });',
   '    case "/v3/atomic/update": scopes.set(scope, previous.map(row => row.id === body.id ? { ...row, content: body.content } : row)); return send({});',
   '    case "/v3/atomic/delete": scopes.set(scope, previous.filter(row => !body.ids.includes(row.id))); return send({ deleted_count: 1 });',
@@ -60,11 +62,14 @@ test("自动记忆隔离个人、项目和账号，支持分层召回、更正�
   await writeFile(join(runtime, "src", "gateway", "server.ts"), gateway);
   let owner = "alice";
   let enabled = true;
+  const usage: ModelUsage[] = [];
   const memory = new MemoryCoreRuntime({
     appData, runtime, executable: process.execPath,
     settings: () => ({ provider: "custom", model: "fixture", baseURL: "http://127.0.0.1", apiKey: "fixture", enterprise: "", token: "" }),
     enabled: () => enabled,
     owner: () => owner,
+    usageOwner: () => owner,
+    onUsage: entry => usage.push(entry),
   });
   try {
     assert.deepEqual(await memory.recall(memory.context(), "首次任务", AbortSignal.timeout(1000)), []);
@@ -74,6 +79,9 @@ test("自动记忆隔离个人、项目和账号，支持分层召回、更正�
     memory.remember(memory.context("a"), "r2", "s1", "项目甲只支持 Windows", "收到");
     await until(() => memory.list("a"), value => value.items.length === 1);
     const personal = await until(() => memory.list(), value => value.items.length === 1);
+    await until(async () => usage.length, count => count === 2);
+    assert.deepEqual(usage.map(item => [item.owner, item.source, item.model, item.usage]),
+      Array.from({ length: 2 }, () => ["alice", "memory", "fixture", { inputTokens: 11, outputTokens: 2 }]));
     assert.equal((await memory.list("b")).items.length, 0);
     assert.ok((await memory.sources("a")).some(row => row.text.includes("Windows")));
     await until(

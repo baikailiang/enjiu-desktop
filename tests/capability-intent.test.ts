@@ -24,7 +24,7 @@ const skillDraft: CapabilityIntentDraft = {
 test("入口不锁死意图：创建专家入口里的 Word 请求仍是普通任务", () => {
   assert.deepEqual(
     heuristicCapabilityIntent("给会议纪要专家写一份 Word 使用说明"),
-    { action: "normal", confidence: 0.55 },
+    { action: "normal", confidence: 0.55, delivery: { mode: "auto" } },
   );
 });
 

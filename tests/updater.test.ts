@@ -191,24 +191,28 @@ test("进度、检查间隔和更新说明", () => {
 test("界面选择持久化校验", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ui-state-"));
   const file = join(dir, "ui.json");
-  assert.deepEqual(readSelection(file), { workspace: "", session: "", sidebarCollapsed: false });
+  assert.deepEqual(readSelection(file), { workspace: "", session: "", sidebarCollapsed: false, sidebarWidth: 280 });
   assert.deepEqual(
     writeSelection(file, { workspace: "w1", session: "s1", extra: 1 }),
-    { workspace: "w1", session: "s1", sidebarCollapsed: false },
+    { workspace: "w1", session: "s1", sidebarCollapsed: false, sidebarWidth: 280 },
   );
   assert.deepEqual(readSelection(file), {
     workspace: "w1",
     session: "s1",
     sidebarCollapsed: false,
+    sidebarWidth: 280,
   });
   writeSelection(file, { workspace: "w1", session: "s1", sidebarCollapsed: true });
   assert.deepEqual(readSelection(file), {
     workspace: "w1",
     session: "s1",
     sidebarCollapsed: true,
+    sidebarWidth: 280,
   });
   await writeFile(file, "{broken");
-  assert.deepEqual(readSelection(file), { workspace: "", session: "", sidebarCollapsed: false });
+  assert.deepEqual(readSelection(file), { workspace: "", session: "", sidebarCollapsed: false, sidebarWidth: 280 });
+  await writeFile(file, JSON.stringify({ sidebarWidth: 256 }));
+  assert.equal(readSelection(file).sidebarWidth, 280);
   writeSelection(file, { workspace: 3, session: "x".repeat(300) });
   const saved = JSON.parse(await readFile(file, "utf8"));
   assert.equal(saved.workspace, "");

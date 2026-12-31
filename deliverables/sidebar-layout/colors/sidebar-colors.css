@@ -1,0 +1,50 @@
+/* 色彩核对用。合入时整合到 apps/desktop/style.css 的侧栏区域。
+   只作用于浅色主菜单。保留整窗底色、文字排版、结构、交互与状态色。 */
+html:not([data-theme="dark"]) .app-body > aside.shell-sidebar {
+  --sidebar-surface: #f5f5f5;
+  --sidebar-hover: #ededed; /* 建议值，避免现有悬停色与新底色相同 */
+  --sidebar-ink: #333333;
+
+  background-color: var(--sidebar-surface);
+
+  /* 主导航图标通过 currentColor 着色。保留原 SVG、遮罩及文字样式。 */
+  & > .primary-nav .nav-icon {
+    color: var(--sidebar-ink);
+  }
+
+  /* 仅去除普通状态下的圆形底色。保留原按钮位置、面积和操作反馈。 */
+  & > .sidebar-head .sidebar-head-actions
+    :is(.sidebar-toggle, .pending-nav-head):not(.on, :hover, :active, :focus-visible) {
+    background-color: transparent;
+    color: var(--sidebar-ink);
+  }
+
+  & > .sidebar-history {
+    /* 自定义分组的内联颜色优先。 */
+    & .group-label > svg:first-child {
+      color: var(--sidebar-ink);
+    }
+    & .groups-create:not(:hover, :focus-visible) {
+      color: #888;
+    }
+    & .sidebar-session-more:not(:hover, :focus-visible) {
+      color: #666;
+    }
+    & .sidebar-task:not(.current):hover,
+    & .group-label:hover,
+    & .recent-more:hover {
+      background-color: var(--sidebar-hover);
+    }
+  }
+
+  /* 仅绘制账户上方分隔线，不占布局空间。 */
+  & > .account-area::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    inset-inline: calc(-1 * var(--sidebar-pad));
+    height: 1px;
+    background-color: #e5e5e5;
+    pointer-events: none;
+  }
+}

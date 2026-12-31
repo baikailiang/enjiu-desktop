@@ -14,7 +14,9 @@ export interface TeamRaw {
   owner_id: number;
   role: "admin" | "editor" | "viewer";
   member_count: number;
+  material_count?: number;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface TeamMemberRaw {

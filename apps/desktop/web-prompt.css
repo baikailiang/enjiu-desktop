@@ -99,7 +99,7 @@ button {
   cursor: pointer;
 }
 button:hover {
-  background: #f5f5f6;
+  background: var(--hover-highlight);
 }
 .primary {
   background: #202124;

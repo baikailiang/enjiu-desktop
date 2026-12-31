@@ -41,11 +41,13 @@ export function createPlazaService(options: {
   const apiPath = "/desktop-plaza";
   const request: Request = (path, init) => options.request(apiPath + path, init);
   return {
-    list(mode, q, page, authorId) {
+    list(mode, q, page, authorId, category, sort) {
       if (!["all", "course", "experience", "following", "favorites", "mine"].includes(mode))
         throw Error("无效的广场分类");
       const params = new URLSearchParams({ mode, q: q.trim().slice(0, 100), page: pageNumber(page) });
       if (authorId) params.set("author_id", numeric(authorId));
+      if (category) params.set("category", category);
+      if (sort && sort !== "latest") params.set("sort", sort);
       return request("?" + params);
     },
     detail: (id) => request("/" + numeric(id)),

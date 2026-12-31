@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harness } from "../../packages/agent-engine/adapter";
+import { observeDshUsage, type UsageObserver } from "../../packages/agent-engine/usage-events";
 import {
   emptySchedule, nextScheduleAt, scheduledTimeText, scheduleFrequencies, validScheduleDates,
 } from "../../packages/agent-engine/schedule-time";
@@ -127,7 +128,7 @@ export async function recognizeSchedule(
   };
 }
 
-export async function completeScheduleRecognition(settings: Settings, system: string, input: string) {
+export async function completeScheduleRecognition(settings: Settings, system: string, input: string, onUsage?: UsageObserver) {
   if (!providerReady(settings)) throw Error("请先在设置中填写模型 API Key。");
   const home = await mkdtemp(join(tmpdir(), "steplume-schedule-recognition-"));
   try {
@@ -141,7 +142,7 @@ export async function completeScheduleRecognition(settings: Settings, system: st
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const response = await Promise.race([
-        model.run(input, { sessionId: session }).catch(() => undefined),
+        model.run(input, { sessionId: session, onNotification: onUsage && observeDshUsage(settings, session, onUsage) }).catch(() => undefined),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(Error("模型识别超时，可以重试或手动填写。")), 45_000);
         }),

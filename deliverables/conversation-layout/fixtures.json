@@ -1,0 +1,228 @@
+{
+  "viewport": {
+    "width": 1440,
+    "height": 900,
+    "sidebar": 256,
+    "zoom": 1,
+    "tolerancePx": 1
+  },
+  "cases": [
+    {
+      "key": "ask",
+      "mode": "ask",
+      "title": "形成性评价和总结性评价",
+      "prompt": "形成性评价和总结性评价有什么区别？请用课堂例子解释。",
+      "stream": "## 区别在于评价发生的时点和用途。\n\n形成性评价发生在学习过程中，用来发现困难、调整教学。  \n比如，课中做一道小测，教师根据错题再讲一次关键概念。",
+      "markdown": "## 区别在于评价发生的时点和用途。\n\n形成性评价发生在学习过程中，用来发现困难、调整教学。  \n比如，课中做一道小测，教师根据错题再讲一次关键概念。\n\n总结性评价通常在一个教学阶段结束时，用来判断学习成果。  \n比如，期末用一份试卷或项目作品评定学生的达成水平。",
+      "expected": {
+        "headingFontPx": 18,
+        "headingWeight": 700,
+        "headingLinePx": 23,
+        "headingGapPx": 20,
+        "paragraphFontPx": 14,
+        "paragraphLinePx": 20,
+        "paragraphGapPx": 20,
+        "letterSpacingPx": 0,
+        "expertRow": false,
+        "hardBreaks": 2,
+        "paragraphCount": 2,
+        "paragraphsHeightAtBaseline": 100,
+        "color": "#333333"
+      }
+    },
+    {
+      "key": "task",
+      "mode": "do",
+      "title": "培养方案学时复核",
+      "prompt": "请复核智能制造专业培养方案，列出学时差异和待补资料。",
+      "attachmentName": "培养方案（2026 修订稿）.docx",
+      "markdown": "## 复核结果\n\n已核对 24 门课程。2 门课程的理论与实践学时合计不一致，另有 1 项资料待补。\n\n1. 机械制图 · 课程表 64 学时，培养方案 60 学时。\n2. 工业机器人实训 · 课程表 32 学时，培养方案 36 学时。\n3. 岗位实习 · 缺少折算依据，待补实习周数和折算标准。",
+      "expected": {
+        "headingFontPx": 18,
+        "headingWeight": 700,
+        "headingLinePx": 23,
+        "headingGapPx": 20,
+        "paragraphFontPx": 14,
+        "paragraphLinePx": 20,
+        "leadLinePx": 17,
+        "leadListGapPx": 10,
+        "listFontPx": 14,
+        "listStepPx": 24,
+        "listBlockPx": 72,
+        "listColor": "#666666",
+        "color": "#333333",
+        "gapBeforeArtifactPx": 20,
+        "keepArtifactInteraction": true
+      }
+    },
+    {
+      "key": "live",
+      "mode": "do",
+      "title": "正在核对学时",
+      "prompt": "请核对课程表与培养方案中的学时，说明不一致的地方。",
+      "progress": "已读取授权的修订稿和课程表，正在逐项核对学时。",
+      "liveText": "正在整理 24 门课程的复核结果，已找到两处学时差异。",
+      "expected": {
+        "progressFontPx": 14,
+        "progressLinePx": 20,
+        "statusFontPx": 13,
+        "statusLinePx": 16,
+        "resultDraftFontPx": 14,
+        "resultDraftLinePx": 20,
+        "expertRow": false
+      }
+    },
+    {
+      "key": "wait",
+      "mode": "do",
+      "title": "待补实习材料",
+      "prompt": "请复核智能制造专业培养方案，列出学时差异和待补资料。",
+      "event": {
+        "type": "interaction.question",
+        "ref": "sample-question",
+        "text": "发现一项资料缺失\n补充实习周数和折算标准后，可以继续复核剩余学时。"
+      },
+      "expected": {
+        "preserveContentAndBehavior": [
+          ".task-card",
+          ".task-actions"
+        ]
+      }
+    }
+  ],
+  "identityExamples": [
+    {
+      "case": "普通对话，含 builtin 默认值",
+      "visible": false
+    },
+    {
+      "case": "当前已绑定真实专家并且目录中有对应姓名",
+      "visible": true,
+      "iconPx": 20,
+      "gapPx": 8,
+      "nameFontPx": 14,
+      "nameLinePx": 17
+    },
+    {
+      "case": "仅选择下一轮专家，当前轮未绑定",
+      "visible": false
+    },
+    {
+      "case": "历史轮次无法确认身份",
+      "visible": false
+    },
+    {
+      "case": "创建助手、试运行、协作等特殊会话",
+      "visible": false
+    }
+  ],
+  "preserveInteractionAndAppearance": [
+    ".prompt",
+    ".attachment-cards",
+    ".task-card",
+    ".task-output"
+  ],
+  "preserveInteraction": [
+    ".reply-meta",
+    ".conversation-footer",
+    ".artifact-preview"
+  ],
+  "markdownCases": [
+    {
+      "key": "hardBreak",
+      "input": "第一行  \n第二行",
+      "selector": "p > br",
+      "count": 1
+    },
+    {
+      "key": "softBreak",
+      "input": "第一行\n第二行",
+      "selector": "p > br",
+      "count": 0
+    },
+    {
+      "key": "nestedList",
+      "input": "1. 主项\n   - 子项",
+      "selector": "ol > li > ul > li",
+      "count": 1
+    },
+    {
+      "key": "code",
+      "input": "```js\n    nested();\n```",
+      "selector": "pre code",
+      "count": 1,
+      "text": "    nested();\n"
+    },
+    {
+      "key": "inline",
+      "input": "`a  b`",
+      "selector": "p code",
+      "count": 1,
+      "text": "a  b"
+    },
+    {
+      "key": "blockedLink",
+      "input": "[测试](javascript:alert(1))",
+      "selector": "a[href]",
+      "count": 0
+    }
+  ],
+  "stability": {
+    "short": "## 区别在于评价发生的时点和用途。\n\n形成性评价发生在学习过程中，用来发现困难、调整教学。  \n比如，课中做一道小测，教师根据错题再讲一次关键概念。\n\n总结性评价通常在一个教学阶段结束时，用来判断学习成果。  \n比如，期末用一份试卷或项目作品评定学生的达成水平。",
+    "long": "## 区别在于评价发生的时点和用途。\n\n形成性评价发生在学习过程中，用来发现困难、调整教学。  \n比如，课中做一道小测，教师根据错题再讲一次关键概念。\n\n总结性评价通常在一个教学阶段结束时，用来判断学习成果。  \n比如，期末用一份试卷或项目作品评定学生的达成水平。\n\n第 1 段，观察滚动跟随与回答结束时的内容位置。\n\n第 2 段，观察滚动跟随与回答结束时的内容位置。\n\n第 3 段，观察滚动跟随与回答结束时的内容位置。\n\n第 4 段，观察滚动跟随与回答结束时的内容位置。\n\n第 5 段，观察滚动跟随与回答结束时的内容位置。\n\n第 6 段，观察滚动跟随与回答结束时的内容位置。\n\n第 7 段，观察滚动跟随与回答结束时的内容位置。\n\n第 8 段，观察滚动跟随与回答结束时的内容位置。\n\n第 9 段，观察滚动跟随与回答结束时的内容位置。\n\n第 10 段，观察滚动跟随与回答结束时的内容位置。\n\n第 11 段，观察滚动跟随与回答结束时的内容位置。\n\n第 12 段，观察滚动跟随与回答结束时的内容位置。\n\n第 13 段，观察滚动跟随与回答结束时的内容位置。\n\n第 14 段，观察滚动跟随与回答结束时的内容位置。\n\n第 15 段，观察滚动跟随与回答结束时的内容位置。\n\n第 16 段，观察滚动跟随与回答结束时的内容位置。\n\n第 17 段，观察滚动跟随与回答结束时的内容位置。\n\n第 18 段，观察滚动跟随与回答结束时的内容位置。\n\n第 19 段，观察滚动跟随与回答结束时的内容位置。\n\n第 20 段，观察滚动跟随与回答结束时的内容位置。\n\n第 21 段，观察滚动跟随与回答结束时的内容位置。\n\n第 22 段，观察滚动跟随与回答结束时的内容位置。\n\n第 23 段，观察滚动跟随与回答结束时的内容位置。\n\n第 24 段，观察滚动跟随与回答结束时的内容位置。\n\n第 25 段，观察滚动跟随与回答结束时的内容位置。\n\n第 26 段，观察滚动跟随与回答结束时的内容位置。\n\n第 27 段，观察滚动跟随与回答结束时的内容位置。\n\n第 28 段，观察滚动跟随与回答结束时的内容位置。\n\n第 29 段，观察滚动跟随与回答结束时的内容位置。\n\n第 30 段，观察滚动跟随与回答结束时的内容位置。\n\n第 31 段，观察滚动跟随与回答结束时的内容位置。\n\n第 32 段，观察滚动跟随与回答结束时的内容位置。\n\n第 33 段，观察滚动跟随与回答结束时的内容位置。\n\n第 34 段，观察滚动跟随与回答结束时的内容位置。\n\n第 35 段，观察滚动跟随与回答结束时的内容位置。\n\n第 36 段，观察滚动跟随与回答结束时的内容位置。\n\n第 37 段，观察滚动跟随与回答结束时的内容位置。\n\n第 38 段，观察滚动跟随与回答结束时的内容位置。",
+    "maxAbsDeltaY": 1,
+    "requireSameRun": true,
+    "requireIdenticalText": true
+  },
+  "composer": {
+    "emptyHeightPx": 124,
+    "widthCapPx": 778,
+    "borderRadiusPx": 18,
+    "sendSizePx": 32,
+    "bottomGapAt900Px": 40
+  },
+  "layout": {
+    "minGutterPx": 32,
+    "previewMinSessionPx": 360,
+    "referencePanelAndColumnWidths": [
+      [
+        1440,
+        1184,
+        778
+      ],
+      [
+        1280,
+        1024,
+        778
+      ],
+      [
+        1024,
+        800,
+        736
+      ],
+      [
+        900,
+        676,
+        612
+      ],
+      [
+        800,
+        576,
+        512
+      ]
+    ],
+    "otherWidths": [
+      1101,
+      1100,
+      921,
+      920
+    ],
+    "dragSteps": [
+      "1440 x 900",
+      "open preview",
+      "drag divider 335px to the left",
+      "resize to 1280 then 1100, 1024, 921, 920, 800",
+      "drag back, close preview, expand window"
+    ]
+  }
+}

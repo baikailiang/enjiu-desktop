@@ -4,6 +4,8 @@ import type { ScheduleDraft, ScheduleOptions, ScheduleTemplate } from "../../pac
 import { beijingDate, nextScheduleAt, scheduleFrequency, validScheduleDates } from "../../packages/agent-engine/schedule-time";
 import { TokenInput } from "./composer";
 import { InlineMessage, friendlyError } from "./feedback";
+import { MaskIcon } from "./mask-icon";
+import { SecuritySelect } from "./security-select";
 
 export const frequencyOptions = [
   ["daily", "每天"], ["workday", "每个工作日"], ["weekly", "每周"], ["biweekly", "每两周"],
@@ -40,7 +42,7 @@ export function ScheduleDialog(props: { title: string; close: () => void; childr
     const element = panel.current;
     if (element && !element.open) element.showModal();
   }, []);
-  return <dialog ref={panel} className={"schedule-dialog" + (props.wide ? " wide" : "") + (props.side ? " side" : "")} aria-label={props.title}
+  return <dialog ref={panel} className={"schedule-dialog" + (props.wide ? " wide" : "") + (props.side ? " side" : "") + (props.hideTitle ? " hide-title" : "")} aria-label={props.title}
     onCancel={(event) => { event.preventDefault(); if (!props.blocked) props.close(); }}
     onClick={(event) => { if (event.target === event.currentTarget && !props.blocked) props.close(); }}>
     <section>
@@ -62,20 +64,20 @@ export function RunOptions(props: { value: ScheduleOptions; change: (value: Sche
       <input type="checkbox" checked={value.confirm} onChange={(event) => props.change({ ...value, confirm: event.target.checked })} /></label>
     </>}
     {props.part !== "switches" && <div className="schedule-options">
-      <label className="schedule-option-row"><span>失败重试</span>
-        <select value={value.retries} onChange={(event) => props.change({ ...value, retries: Number(event.target.value) })}>
-          {[0, 1, 2, 3].map((count) => <option key={count} value={count}>{count ? "重试 " + count + " 次" : "不重试"}</option>)}
-        </select></label>
-      <label className="schedule-option-row"><span>保留产出份数</span>
-        <select value={value.retention} onChange={(event) => props.change({ ...value, retention: Number(event.target.value) })}>
-          {[6, 12, 24, 30, 50, 0].map((count) => <option key={count} value={count}>{count ? "最近 " + count + " 份" : "全部保留"}</option>)}
-        </select></label>
-      <label className="schedule-option-row"><span>执行策略</span>
-        <select value={value.intensity} onChange={(event) => props.change({ ...value, intensity: event.target.value as ScheduleOptions["intensity"] })}>
-          <option value="standard">标准</option><option value="deep">深度核对</option>
-        </select></label>
+      <div className="schedule-option-row"><span>失败重试</span>
+        <SecuritySelect className="schedule-form-select schedule-option-select" label="失败重试" value={String(value.retries)}
+          options={[0, 1, 2, 3].map((count) => ({ value: String(count), label: count ? "重试 " + count + " 次" : "不重试" }))}
+          onChange={(next) => props.change({ ...value, retries: Number(next) })} /></div>
+      <div className="schedule-option-row"><span>保留产出份数</span>
+        <SecuritySelect className="schedule-form-select schedule-option-select" label="保留产出份数" value={String(value.retention)}
+          options={[6, 12, 24, 30, 50, 0].map((count) => ({ value: String(count), label: count ? "最近 " + count + " 份" : "全部保留" }))}
+          onChange={(next) => props.change({ ...value, retention: Number(next) })} /></div>
+      <div className="schedule-option-row"><span>执行策略</span>
+        <SecuritySelect className="schedule-form-select schedule-option-select" label="执行策略" value={value.intensity}
+          options={[{ value: "standard", label: "标准" }, { value: "deep", label: "深度核对" }]}
+          onChange={(next) => props.change({ ...value, intensity: next as ScheduleOptions["intensity"] })} /></div>
       <label className="schedule-switch schedule-option-switch">
-        <span><b>单次重试用尽后暂停计划</b><small>某次执行把重试次数用尽仍失败时立即暂停；关闭则连续失败 3 次后暂停。</small></span>
+        <span><b>单次重试用尽后暂停计划</b><small>重试用尽仍失败时立即暂停；关闭则连续失败 3 次后暂停。</small></span>
         <input type="checkbox" checked={value.failurePause}
           onChange={(event) => props.change({ ...value, failurePause: event.target.checked })} />
       </label>
@@ -164,13 +166,15 @@ export function ScheduleEditor(props: {
   return <>
     <ScheduleDialog title={props.title} close={props.close} blocked={busy} wide>
       <form className="schedule-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <label><b>名称</b><input required maxLength={60} placeholder="例如：每周教研动态简报" value={draft.name}
+        <label><b>计划名称</b><input required maxLength={60} placeholder="例如：每周教研动态简报" value={draft.name}
           onChange={(event) => overwrite("name", event.target.value)} /></label>
-        <label><b>关联工作区（可选）</b><select value={draft.projectId ?? ""} onChange={e=>overwrite("projectId",e.target.value || undefined)}>
-          <option value="">请选择工作区</option>{props.projects?.filter(p=>p.status==="active" || p.id===draft.projectId).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <div className="schedule-field-group"><b>关联工作区（可选）</b>
+          <SecuritySelect className="schedule-form-select" label="关联工作区" value={draft.projectId ?? ""}
+            options={[{ value: "", label: "请选择工作区" }, ...(props.projects?.filter(p => p.status === "active" || p.id === draft.projectId).map(p => ({ value: p.id, label: p.name })) ?? [])]}
+            onChange={(next) => overwrite("projectId", next || undefined)} /></div>
         {props.projects?.filter(p=>p.id===draft.projectId).map(p=><small key={p.id}>可读目录：{[p.root,...p.folders.map(f=>f.path)].join("、")} · 成果：{p.root} / Steplume 成果</small>)}
         {props.recognitionNotes?.map(note => <InlineMessage tone="warning" className="schedule-recognition-note" key={note}>{note}</InlineMessage>)}
-        <div className="schedule-editor-label"><b>要做什么</b></div>
+        <div className="schedule-editor-label"><b>工作内容</b></div>
         <div className="schedule-prompt">
           <TokenInput value={draft.prompt} chips={chips} version={version} placeholder="描述要检查的资料、要完成的工作和期望的产出"
             onChange={(value) => overwrite("prompt", value)} onSubmit={() => { if (draft.name.trim() && draft.prompt.trim()) void save(); }} />
@@ -196,7 +200,7 @@ export function ScheduleEditor(props: {
             <div className="schedule-picker-tabs">{pickerGroups.map((item) => <button type="button" key={item}
               aria-pressed={group === item} onClick={() => { setGroup(item); setQuery(""); }}>{item}</button>)}</div>
             <div className="schedule-picker-search">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.3" /><path d="m10.2 10.2 3.2 3.2" /></svg>
+              <MaskIcon icon="composer/picker-search" />
               <input aria-label={"搜索" + group} placeholder={"搜索" + group} value={query} onChange={(event) => setQuery(event.target.value)} />
             </div>
             <div className="schedule-picker-list">
@@ -266,11 +270,12 @@ export function ScheduleEditor(props: {
             </footer>
           </div>}
         </div>
-        <div className="schedule-editor-label"><b>执行计划</b><small>北京时间 UTC+8</small></div>
+        <div className="schedule-editor-label"><b>执行计划</b><small>北京时间</small></div>
         <div className="schedule-fields">
-          <label>重复<select value={draft.frequency} onChange={(event) => overwrite("frequency", event.target.value as ScheduleDraft["frequency"])}>
-            {frequencyOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select></label>
+          <div className="schedule-field-group"><b>重复</b>
+            <SecuritySelect className="schedule-form-select" label="重复" value={draft.frequency}
+              options={frequencyOptions.map(([value, label]) => ({ value, label }))}
+              onChange={(next) => overwrite("frequency", next as ScheduleDraft["frequency"])} /></div>
           <label>时间<input type="time" required value={draft.clock} onChange={(event) => overwrite("clock", event.target.value)} /></label>
           <label>开始日期<input type="date" required value={draft.startsOn} onChange={(event) => overwrite("startsOn", event.target.value)} /></label>
         </div>
@@ -289,9 +294,10 @@ export function ScheduleEditor(props: {
             onChange={(event) => overwrite("semesterStarts", event.target.value.split(/[,，]/).map((value) => value.trim()).filter(Boolean))} /></label>
         </div>}
         <div className="schedule-fields">
-          <label>有效期<select value={draft.validity} onChange={(event) => overwrite("validity", event.target.value as ScheduleDraft["validity"])}>
-            <option value="long">长期有效</option><option value="date">指定日期</option><option value="count">指定次数</option>
-          </select></label>
+          <div className="schedule-field-group"><b>有效期</b>
+            <SecuritySelect className="schedule-form-select" label="有效期" value={draft.validity}
+              options={[{ value: "long", label: "长期有效" }, { value: "date", label: "指定日期" }, { value: "count", label: "指定次数" }]}
+              onChange={(next) => overwrite("validity", next as ScheduleDraft["validity"])} /></div>
           {draft.validity === "date" && <label>截止日期<input type="date" required value={draft.endsOn ?? ""}
             onChange={(event) => overwrite("endsOn", event.target.value)} /></label>}
           {draft.validity === "count" && <label>最多执行次数<input type="number" min={1} max={1000} required autoFocus={props.focusLimit} value={draft.limit ?? ""}

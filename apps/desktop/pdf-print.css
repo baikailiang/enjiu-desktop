@@ -16,3 +16,27 @@ th, td { padding: 5pt 6pt; border: 0.5pt solid #ccd9d2; text-align: left; vertic
 th { background: #ebf2ee; font-weight: 700; }
 tbody tr:nth-child(even) { background: #f7f9f8; }
 .sources { font-size: 9pt; color: #52655f; }
+
+/* Markdown 导出的安全排版 */
+h3, h4, h5, h6 { margin: 13pt 0 6pt; line-height: 1.4; color: #24564a; break-after: avoid; }
+h3 { font-size: 12pt; }
+h4 { font-size: 11pt; }
+h5, h6 { font-size: 10.5pt; }
+ol { margin: 0 0 8pt; padding-inline-start: 22pt; }
+li > ul, li > ol { margin: 3pt 0 2pt; }
+li > p { margin: 0 0 4pt; }
+blockquote { margin: 8pt 0 10pt; padding: 2pt 0 2pt 10pt; border-left: 2pt solid #c2d3cb; color: #50645f; break-inside: avoid; }
+blockquote > :last-child { margin-bottom: 0; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 9pt; }
+:not(pre) > code { padding: 1pt 3pt; border-radius: 3pt; background: #f2f4f3; overflow-wrap: anywhere; }
+pre { margin: 8pt 0 11pt; padding: 8pt 10pt; border: 0.5pt solid #dce4df; border-radius: 4pt; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; break-inside: auto; }
+pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+a { color: #1764c0; text-decoration: underline; overflow-wrap: anywhere; }
+hr { margin: 12pt 0; border: 0; border-top: 0.75pt solid #d5ddd8; }
+.table-wrap { width: 100%; overflow: hidden; }
+table { table-layout: fixed; }
+th, td { overflow-wrap: anywhere; word-break: break-word; }
+.align-center { text-align: center; }
+.align-right { text-align: right; }
+img.md-image { display: block; max-width: 100%; height: auto; margin: 6pt auto 10pt; }
+.image-missing { display: inline-block; padding: 2pt 5pt; border: 0.5pt dashed #c2d3cb; color: #6a5a3a; font-size: 9pt; overflow-wrap: anywhere; }

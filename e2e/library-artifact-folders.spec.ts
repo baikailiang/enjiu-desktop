@@ -87,9 +87,10 @@ test("本地产物按任务、工作区与定时批次浏览，两个入口使�
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "资料库", exact: true }).click();
     const library = page.locator(".library-page");
+    await library.locator(".lib-tabs-primary").getByRole("tab", { name: "我的", exact: true }).click();
     const rowButtons = library.locator(".lib-file-cell");
     const folder = (name: string) => rowButtons.filter({ has: page.getByText(name, { exact: true }) });
-    const backToArtifacts = () => library.locator(".lib-tree").getByRole("button", { name: "本地产物" }).click();
+    const backToArtifacts = () => library.locator(".lib-tabs-scope").getByRole("button", { name: "本地产物", exact: true }).click();
     await backToArtifacts();
     await expect(rowButtons).toHaveCount(4);
     await expect(folder("全部产物")).toHaveCount(0);
@@ -97,7 +98,7 @@ test("本地产物按任务、工作区与定时批次浏览，两个入口使�
     await expect(folder("会议整理")).toBeVisible();
 
     await folder("会议整理").click();
-    await expect(rowButtons.locator("b")).toHaveText(["第二版纪要", "第一版纪要"]);
+    await expect(rowButtons.locator("b")).toHaveText(["第二版纪要.md", "第一版纪要.md"]);
     await expect(library.locator(".lib-crumb button")).toHaveText(["本地产物", "会议整理"]);
     await library.getByPlaceholder("搜索此目录中的文件").fill("对比报告");
     await expect(library.getByText("没有找到匹配的资料", { exact: true })).toBeVisible();
@@ -120,7 +121,7 @@ test("本地产物按任务、工作区与定时批次浏览，两个入口使�
     await folder("每周采购简报").click();
     await expect(rowButtons).toHaveCount(2);
     await rowButtons.first().click();
-    await expect(rowButtons.locator("b")).toHaveText(["采购简报"]);
+    await expect(rowButtons.locator("b")).toHaveText(["采购简报.md"]);
     await library.locator(".lib-crumb").getByRole("button", { name: "每周采购简报" }).click();
     const scheduleFolder = await page.evaluate(() => window.desk.library.list({ source: "artifacts", artifactFolder: "scheduled" }));
     const scheduledPlan = scheduleFolder.entries.find(entry => entry.name === "每周采购简报")!;
@@ -140,7 +141,7 @@ test("本地产物按任务、工作区与定时批次浏览，两个入口使�
     await backToArtifacts();
     await folder("采购工作区").click();
     await folder("核对供应商报价").click();
-    await folder("对比报告").click();
+    await folder("对比报告.md").click();
     await expect(library.locator(".lib-doc")).toContainText("原始文件正文：核对供应商报价");
     await app.evaluate(({ shell, app }) => {
       shell.showItemInFolder = (path: string) => { Object.assign(app, { artifactRevealTestPath: path }); };

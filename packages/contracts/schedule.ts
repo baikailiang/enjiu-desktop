@@ -19,6 +19,7 @@ export interface ScheduleDraft {
   name: string;
   prompt: string;
   expertId: string;
+  expertVersion?: string;
   workspace?: string;
   files?: Array<{ name: string; path: string }>;
   skills: string[];

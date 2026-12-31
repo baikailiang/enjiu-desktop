@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ConnectorAccount, DesktopAuthState } from "../../packages/contracts";
+import type { DesktopLoginConfig } from "./school-config";
+import { httpAllowed } from "./school-config";
 
 declare const __STEPLUME_LOGIN_WEB_URL__: string;
 declare const __STEPLUME_LOGIN_API_URL__: string;
@@ -19,12 +21,14 @@ class LoginRequestError extends Error {
 function trustedUrl(value: string, development: boolean) {
   const url = new URL(value);
   const local = development && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash)
+  // 与学校配置同一套规则：测试环境开关开启时放行内网地址的 http，公网仍强制 HTTPS。
+  const insecure = url.protocol === "http:" && httpAllowed(url.hostname);
+  if ((!local && !insecure && url.protocol !== "https:") || url.username || url.password || url.search || url.hash)
     throw Error("桌面登录地址配置无效");
   return url;
 }
 
-export function desktopLoginConfig(development: boolean) {
+export function desktopLoginConfig(development: boolean): DesktopLoginConfig {
   const builtWeb = typeof __STEPLUME_LOGIN_WEB_URL__ === "undefined" ? "" : __STEPLUME_LOGIN_WEB_URL__;
   const web = (development ? process.env.STEPLUME_LOGIN_WEB_URL : undefined) ||
     builtWeb ||
@@ -35,7 +39,7 @@ export function desktopLoginConfig(development: boolean) {
     (typeof __STEPLUME_LOGIN_API_URL__ === "undefined" ? "" : __STEPLUME_LOGIN_API_URL__) ||
     (development && !process.env.STEPLUME_LOGIN_WEB_URL && !builtWeb
       ? "http://127.0.0.1:8000/api/v1" : sameOriginApi);
-  return { web, endpoint, development };
+  return { web, endpoint, development, schoolName: "Steplume", configSource: "legacy" };
 }
 
 export function readLoginCallback(value: string, scheme: string) {
@@ -77,22 +81,42 @@ function credentials(endpoint: string, identity: Identity, token: string): Deskt
 }
 
 export function createDesktopAuth(options: {
-  config: ReturnType<typeof desktopLoginConfig>;
+  config: DesktopLoginConfig;
   credentials: Storage<DesktopCredentials>;
   pending: Storage<PendingLogin>;
   open: (url: string) => Promise<void>;
   changed: (state: DesktopAuthState) => void;
   accountChanged: (previous: DesktopCredentials | null, next: DesktopCredentials | null) => void;
 }) {
-  let state: DesktopAuthState = { status: "checking" };
+  let state: DesktopAuthState = {
+    status: "checking",
+    schoolName: options.config.schoolName,
+    ...(options.config.configError ? { configError: options.config.configError } : {}),
+  };
   let active: DesktopCredentials | null = null;
   let generation = 0;
   let verifying = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let sessionExpiry: ReturnType<typeof setTimeout> | undefined;
 
-  function publish(status: DesktopAuthState["status"], message?: string) {
-    state = { status, ...(active ? { account: { endpoint: active.endpoint, username: active.username } } : {}), message };
+  function schoolHost() {
+    try {
+      return options.config.endpoint ? new URL(options.config.endpoint).host : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function publish(status: DesktopAuthState["status"], message?: string, extra?: { canRecheck?: boolean }) {
+    state = {
+      status,
+      ...(active ? { account: { endpoint: active.endpoint, username: active.username } } : {}),
+      schoolName: options.config.schoolName,
+      ...(schoolHost() ? { schoolHost: schoolHost() } : {}),
+      ...(options.config.configError ? { configError: options.config.configError } : {}),
+      ...(extra?.canRecheck ? { canRecheck: true } : {}),
+      message,
+    };
     options.changed(state);
   }
 
@@ -109,13 +133,13 @@ export function createDesktopAuth(options: {
     publish("signed-in");
   }
 
-  function lock(message?: string) {
+  function lock(message?: string, canRecheck = false) {
     generation++;
     clearTimeout(sessionExpiry);
     const previous = active;
     active = null;
     if (previous) options.accountChanged(previous, null);
-    publish("signed-out", message);
+    publish("signed-out", message, { canRecheck });
   }
 
   function clearPending() {
@@ -128,7 +152,7 @@ export function createDesktopAuth(options: {
     expiry = setTimeout(() => {
       if (options.pending.read()?.state !== pending.state || state.status !== "waiting") return;
       clearPending();
-      lock("网页登录等待超时，请重新发起");
+      lock();
     }, Math.max(0, pending.expiresAt - Date.now()));
     expiry.unref();
   }
@@ -146,15 +170,12 @@ export function createDesktopAuth(options: {
   }
 
   async function restore() {
+    if (options.config.configError) { publish("signed-out"); return; }
     if (active || state.status === "exchanging" || state.status === "waiting") return;
     const attempt = ++generation;
     publish("checking");
     const pending = options.pending.read();
-    if (pending && pending.expiresAt > Date.now()) {
-      scheduleExpiry(pending);
-      publish("waiting");
-      return;
-    }
+    if (pending && pending.expiresAt <= Date.now()) clearPending();
     const saved = options.credentials.read();
     if (!saved) { publish("signed-out"); return; }
     try {
@@ -170,19 +191,20 @@ export function createDesktopAuth(options: {
       if (error instanceof LoginRequestError && [400, 401, 403].includes(error.status)) {
         lock(explain(error));
         options.credentials.write(null);
-      } else lock(explain(error));
+      } else lock(explain(error), true);
     }
   }
 
   async function start() {
-    if (active || state.status === "checking" || state.status === "exchanging") return;
+    if (active || state.status === "checking" || state.status === "opening" || state.status === "exchanging") return;
     const attempt = ++generation;
     try {
+      if (options.config.configError) throw Error(options.config.configError);
       if (!options.config.web || !options.config.endpoint) throw Error("此版本尚未配置网页登录地址，请联系部署管理员");
       const target = trustedUrl(options.config.web, options.config.development);
       const root = endpoint(options.config.endpoint);
       clearPending();
-      publish("checking");
+      publish("opening");
       const state = randomBytes(32).toString("base64url");
       const verifier = randomBytes(32).toString("base64url");
       const { request: loginRequest } = await request<{ request: string }>(root, "start", {
@@ -194,9 +216,14 @@ export function createDesktopAuth(options: {
       const pending = { request: loginRequest, state, verifier, expiresAt: Date.now() + loginLifetime, endpoint: root };
       options.pending.write(pending);
       scheduleExpiry(pending);
-      publish("waiting");
       target.searchParams.set("request", loginRequest);
-      await options.open(target.href);
+      try {
+        await options.open(target.href);
+      } catch {
+        throw Error("无法打开浏览器，请检查系统默认浏览器设置后重试");
+      }
+      if (attempt !== generation) return;
+      publish("waiting");
     } catch (error) {
       if (attempt !== generation) return;
       lock(explain(error));
@@ -207,9 +234,18 @@ export function createDesktopAuth(options: {
   async function complete(callback: { code: string; state: string }) {
     if (active || state.status === "exchanging") return;
     const pending = options.pending.read();
-    if (!pending || !randomValue.test(pending.state) || !randomValue.test(callback.state) ||
-        !timingSafeEqual(Buffer.from(pending.state), Buffer.from(callback.state))) return;
-    if (pending.expiresAt <= Date.now()) { clearPending(); lock("网页登录请求已过期，请重新发起"); return; }
+    if (!pending) return;
+    if (!randomValue.test(pending.state) || !randomValue.test(callback.state) ||
+        !timingSafeEqual(Buffer.from(pending.state), Buffer.from(callback.state))) {
+      if (state.status === "waiting")
+        publish("waiting", "登录回调与当前请求不匹配，请重新打开登录页面。");
+      return;
+    }
+    if (pending.expiresAt <= Date.now()) {
+      clearPending();
+      lock("网页登录请求已过期，请重新发起");
+      return;
+    }
     const attempt = ++generation;
     publish("exchanging");
     try {
@@ -255,6 +291,7 @@ export function createDesktopAuth(options: {
 
   return {
     state: () => state, current, start, complete, restore, verify,
+    republish() { publish(state.status, state.message, { canRecheck: state.canRecheck }); },
     cancel() {
       if (active || state.status === "exchanging") return;
       lock();

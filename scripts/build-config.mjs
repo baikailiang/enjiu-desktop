@@ -27,6 +27,8 @@ export const builds = [
       define: {
         __STEPLUME_LOGIN_WEB_URL__: JSON.stringify(env("STEPLUME_LOGIN_WEB_URL")),
         __STEPLUME_LOGIN_API_URL__: JSON.stringify(env("STEPLUME_LOGIN_API_URL")),
+        __STEPLUME_SCHOOL_CONFIG_PUBLIC_KEY__: JSON.stringify(env("STEPLUME_SCHOOL_CONFIG_PUBLIC_KEY")),
+        __STEPLUME_ALLOW_INSECURE_HTTP__: JSON.stringify(env("STEPLUME_ALLOW_INSECURE_HTTP")),
         __STEPLUME_UPDATE_URL__: JSON.stringify(env("STEPLUME_UPDATE_URL")),
         __STEPLUME_UPDATE_FEED__: JSON.stringify(env("STEPLUME_UPDATE_FEED")),
         __STEPLUME_UPDATE_CHANNEL__: JSON.stringify(env("STEPLUME_UPDATE_CHANNEL")),
@@ -141,7 +143,11 @@ export async function copyStatic() {
     copyFile("apps/desktop/index.html", "build/index.html"),
     copyFile("apps/desktop/startup.js", "build/startup.js"),
     copyFile("apps/desktop/assets/brand.png", "build/brand.png"),
+    copyFile("apps/desktop/assets/login-mascot.png", "build/login-mascot.png"),
+    copyFile("apps/desktop/assets/task-hero.png", "build/task-hero.png"),
     copyFile("apps/desktop/assets/brand.ico", "build/brand.ico"),
+    cp("apps/desktop/assets/icons", "build/icons", { recursive: true, force: true }),
+    cp("apps/desktop/assets/illustrations", "build/illustrations", { recursive: true, force: true }),
     ...["1", "2", "3", "4", "5", "6", "7", "8", "9", "9plus"].map((value) =>
       copyFile(
         "apps/desktop/assets/badge-" + value + ".png",

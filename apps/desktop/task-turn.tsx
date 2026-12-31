@@ -1,17 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { skillActionLanguage, skillActionLanguageLabels, type Entry, type Run } from "../../packages/contracts";
 import type { PendingItem } from "../../packages/contracts/pending";
 import type { MediaPreviewRequest, MediaStatus } from "../../packages/contracts/media";
 import { teamEventTypes } from "../../packages/contracts/team";
 import type { CapabilityAssessment } from "../../packages/custom-experts/review";
-import { draftReplyText, isLive, projectTurn, type DraftCheckAttempt } from "./task-timeline";
-import { businessProseText, businessScopeText, businessToolText } from "./internal-terms";
+import { dockableInteraction, draftReplyText, isLive, projectTurn, type DraftCheckAttempt } from "./task-timeline";
+import { businessMarkdownText, businessProseText, businessScopeText, businessToolText } from "./internal-terms";
 import { ReplyMarkdown } from "./reply-markdown";
 import { normalizeReportBody, reportHeading, reportTitleDetail } from "../../packages/agent-engine/report-spec";
 import type { WorkSearchEvent, WorkSource } from "../../packages/agent-engine/work-tools";
 import "./task-turn.css";
 import { InlineMessage, StatusBadge, StatusText } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 
 function record(text: string) {
   try { return JSON.parse(text) ?? {}; } catch { return {}; }
@@ -31,6 +32,8 @@ type TurnProps = {
   openScheduleDraft?: (id: string) => void;
   openSchedulePlan?: (id: string, projectId?: string) => void;
   exportReport: (id: string) => void;
+  exportMarkdown?: (id: string, format: "docx" | "pdf") => void;
+  markdownExporting?: Set<string>;
   errorText: (message: string) => string;
   revise?: () => void;
   /** 当前交互对应的待处理事项；用于显示截止时间与超时后的继续入口。 */
@@ -44,6 +47,14 @@ type TurnProps = {
   replyAt?: number | null;
   /** 属于本轮回复的尾部内容（如启用确认卡），悬停元信息显示在其后。 */
   tail?: ReactNode;
+  /** 仅在能够确认本轮由该专家回答时传入的静态身份标识。 */
+  expertIdentity?: { name: string; tint: string; ink: string };
+  /** 普通会话中挂到输入框上方的交互面板。 */
+  interactionDock?: {
+    target: HTMLElement | null;
+    activeKey?: string;
+    nav?: { index: number; total: number; onPrev: () => void; onNext: () => void };
+  };
 };
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -129,8 +140,40 @@ function ScopeDetails({ rows, prerequisites, blocked }: ReturnType<typeof readSc
   </>;
 }
 
-function Interaction({ event, closed, run, drafts, answer, answerTrialFiles, errorText, openLink, pending, resumePending, retryBatch }: Pick<TurnProps, "run"|"drafts"|"answer"|"answerTrialFiles"|"errorText"|"openLink"|"resumePending"|"retryBatch"> &
-  { event: Entry; closed?: Entry; pending?: PendingItem }) {
+type InteractionDockProps = {
+  target: HTMLElement | null;
+  selected: boolean;
+  nav?: { index: number; total: number; onPrev: () => void; onNext: () => void };
+};
+
+function InteractionGlyph({ kind }: { kind: "question" | "options" | "approval" | "scope" }) {
+  const common = {
+    viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.65,
+    strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true,
+  };
+  if (kind === "options")
+    return <svg {...common}><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>;
+  if (kind === "approval")
+    return <svg {...common}><path d="m12 2 8 4v6c0 5-5 8-8 10-3-2-8-5-8-10V6Z" /><path d="m8 12 3 3 5-6" /></svg>;
+  if (kind === "scope")
+    return <svg {...common}><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m4-3 3 3 5-6" /></svg>;
+  return <svg {...common}><path d="M14 5l5 5M4 20l5-1 12-12-5-5L4 14Z" /></svg>;
+}
+
+function InteractionNavGlyph({ direction }: { direction: "prev" | "next" }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={direction === "prev" ? "m15 5-7 7 7 7" : "m9 5 7 7-7 7"} />
+  </svg>;
+}
+
+function growInteractionTextarea(textarea: HTMLTextAreaElement) {
+  textarea.style.height = "auto";
+  textarea.style.height = Math.min(88, textarea.scrollHeight + 2) + "px";
+}
+
+function Interaction({ event, closed, run, drafts, answer, answerTrialFiles, errorText, openLink, pending, resumePending, retryBatch, interactionDock }: Pick<TurnProps, "run"|"drafts"|"answer"|"answerTrialFiles"|"errorText"|"openLink"|"resumePending"|"retryBatch"> &
+  { event: Entry; closed?: Entry; pending?: PendingItem; interactionDock?: InteractionDockProps }) {
   const key = run.id + "/" + event.ref;
   const [input, setInput] = useState<Answer>(() => drafts.get(key) ?? { choice: "", text: "" });
   const [sending, setSending] = useState(false), [error, setError] = useState("");
@@ -166,6 +209,41 @@ function Interaction({ event, closed, run, drafts, answer, answerTrialFiles, err
   const hasDetails = Boolean(preview || questionDetail || receiptDetail || assessment?.rows.length ||
     assessment?.prerequisites.length || assessment?.blocked);
   const [expanded, setExpanded] = useState(false);
+  const [custom, setCustom] = useState(() => {
+    const initial = drafts.get(key);
+    return Boolean(initial && !initial.choice && initial.text);
+  });
+  const customInputRef = useRef<HTMLTextAreaElement>(null);
+  const docked = Boolean(interactionDock && dockableInteraction(event.type));
+  const dockedOpen = Boolean(docked && open && interactionDock?.selected);
+  const wasDockedOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (dockedOpen) {
+      wasDockedOpen.current = true;
+      return;
+    }
+    if (!wasDockedOpen.current) return;
+    wasDockedOpen.current = false;
+    const activeElement = document.activeElement;
+    if (activeElement && activeElement !== document.body && activeElement.isConnected) return;
+    requestAnimationFrame(() => {
+      const next = document.querySelector<HTMLElement>(
+        ".interaction-dock .interaction-panel h3, .interaction-dock .interaction-panel input, " +
+        ".interaction-dock .interaction-panel textarea, .interaction-dock .interaction-panel button",
+      );
+      if (next) {
+        next.focus({ preventScroll: true });
+        return;
+      }
+      document.querySelector<HTMLElement>(".conversation-footer .token-input")?.focus({ preventScroll: true });
+    });
+  }, [dockedOpen]);
+  useLayoutEffect(() => {
+    if (dockedOpen && customInputRef.current) growInteractionTextarea(customInputRef.current);
+  }, [dockedOpen, custom, input.text]);
+  useEffect(() => {
+    if (dockedOpen && custom) customInputRef.current?.focus({ preventScroll: true });
+  }, [dockedOpen, custom]);
   useEffect(() => { if (!open) drafts.delete(key); }, [open, drafts, key]);
   function change(next: Answer) { drafts.set(key, next); setInput(next); }
   async function send(value: string, files = false) {
@@ -187,6 +265,152 @@ function Interaction({ event, closed, run, drafts, answer, answerTrialFiles, err
     ? <ReplyMarkdown text={reportPreview} openLink={openLink} />
     : <InlineMessage tone="warning">这份报告的正文格式无法预览。</InlineMessage>
     : <pre>{preview}</pre>;
+  if (docked) {
+    const isOptions = event.type.endsWith("options") || options.length > 0;
+    const typeLabel = scope ? "需要确认范围" : approval ? "需要授权" : isOptions ? "需要你选择" : "需要补充信息";
+    const glyphKind: "question" | "options" | "approval" | "scope" =
+      scope ? "scope" : approval ? "approval" : isOptions ? "options" : "question";
+    const descriptionText = report ? "生成后可在本次任务中另存为文件。"
+      : approval ? (preview ? businessProseText(preview) : "")
+      : questionDetail ? businessProseText(questionDetail) : "";
+    const deadlineAt = typeof pending?.expiresAt === "number" && Number.isFinite(pending.expiresAt)
+      ? pending.expiresAt : undefined;
+    const canSubmitAnswer = Boolean(input.choice || input.text.trim());
+    const submitValue = input.choice || (isOptions ? "text:" : "") + input.text.trim();
+
+    if (open) {
+      if (!interactionDock?.selected || !interactionDock.target) return null;
+      const nav = interactionDock.nav;
+      const sheet = <section className="interaction-panel" data-interaction-id={event.ref}
+        data-awaiting="true" aria-label={kind} aria-busy={sending || undefined} tabIndex={-1}>
+        <div className="interaction-top">
+          <div className="interaction-type">
+            <InteractionGlyph kind={glyphKind} /><span>{typeLabel}</span>
+          </div>
+          <div className="interaction-head-right">
+            {deadlineAt !== undefined && <time dateTime={new Date(deadlineAt).toISOString()}>截止 {clock.format(deadlineAt)}</time>}
+            {nav && nav.total > 1 && <div className="interaction-nav">
+              <button type="button" aria-label="上一项" onClick={nav.onPrev}><InteractionNavGlyph direction="prev" /></button>
+              <span>{nav.index + 1} / {nav.total}</span>
+              <button type="button" aria-label="下一项" onClick={nav.onNext}><InteractionNavGlyph direction="next" /></button>
+            </div>}
+          </div>
+        </div>
+        <div className="interaction-body" aria-disabled={sending || undefined}>
+          <div className="interaction-fields">
+            <h3 className="interaction-question" tabIndex={-1}>{businessProseText(title)}</h3>
+            {descriptionText && <p className="interaction-desc">{descriptionText}</p>}
+            {report && preview && <details className="interaction-detail">
+              <summary>{detailLabel}</summary>
+              <div className="interaction-detail-body">{previewContent}</div>
+            </details>}
+            {assessment && <div className="interaction-scope"><ScopeDetails {...assessment} /></div>}
+            {isOptions && <div className="interaction-choices" role="radiogroup" aria-label={businessProseText(title)}>
+              {options.map((opt, index) => <label key={index} className="interaction-choice">
+                <input type="radio" name={key} value={opt} checked={input.choice === "option:" + index} disabled={sending}
+                  onChange={() => {
+                    setCustom(false);
+                    setError("");
+                    change({ choice: "option:" + index, text: "" });
+                  }} />
+                <span>{businessProseText(opt)}</span>
+              </label>)}
+            </div>}
+            {((isOptions && custom) || (!isOptions && !approval && !scope)) &&
+              <textarea ref={customInputRef} className="interaction-textarea" rows={1}
+                disabled={sending} maxLength={isOptions ? 7995 : 8000} value={input.text}
+                placeholder={isOptions ? "填写其他核对口径" : "请填写你的回答"}
+                aria-label="本次回答"
+                onChange={event => {
+                  setError("");
+                  change({ choice: "", text: event.target.value });
+                }} />}
+          </div>
+          {error && <div className="interaction-error" role="alert">{error}</div>}
+          <div className="interaction-line">
+            {isOptions && <button type="button" className="interaction-link" disabled={sending}
+              onClick={() => {
+                setError("");
+                if (custom) {
+                  setCustom(false);
+                  change({ choice: "", text: "" });
+                } else {
+                  setCustom(true);
+                  change({ choice: "", text: input.text });
+                }
+              }}>{custom ? "返回选项" : "自行填写"}</button>}
+            <div className="interaction-actions">
+              {approval || scope ? <>
+                <button type="button" className="interaction-button secondary" disabled={sending}
+                  onClick={() => void send(scope ? "revise-scope" : "deny")}>{scope ? "调整需求" : "拒绝"}</button>
+                {approval && event.detail === "session-approval" && <button type="button"
+                  className="interaction-button secondary" disabled={sending}
+                  onClick={() => void send("allow-session")}>本会话允许此对象</button>}
+                <button type="button" className="interaction-button primary" disabled={sending}
+                  onClick={() => void send(scope ? "approve-scope" : "allow")}>
+                  {sending ? "提交中…" : scope ? "按可行范围继续" : localReadApproval ? "允许读取" : report ? "允许本次生成" : "允许本次操作"}
+                </button>
+              </> : <button type="button" className="interaction-button primary"
+                disabled={sending || !canSubmitAnswer}
+                onClick={() => void send(submitValue)}>{sending ? "提交中…" : "提交回答"}</button>}
+            </div>
+          </div>
+        </div>
+      </section>;
+      return createPortal(sheet, interactionDock.target);
+    }
+
+    const receiptProse = (() => {
+      const raw = receipt.trim();
+      const status = receiptStatus.trim();
+      const detail = receiptDetail.trim();
+      if (approval) {
+        if (status === "已允许本次操作") return localReadApproval ? "你已允许本次读取。" : "你已允许本次操作。";
+        if (status === "本会话已授权") return "你已授权本会话允许此操作。";
+        if (status === "已拒绝") return localReadApproval ? "你已拒绝本次读取。" : "你已拒绝本次操作。";
+        if (status === "审批已超时") return "审批已超时，未获得许可。";
+        if (status === "等待超时") return "等待超时。";
+        if (status === "已中断" || status === "运行中断，未确认")
+          return run.status === "cancelled" ? "任务已取消，本次操作未确认。" : "任务已中断，本次操作未确认。";
+      } else if (scope) {
+        if (status === "已确认可行范围") return "你已确认可行范围。";
+        if (status === "已选择调整需求") return "你已选择调整需求。";
+        if (status === "等待超时") return "等待超时。";
+        if (status === "已中断" || status === "运行中断，未确认")
+          return run.status === "cancelled" ? "任务已取消，范围确认未完成。" : "任务已中断，范围确认未完成。";
+      } else if (isOptions) {
+        if (status === "已回答" || status.startsWith("已回答")) {
+          if (!detail) return "你已回答。";
+          return options.includes(detail) ? `你选择了「${detail}」。` : `你已回答：${detail}。`;
+        }
+        if (status === "等待超时") return "等待超时。";
+        if (status === "已中断" || status === "运行中断，未确认")
+          return run.status === "cancelled" ? "任务已取消，本次回答未确认。" : "任务已中断，本次回答未确认。";
+      } else {
+        if (status === "已回答") return "你已回答。";
+        if (status === "等待超时") return "等待超时。";
+        if (status === "已中断" || status === "运行中断，未确认")
+          return run.status === "cancelled" ? "任务已取消，本次回答未确认。" : "任务已中断，本次回答未确认。";
+      }
+      if (!raw || status === "交互已结束") return "交互已结束。";
+      return /[。！？.!?]$/.test(raw) ? raw : raw + "。";
+    })();
+    const hasReceiptDetails = Boolean(preview || questionDetail || assessment?.rows.length ||
+      assessment?.prerequisites.length || assessment?.blocked);
+    return <div className="interaction-receipt" data-interaction-id={event.ref}>
+      <p className="interaction-receipt-text">{receiptProse}</p>
+      {hasReceiptDetails && <details className="interaction-receipt-more">
+        <summary>{detailLabel}</summary>
+        <div className="interaction-receipt-detail">
+          {preview && (textReport ? previewContent : <p className="interaction-detail-text">{businessProseText(preview)}</p>)}
+          {questionDetail && <p className="interaction-detail-text">{businessProseText(questionDetail)}</p>}
+          {assessment && <ScopeDetails {...assessment} />}
+        </div>
+      </details>}
+      {!open && pending && resumePending && retryBatch &&
+        <PendingRecovery item={pending} resumePending={resumePending} retryBatch={retryBatch} errorText={errorText} trial={run.trial} />}
+    </div>;
+  }
   return <section className={"task-card" + (open ? " awaiting" : "")} data-interaction-id={event.ref}
     data-awaiting={open || undefined} aria-label={kind} tabIndex={-1}>
     <div className="task-card-head"><span className="task-mark" aria-hidden="true">{scope ? "≡" : approval ? "◇" : "?"}</span>
@@ -480,19 +704,72 @@ function WorkCard({ event, events, openArtifactPreview, openScheduleDraft, openS
   </section>;
 }
 
+function elapsedText(seconds: number) {
+  if (seconds < 60) return seconds + " 秒";
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return minutes + " 分" + (rest ? " " + rest + " 秒" : "");
+}
+
 export function TaskTurn(props: TurnProps) {
   const { run, events, errorText } = props;
   const turn = useMemo(() => projectTurn(run, events), [run, events]);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isLive(run.status)) return;
+    setClockNow(Date.now());
+    const timer = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [run.status]);
+  const startedAt = events.find(event => event.type === "run.started" || event.type === "run.queued")?.at ?? events[0]?.at;
+  const elapsedSeconds = startedAt && isLive(run.status) ? Math.max(0, Math.floor((clockNow - startedAt) / 1000)) : 0;
+  const replyWrapRef = useRef<HTMLDivElement>(null);
+  const replyFooterHeight = useRef(32);
   const replyTime = replyTimeText(props.replyAt);
   const replyCopied = props.copiedKey === run.id + ":reply";
   const liveReply = run.status === "running" ? draftReplyText(run.liveText ?? "", run) : "";
+  const handoff = useMemo(() => {
+    if (run.status !== "running" || turn.final) return undefined;
+    const last = turn.timeline.at(-1);
+    if (!last || last.kind !== "progress" || last.event.type !== "message.delta") return undefined;
+    const text = draftReplyText(last.event.text, run);
+    if (!text.trim()) return undefined;
+    const blocked = events.some((event) => event.seq > last.event.seq && (
+      event.type.startsWith("interaction.") || event.type.startsWith("expert.") || event.type.startsWith("team.") ||
+      ["tool.started", "tool.finished", "tool.failed", "artifact.created", "artifact.revision",
+        "artifact.save_failed", "work.search", "schedule.draft", "file.batch-preview", "file.batch-result",
+        "citation.added", "runtime.phase", "task.resumed", "task.resume-waiting", "media.status",
+        "message.progress", "message.delta"].includes(event.type)
+    ));
+    return blocked ? undefined : { item: last, text };
+  }, [events, run, turn]);
+  const streamedReply = liveReply.trim() ? liveReply : handoff?.text ?? "";
+  const identityName = props.expertIdentity?.name.trim() ?? "";
+  const hasAssistantText = Boolean(turn.final.trim() || streamedReply.trim() ||
+    turn.timeline.some(item => item.kind === "progress" && item.event.text.trim()));
   // 复制内容：有终稿时复制终稿；失败/中断等没有终稿的轮次复制可见的进度正文。
-  const replyBody = businessProseText(turn.final || turn.timeline
-    .filter(item => item.kind === "progress")
-    .map(item => item.event.text.trim())
-    .filter(Boolean)
-    .join("\n\n"));
+  const replyBody = turn.final || turn.timeline
+    .filter(item => item.kind === "progress" && item.event.text.trim())
+    .map(item => item.event.text)
+    .join("\n\n");
+  const replyCopy = businessMarkdownText(replyBody);
   const showReplyMeta = !isLive(run.status) && Boolean(replyBody || replyTime);
+  useLayoutEffect(() => {
+    const wrap = replyWrapRef.current;
+    if (!wrap) return;
+    const status = wrap.querySelector<HTMLElement>(":scope > .task-execution-status");
+    if (status) {
+      const sync = () => {
+        replyFooterHeight.current = Math.max(32, status.getBoundingClientRect().height);
+      };
+      sync();
+      const observer = new ResizeObserver(sync);
+      observer.observe(status);
+      return () => observer.disconnect();
+    }
+    const meta = wrap.querySelector<HTMLElement>(":scope > .reply-meta");
+    if (meta && replyFooterHeight.current > 32) meta.style.minHeight = replyFooterHeight.current + "px";
+  }, [run.status, turn.liveStatus, streamedReply, showReplyMeta]);
   // 产物操作菜单：同一时间只展开一个。用 fixed + 视口坐标，避免被滚动容器裁剪
   const [menu, setMenu] = useState<{ seq: number; left: number; top: number; up: boolean }>();
   useEffect(() => {
@@ -539,20 +816,33 @@ export function TaskTurn(props: TurnProps) {
       <summary>本地团队进度</summary>
       <ul>{[...team].map(([key, text]) => <li key={key}>{text}</li>)}</ul>
     </details>}
-    <div className="reply-wrap">
+    <div className="reply-wrap" ref={replyWrapRef}>
+    {identityName && hasAssistantText && props.expertIdentity && <div className="reply-identity">
+      <span className="reply-identity-avatar" aria-hidden="true"
+        style={{ background: props.expertIdentity.tint, color: props.expertIdentity.ink }}>{identityName.slice(0, 1)}</span>
+      <span className="reply-identity-name">{identityName}</span>
+    </div>}
     {turn.timeline.map(({ kind, event: e }) => {
+      if (handoff && kind === handoff.item.kind && e.seq === handoff.item.event.seq) return null;
       // 放弃创建的提示不进入回复内容。
       if (e.type === "expert.discarded") return null;
       if (kind === "draft-check") return <DraftCheckCard key={run.id + ":draft-check"} attempts={turn.draftChecks}
         lastSaved={turn.lastSavedDraftCheck} run={run} awaitingInput={turn.awaitingInput} errorText={errorText} />;
       if (kind === "progress") return <div className="task-progress" key={e.seq}>
-        <ReplyMarkdown text={businessProseText(e.text)} openLink={props.openLink} />
+        <ReplyMarkdown text={businessMarkdownText(e.text)} openLink={props.openLink} />
       </div>;
       if (["schedule.draft", "work.search", "file.batch-preview", "file.batch-result"].includes(e.type))
         return <WorkCard key={e.seq} event={e} {...props} />;
-      if (e.type.startsWith("interaction.") || e.type === "expert.scope")
+      if (e.type.startsWith("interaction.") || e.type === "expert.scope") {
+        const interactionKey = run.id + "/" + e.ref;
+        const dock = props.interactionDock && dockableInteraction(e.type) ? {
+          target: props.interactionDock.target,
+          selected: props.interactionDock.activeKey === interactionKey,
+          nav: props.interactionDock.activeKey === interactionKey ? props.interactionDock.nav : undefined,
+        } : undefined;
         return <Interaction key={e.seq} event={e} closed={turn.closed.get(e.ref)} {...props}
-          pending={props.pendingById?.get(e.ref)} />;
+          interactionDock={dock} pending={props.pendingById?.get(e.ref)} />;
+      }
       if (e.type === "citation.added") {
         const c = record(e.text);
         if (typeof c.mediaId === "string") return <details key={e.seq} className="task-media-citation">
@@ -568,12 +858,12 @@ export function TaskTurn(props: TurnProps) {
       }
       return <p className="task-prose task-note" key={e.seq}>{e.text}</p>;
     })}
-    {liveReply.trim() && <div className="task-progress" data-live-answer>
-      <ReplyMarkdown text={businessProseText(liveReply)} openLink={props.openLink} />
+    {streamedReply.trim() && <div className="task-progress" data-live-answer>
+      <ReplyMarkdown text={businessMarkdownText(streamedReply)} openLink={props.openLink} />
     </div>}
-    {turn.liveStatus && <StatusText className="task-execution-status" tone="muted">{turn.liveStatus}</StatusText>}
+    {turn.liveStatus && <StatusText className="task-execution-status" tone="muted">{turn.liveStatus}{elapsedSeconds >= 3 ? " · 已用 " + elapsedText(elapsedSeconds) : ""}</StatusText>}
     {turn.final && <div className="turn-result" data-unread-run={run.status === "completed" && run.unread ? run.id : undefined}>
-        <ReplyMarkdown text={businessProseText(turn.final)} openLink={props.openLink} artifactLink={reference => {
+        <ReplyMarkdown text={businessMarkdownText(turn.final)} openLink={props.openLink} artifactLink={reference => {
           if (!props.openArtifactPreview) return;
           const id = /^artifact:([a-f0-9-]+)$/i.exec(reference)?.[1];
           const artifact = turn.artifacts.find(item => {
@@ -597,10 +887,13 @@ export function TaskTurn(props: TurnProps) {
       const state = props.artifactStates?.[e.ref];
       const title = state?.title || e.detail || e.text;
       const saved = state?.state === "saved";
+      const markdownExportable = state?.format === "md" && Boolean(props.exportMarkdown);
+      const exportingWord = Boolean(props.markdownExporting?.has(e.ref + ":docx"));
+      const exportingPdf = Boolean(props.markdownExporting?.has(e.ref + ":pdf"));
       const openMenu = menu?.seq === e.seq;
       const revision = events.find(event => event.type === "artifact.revision" && event.ref === e.ref);
       return <div className="task-output" key={e.seq}>
-      <span className="task-mark" aria-hidden="true">▤</span><div className="task-output-main">
+      <span className="task-mark" aria-hidden="true"><MaskIcon icon="composer/picker-local-file" className="task-mark-icon" /></span><div className="task-output-main">
       {props.openArtifactPreview && saved
         ? <button type="button" className="task-output-name" title={"预览 " + title}
             onClick={() => props.openArtifactPreview?.(e.ref, title)}>{title}</button>
@@ -620,7 +913,12 @@ export function TaskTurn(props: TurnProps) {
             if (openMenu) { setMenu(undefined); return; }
             const rect = event.currentTarget.getBoundingClientRect();
             const width = 184;
-            const height = 176;
+            const itemCount = (props.fileAction && state?.state === "failed" ? 1 : 0) +
+              (revision && props.openArtifactPreview ? 1 : 0) +
+              (props.fileAction && saved ? 2 : 0) +
+              (props.referenceArtifact && saved && e.text !== "PowerPoint 演示文稿" ? 1 : 0) +
+              1 + (markdownExportable ? 3 : 0);
+            const height = 16 + itemCount * 38;
             // 靠近视口底部时向上展开，避免最后一条记录的菜单被遮住
             const up = rect.bottom + 8 + height > window.innerHeight;
             setMenu({
@@ -629,7 +927,7 @@ export function TaskTurn(props: TurnProps) {
               top: up ? rect.top - 8 : rect.bottom + 8,
               up,
             });
-          }}>⋯</button>
+          }}><MaskIcon icon="sidebar/more" className="task-output-more-icon" /></button>
       </div>
       {openMenu && menu && createPortal(<div className="task-output-menu" role="menu" aria-label="产物操作"
         style={{ position: "fixed", left: menu.left, ...(menu.up ? { bottom: window.innerHeight - menu.top } : { top: menu.top }) }}
@@ -647,24 +945,31 @@ export function TaskTurn(props: TurnProps) {
           <button type="button" role="menuitem" onClick={() => { setMenu(undefined); props.referenceArtifact?.(e.ref, title, e.at ?? undefined); }}>引用到输入框</button>}
         <button type="button" role="menuitem" disabled={state?.state === "review" || state?.state === "pending"}
           onClick={() => { setMenu(undefined); props.exportReport(e.ref); }}>另存为</button>
+        {markdownExportable && <>
+          <div className="task-output-sep" role="separator" />
+          <button type="button" role="menuitem" disabled={exportingWord}
+            onClick={() => { setMenu(undefined); props.exportMarkdown?.(e.ref, "docx"); }}>
+            {exportingWord ? "正在导出 Word…" : "导出为 Word"}
+          </button>
+          <button type="button" role="menuitem" disabled={exportingPdf}
+            onClick={() => { setMenu(undefined); props.exportMarkdown?.(e.ref, "pdf"); }}>
+            {exportingPdf ? "正在导出 PDF…" : "导出为 PDF"}
+          </button>
+        </>}
       </div>, document.body)}
       </div>; })}
     {turn.confirmation && <InlineMessage tone="success">{turn.confirmation.text}</InlineMessage>}
     {props.tail}
     {showReplyMeta && <div className="reply-meta">
-      {replyBody && <button type="button" className="prompt-copy" title={replyCopied ? "已复制" : "复制"}
+      {replyCopy && <button type="button" className="prompt-copy" title={replyCopied ? "已复制" : "复制"}
         aria-label={replyCopied ? "已复制" : "复制这条回复"}
-        onClick={() => props.copyText?.(run.id + ":reply", replyBody)}>
+        onClick={() => props.copyText?.(run.id + ":reply", replyCopy)}>
         {replyCopied
-          ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+          ? <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
               strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="m3.4 8.3 2.9 2.9 6.3-6.3" />
             </svg>
-          : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
-              strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="5.2" y="5.2" width="7.6" height="7.6" rx="1.5" />
-              <path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v5.8a1.4 1.4 0 0 0 1.4 1.4h1.6" />
-            </svg>}
+          : <MaskIcon icon="message/copy" className="prompt-copy-icon" />}
       </button>}
       {replyTime && <time dateTime={new Date(props.replyAt!).toISOString()}>{replyTime}</time>}
     </div>}

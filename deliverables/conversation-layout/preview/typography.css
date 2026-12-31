@@ -1,0 +1,56 @@
+/* 历史试样，已被上一次改动采用。当前方案请看 ../IMPLEMENT.md，勿使用本文件作为最终要求。 */
+.session.conversation[data-session-text] {
+  --reply-face: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --reply-ink: #333;
+  --reply-secondary: #666;
+}
+html[data-theme="dark"] .session.conversation[data-session-text] {
+  --reply-ink: var(--ink);
+  --reply-secondary: var(--muted);
+}
+
+.session.conversation[data-session-text] > .session-bar > b {
+  font: 700 18px/20px var(--reply-face);
+  letter-spacing: 0;
+  color: var(--reply-ink);
+}
+
+/* 仅命中聊天回答与任务运行时的进度文字。任务草稿与最终结果保留原排版。 */
+.session.conversation[data-session-text] :is(
+  .turn[data-text-kind="ask"] > .reply-wrap > :is(.turn-result, .task-progress),
+  .turn[data-text-kind="running-do"] > .reply-wrap > .task-progress:not([data-live-answer])
+) > .task-prose {
+  font-family: var(--reply-face);
+  color: var(--reply-ink);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: 0;
+}
+
+/* 对相邻段落只计一次间距，保留 Markdown 的其他块级间距。 */
+.session.conversation[data-session-text] .turn[data-text-kind="ask"]
+  > .reply-wrap > :is(.turn-result, .task-progress) > .task-prose
+  > :is(h1, h2):first-child {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 23px;
+  margin-top: 0;
+}
+.session.conversation[data-session-text] .turn[data-text-kind="ask"]
+  > .reply-wrap > :is(.turn-result, .task-progress) > .task-prose
+  > :is(p, h1:first-child, h2:first-child):has(+ p) {
+  margin-bottom: 20px;
+}
+.session.conversation[data-session-text] .turn[data-text-kind="ask"]
+  > .reply-wrap > :is(.turn-result, .task-progress) > .task-prose
+  > :is(p, h1:first-child, h2:first-child) + p {
+  margin-top: 0;
+}
+
+.session.conversation[data-session-text] .turn[data-text-kind]
+  > .reply-wrap > .task-execution-status {
+  font: 400 13px/16px var(--reply-face);
+  letter-spacing: 0;
+  color: var(--reply-secondary);
+}

@@ -6,14 +6,14 @@
   height: 30px;
   padding: 0 7px;
   border: 0;
-  border-radius: 7px;
-  color: var(--muted, #53625c);
+  border-radius: 8px;
+  color: var(--muted, #6b6d73);
   background: transparent;
   font: inherit;
   font-size: var(--fs-note);
   cursor: pointer;
 }
-.task-approval-trigger:hover:enabled { background: #eef3ef; }
+.task-approval-trigger:hover:enabled { background: var(--hover-highlight); }
 .task-approval-trigger:disabled { cursor: default; }
 .task-approval-trigger[data-mode="full"],
 .task-approval-menu button[data-mode="full"] { color: #a43d34; }
@@ -22,14 +22,14 @@
 .task-approval-menu {
   position: fixed;
   z-index: 120;
-  width: min(328px, calc(100vw - 16px));
+  width: min(360px, calc(100vw - 16px));
   overflow: auto;
-  padding: 5px;
-  border: 1px solid #d7e2dc;
+  padding: 6px;
+  border: 1px solid #e6e7e9;
   border-radius: 12px;
   background: #fff;
-  color: #293831;
-  box-shadow: 0 8px 24px #1b30251e;
+  color: #202124;
+  box-shadow: 0 10px 30px #11111121, 0 1px 3px #1111110f;
 }
 .task-approval-menu button {
   display: grid;
@@ -37,19 +37,19 @@
   gap: 9px;
   width: 100%;
   text-align: left;
-  align-items: start;
-  padding: 8px;
+  align-items: center;
+  padding: 7px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
-.task-approval-menu button:hover,
-.task-approval-menu button:focus-visible { background: #eef4f0; }
+.task-approval-menu button:focus-visible { background: #f2f2f3; }
+.task-approval-menu button:hover { background: var(--hover-highlight); }
 .task-approval-menu strong,
 .task-approval-menu small { display: block; }
-.task-approval-menu strong { line-height: 1.3; font-size: var(--fs-note); }
-.task-approval-menu small { margin-top: 3px; color: #53625c; font-size: var(--fs-note); }
+.task-approval-menu strong { line-height: 20px; font-size: var(--fs-ui); font-weight: var(--fw-strong); }
+.task-approval-menu small { margin-top: 2px; color: var(--muted, #6b6d73); font-size: var(--fs-note); line-height: 20px; }
 .task-approval-check { font-size: 13px; text-align: right; }

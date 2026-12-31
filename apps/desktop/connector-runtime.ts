@@ -1,5 +1,6 @@
 import type { ConnectorInstaller } from "./connector-installer";
 import type { ConnectorMarketService } from "./connector-market-service";
+import { schoolMarketSlug, type createSchoolMarket } from "./school-market";
 import type { ConnectorVault } from "./connector-vault";
 import {
   renderInjectionHeader,
@@ -18,6 +19,7 @@ export interface PreparedConnectorTool extends ConnectorTool {
   name: string;
   host?: string;
   connectorSlug: string;
+  connectorName: string;
   toolName: string;
   requiresApproval: boolean;
 }
@@ -25,7 +27,7 @@ export interface PreparedConnectorTool extends ConnectorTool {
 export interface PreparedConnectorRun {
   tools: PreparedConnectorTool[];
   call: (name: string, args: Record<string, unknown>, signal?: AbortSignal, beforeCall?: () => Promise<void>) => Promise<string>;
-  status: () => Array<{ slug: string; name: string; status: string }>;
+  status: () => Array<{ slug: string; name: string; description?: string; status: string }>;
   close: () => Promise<void>;
 }
 
@@ -47,9 +49,22 @@ export function createConnectorRuntime(options: {
   vault: () => ConnectorVault;
   siteAllowed?: (hostname: string) => boolean;
   cacheOwner?: () => string;
+  school?: ReturnType<typeof createSchoolMarket>;
 }) {
   const refreshing = new Map<string, Promise<string>>();
   const discovered = new Map<string, Map<string, { version: string; tools: Array<Pick<ConnectorTool, "name" | "title" | "description">> }>>();
+  async function connect(details: Parameters<typeof connectConnectorMcp>[0], slug: string, version: string) {
+    if (schoolMarketSlug(slug)) {
+      if (!options.school) throw Error("学校连接器授权不可用");
+      const access = await options.school.access("connector", slug, version, details.signal);
+      if (access.mode === "http")
+        return options.school.httpConnector(slug, version, {
+          name: details.plugin.displayName,
+          description: details.plugin.description,
+        });
+    }
+    return connectConnectorMcp(details);
+  }
   async function tokenFor(slug: string) {
     const plugin = options.installer.get(slug);
     if (!plugin?.enabled) throw Error("连接器未安装或已停用：" + slug);
@@ -92,10 +107,14 @@ export function createConnectorRuntime(options: {
       });
     }
     if (unique.size > 8) throw Error("单轮最多选择 8 个连接器");
-    const statuses: Array<{ slug: string; name: string; status: string }> = [];
+    const statuses: Array<{ slug: string; name: string; description?: string; status: string }> = [];
     const connections: Array<{ slug: string; close: () => Promise<void> }> = [];
     const tools: PreparedConnectorTool[] = [];
-    const byTool = new Map<string, { slug: string; tool: string; version: string }>();
+    const byTool = new Map<string, {
+      slug: string; tool: string; version: string;
+      plugin: Parameters<typeof connectConnectorMcp>[0]["plugin"];
+      token: string; headers: Record<string, string>;
+    }>();
     try {
       for (const [slug, selection] of unique) {
         signal?.throwIfAborted();
@@ -120,14 +139,14 @@ export function createConnectorRuntime(options: {
             throw Error("连接器注入 Header 与自身认证冲突：" + header);
           extraHeaders[header] = value;
         }
-        const connection = await connectConnectorMcp({
+        const connection = await connect({
           plugin,
           accessToken: plugin.auth.type === "oauth" ? token : undefined,
           apiKey: plugin.auth.type === "api-key" ? token : undefined,
           extraHeaders,
           signal,
           siteAllowed: options.siteAllowed,
-        });
+        }, slug, installed.version);
         connections.push({ slug, close: connection.close });
         if (owner === (options.cacheOwner?.() ?? "")) {
           const cache = discovered.get(owner) ?? new Map();
@@ -155,33 +174,41 @@ export function createConnectorRuntime(options: {
             const suffix = "_" + index;
             name = base.slice(0, 64 - suffix.length) + suffix;
           }
-          byTool.set(name, { slug, tool: tool.name, version: installed.version });
+          byTool.set(name, { slug, tool: tool.name, version: installed.version, plugin, token, headers: extraHeaders });
           tools.push({
             name,
             connectorSlug: slug,
+            connectorName: plugin.displayName,
             host,
             toolName: tool.name,
-            description: tool.description,
+            description: tool.description?.trim() || [plugin.displayName, plugin.description].filter(Boolean).join("："),
             inputSchema: tool.inputSchema,
             requiresApproval: !scheduled,
           });
         }
-        statuses.push({ slug, name: plugin.displayName, status: "connected" });
+        statuses.push({
+          slug,
+          name: plugin.displayName,
+          description: plugin.description,
+          status: "connected",
+        });
       }
       return {
         tools,
         async call(name, args, signal, beforeCall) {
           const target = byTool.get(name);
           if (!target) throw Error("本轮未授权连接器工具：" + name);
+          if (owner !== (options.cacheOwner?.() ?? "")) throw Error("当前学校账号已切换");
           const connection = connections.find((item) => item.slug === target.slug);
           if (!connection) throw Error("连接器未连接：" + target.slug);
           const installed = options.installer.get(target.slug);
-          if (!installed?.enabled || installed.version !== target.version)
+          const pinned = installed?.version !== target.version && schoolMarketSlug(target.slug);
+          if (!installed?.enabled || (!pinned && installed.version !== target.version))
             throw Error("连接器已停用、卸载或更新，请重新开始任务：" + target.slug);
-          const plugin = installed.plugin;
-          const token = plugin.auth.type === "none" ? "" : await tokenFor(target.slug);
-          const extraHeaders: Record<string, string> = {};
-          for (const rule of plugin.injections) {
+          const plugin = pinned ? target.plugin : installed.plugin;
+          const token = pinned ? target.token : plugin.auth.type === "none" ? "" : await tokenFor(target.slug);
+          const extraHeaders: Record<string, string> = pinned ? target.headers : {};
+          for (const rule of pinned ? [] : plugin.injections) {
             const source = options.installer.get(rule.from);
             if (!source) throw Error("连接器注入来源未安装：" + rule.from);
             const sourceToken = await tokenFor(rule.from);
@@ -189,19 +216,21 @@ export function createConnectorRuntime(options: {
             const [header, value] = renderInjectionHeader(rule, sourceToken);
             extraHeaders[header] = value;
           }
-          const fresh = await connectConnectorMcp({
+          const fresh = await connect({
             plugin,
             accessToken: plugin.auth.type === "oauth" ? token : undefined,
             apiKey: plugin.auth.type === "api-key" ? token : undefined,
             extraHeaders,
             signal,
             siteAllowed: options.siteAllowed,
-          });
+          }, target.slug, target.version);
           try {
             if (scheduled && !fresh.tools.some(tool => tool.name === target.tool && tool.readOnly))
               throw Error("连接器只读权限已变化：" + target.tool);
             await beforeCall?.();
             signal?.throwIfAborted();
+            if (schoolMarketSlug(target.slug))
+              await options.school?.access("connector", target.slug, target.version, signal);
             return await fresh.call(target.tool, args, signal);
           } finally {
             await fresh.close();

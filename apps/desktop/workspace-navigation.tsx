@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { ConversationGroup, Session } from "../../packages/contracts";
 import { projectColors, projectIcons, type Project, type ProjectDetails, type ProjectIcon, type ProjectRootPick } from "../../packages/contracts/projects";
 import "./workspace-navigation.css";
+import { MaskIcon } from "./mask-icon";
 import { displayPath } from "./display-path";
 import { InlineMessage, friendlyError } from "./feedback";
 
@@ -30,8 +31,25 @@ export function WorkspaceGlyph({ icon = "folder", color, size = 18 }: { icon?: P
   </svg>;
 }
 
+export function BatchSelectCheck(props: {
+  checked: boolean;
+  indeterminate?: boolean;
+  label: string;
+  className?: string;
+  onChange: () => void;
+}) {
+  return <input
+    type="checkbox"
+    className={("batch-check " + (props.className ?? "")).trim()}
+    aria-label={props.label}
+    checked={props.checked}
+    ref={(el) => { if (el) el.indeterminate = Boolean(props.indeterminate); }}
+    onChange={props.onChange}
+  />;
+}
+
 type GroupMenuItem =
-  | { label: string; action: () => void; disabled?: boolean; danger?: boolean }
+  | { label: string; icon: string; action: () => void; disabled?: boolean; danger?: boolean }
   | { divider: true };
 
 export type SidebarTaskState = { status?: string; unread?: boolean; terminal?: string };
@@ -112,22 +130,87 @@ function recentTimeText(at?: number) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, pinned, relativeTime, onSelect }: {
+function hoverUpdatedText(at?: number) {
+  if (!at) return "";
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function SidebarTaskButton({ task, selected, detail, indicator, updatedAt, pinned, relativeTime,
+  detailsOnHover, onSelect,
+  batchMode, batchSelected, onBatchToggle }: {
   task: Session; selected: boolean; detail?: string; indicator?: SidebarTaskState; updatedAt?: number;
-  pinned?: boolean; relativeTime?: boolean; onSelect: () => void;
+  pinned?: boolean; relativeTime?: boolean; detailsOnHover?: boolean; onSelect: () => void;
+  batchMode?: boolean; batchSelected?: boolean; onBatchToggle?: () => void;
 }) {
   const title = task.title || "未命名任务";
   const updated = relativeTime ? recentTimeText(updatedAt) : updatedText(updatedAt);
-  return <button type="button" className={"sidebar-task" + (selected ? " current" : "")}
-    title={updated ? `${title}\n最近更新：${updated}` : title}
-    aria-current={selected ? "page" : undefined} onClick={onSelect}>
-    <span className="sidebar-task-copy">
-      <b>{title}</b>
-      {detail && <small>{detail}</small>}
-    </span>
-    {pinned && <span className="sidebar-task-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span>}
-    <TaskStateMark state={indicator} />
-  </button>;
+  const hoverDetails = Boolean(relativeTime || detailsOnHover);
+  const [hoverInfo, setHoverInfo] = useState<{ left: number; top: number }>();
+
+  useEffect(() => {
+    if (!hoverInfo) return;
+    const hide = () => setHoverInfo(undefined);
+    window.addEventListener("resize", hide);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [hoverInfo]);
+
+  const showHoverInfo = (target: HTMLElement) => {
+    if (!hoverDetails || batchMode) return;
+    const rect = target.getBoundingClientRect();
+    const width = 220;
+    const height = 103;
+    const gap = 8;
+    let left = rect.right + gap;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - gap);
+    const top = Math.min(Math.max(8, rect.top + rect.height / 2 - height / 2), window.innerHeight - height - 8);
+    setHoverInfo({ left, top });
+  };
+
+  return <>
+    <button type="button" className={"sidebar-task" + (selected && !batchMode ? " current" : "") + (batchMode ? " batch" : "")}
+      title={hoverDetails ? undefined : updated ? `${title}\n最近更新：${updated}` : title}
+      aria-current={selected && !batchMode ? "page" : undefined}
+      aria-pressed={batchMode ? Boolean(batchSelected) : undefined}
+      onMouseEnter={(event) => showHoverInfo(event.currentTarget)}
+      onMouseLeave={() => setHoverInfo(undefined)}
+      onFocus={(event) => showHoverInfo(event.currentTarget)}
+      onBlur={() => setHoverInfo(undefined)}
+      onClick={() => {
+        setHoverInfo(undefined);
+        if (batchMode) onBatchToggle?.();
+        else onSelect();
+      }}>
+      {batchMode && <span className={"sidebar-task-check" + (batchSelected ? " on" : "")} aria-hidden="true">{batchSelected ? "✓" : ""}</span>}
+      <span className="sidebar-task-copy">
+        <b>{title}</b>
+        {detail && <small>{detail}</small>}
+      </span>
+      {relativeTime && updated && <small className="sidebar-task-time" aria-hidden="true">{updated}</small>}
+      {!batchMode && pinned && <span className="sidebar-task-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span>}
+      {!batchMode && <TaskStateMark state={indicator} />}
+    </button>
+    {hoverInfo && hoverDetails && !batchMode && createPortal(
+      <div className="recent-task-hover" role="tooltip" style={{ left: hoverInfo.left, top: hoverInfo.top }}>
+        <div className="recent-task-hover-title">{title}</div>
+        <div className="recent-task-hover-row">
+          <MaskIcon icon="sidebar/local-computer" className="recent-task-hover-icon" />
+          <span>本地电脑</span>
+        </div>
+        <div className="recent-task-hover-row">
+          <MaskIcon icon="sidebar/update-date" className="recent-task-hover-icon" />
+          <span>更新于 {hoverUpdatedText(updatedAt) || "—"}</span>
+        </div>
+      </div>,
+      document.body,
+    )}
+  </>;
 }
 
 function PinGlyph() {
@@ -207,34 +290,47 @@ function AnchoredPopover({ anchor, label, className, onClose, children }: {
   </div>, document.body);
 }
 
-export function SessionRow({ task, selected, indicator, updatedAt, relativeTime, onSelect, onPin, onRename, onOpenFolder, onArchive, onDelete }: {
+export function SessionRow({ task, selected, indicator, updatedAt, relativeTime, detailsOnHover, onSelect, onPin, onRename, onOpenFolder, onArchive, onDelete,
+  batchMode, batchSelected, onBatchEnter, onBatchToggle }: {
   task: Session; selected: boolean; indicator?: SidebarTaskState; updatedAt?: number; relativeTime?: boolean;
-  onSelect: () => void; onPin: () => void; onRename: () => void; onOpenFolder: () => void;
+  detailsOnHover?: boolean; onSelect: () => void; onPin: () => void; onRename: () => void; onOpenFolder: () => void;
   onArchive: () => void; onDelete: () => void;
+  batchMode?: boolean; batchSelected?: boolean; onBatchEnter?: () => void; onBatchToggle?: () => void;
 }) {
   const [menu, setMenu] = useState<HTMLButtonElement>();
   const title = task.title || "未命名任务";
-  const items: { label: string; action: () => void; danger?: boolean }[] = [
-    { label: task.pinnedAt ? "取消置顶" : "置顶", action: onPin },
-    { label: "重命名", action: onRename },
-    { label: "查看产物文件夹", action: onOpenFolder },
-    { label: "归档", action: onArchive },
-    { label: "删除任务", action: onDelete, danger: true },
+  const items: GroupMenuItem[] = [
+    { label: task.pinnedAt ? "取消置顶" : "置顶", icon: task.pinnedAt ? "sidebar/unpin" : "sidebar/pin", action: onPin },
+    { label: "重命名", icon: "sidebar/rename", action: onRename },
+    { divider: true },
+    { label: "打开目录", icon: "sidebar/folder-expand", action: onOpenFolder },
+    ...(onBatchEnter ? [{ label: "批量操作", icon: "sidebar/batch", action: onBatchEnter }] : []),
+    { divider: true },
+    { label: "归档", icon: "sidebar/archive", action: onArchive },
+    { label: "删除任务", icon: "sidebar/delete", action: onDelete, danger: true },
   ];
   return <div className="sidebar-session-row">
     <SidebarTaskButton task={task} selected={selected} indicator={indicator} updatedAt={updatedAt}
-      relativeTime={relativeTime} pinned={Boolean(task.pinnedAt)} onSelect={onSelect} />
-    <button type="button" className="sidebar-session-more" title="更多操作"
+      relativeTime={relativeTime} detailsOnHover={detailsOnHover} pinned={Boolean(task.pinnedAt)} onSelect={onSelect}
+      batchMode={batchMode} batchSelected={batchSelected} onBatchToggle={onBatchToggle} />
+    {!batchMode && <button type="button" className="sidebar-session-more" title="更多操作"
       aria-label={title + " 的更多操作"} aria-expanded={Boolean(menu)}
-      onClick={(event) => setMenu(menu ? undefined : event.currentTarget)}>···</button>
-    {menu && <AnchoredPopover anchor={menu} label={title + " 的任务操作"}
+      onClick={(event) => setMenu(menu ? undefined : event.currentTarget)}>
+      <MaskIcon icon="sidebar/more" className="sidebar-more-icon" />
+    </button>}
+    {menu && !batchMode && <AnchoredPopover anchor={menu} label={title + " 的任务操作"}
       className="groups-popover" onClose={() => setMenu(undefined)}>
-      {items.map(item => <button key={item.label} type="button"
-        className={item.danger ? "danger" : undefined}
-        onClick={() => {
-          setMenu(undefined);
-          item.action();
-        }}>{item.label}</button>)}
+      {items.map((item, index) => "divider" in item
+        ? <hr key={"divider:" + index} className="popover-divider" />
+        : <button key={item.label} type="button"
+            className={item.danger ? "danger" : undefined}
+            onClick={() => {
+              setMenu(undefined);
+              item.action();
+            }}>
+            <MaskIcon icon={item.icon} className="workspace-popover-icon" />
+            <span>{item.label}</span>
+          </button>)}
     </AnchoredPopover>}
   </div>;
 }
@@ -279,6 +375,12 @@ export function GroupTree(props: {
   archiveProject: (project: Project) => void;
   removeProject: (project: Project) => void;
   manageTask: (task: Session, action: "rename" | "delete") => void;
+  batchMode?: boolean;
+  batchSelected?: ReadonlySet<string>;
+  batchScope?: { kind: "recent" | "group" | "project"; id?: string } | null;
+  onBatchEnter?: (task: Session, scope: { kind: "group" | "project"; id: string }) => void;
+  onBatchToggle?: (id: string) => void;
+  onBatchToggleAll?: () => void;
 }) {
   const [menu, setMenu] = useState<{ id: string; label: string; items: GroupMenuItem[]; anchor: HTMLButtonElement }>();
   const active = props.projects.filter(project => project.status === "active");
@@ -297,42 +399,62 @@ export function GroupTree(props: {
       aria-expanded={menu?.id === id} onClick={(event) => {
         if (menu?.id === id) { setMenu(undefined); return; }
         setMenu({ id, label, items, anchor: event.currentTarget });
-      }}>···</button>;
+      }}>
+      <MaskIcon icon="sidebar/more" className="sidebar-more-icon" />
+    </button>;
   }
 
   function groupBranch(group: ConversationGroup) {
     const id = "g:" + group.id;
     const open = props.expandedGroups.includes(group.id);
     const rows = props.sessions.filter(task => task.groupId === group.id);
+    const inBatch = Boolean(props.batchMode && props.batchScope?.kind === "group" && props.batchScope.id === group.id);
+    const selectedRows = rows.filter(task => props.batchSelected?.has(task.id));
+    const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+    const someSelected = selectedRows.length > 0 && !allSelected;
     const items: GroupMenuItem[] = [
-      { label: "在此新建聊天", action: () => props.compose("ask", "group", group.id) },
-      { label: "在此新建任务", action: () => props.compose("do", "group", group.id) },
-      { label: "打开目录", action: () => props.openDefaultFolder() },
-      { label: "编辑分组", action: () => props.editGroup(group) },
-      { label: "查看定时工作", action: () => props.openSchedules("") },
-      { label: group.pinnedAt ? "取消置顶" : "置顶", action: () => props.pinGroup(group) },
-      { label: "归档", action: () => props.archiveGroup(group) },
-      { label: "删除", action: () => props.removeGroup(group), danger: true },
+      { label: "在此新建任务", icon: "nav/nav-new-task", action: () => props.compose("do", "group", group.id) },
+      { label: "在此新建聊天", icon: "nav/nav-new-chat", action: () => props.compose("ask", "group", group.id) },
+      { divider: true },
+      { label: "打开目录", icon: "sidebar/folder-expand", action: () => props.openDefaultFolder() },
+      { label: "编辑分组", icon: "sidebar/rename", action: () => props.editGroup(group) },
+      { label: "查看定时工作", icon: "nav/nav-schedule", action: () => props.openSchedules("") },
+      { divider: true },
+      { label: group.pinnedAt ? "取消置顶" : "置顶", icon: group.pinnedAt ? "sidebar/unpin" : "sidebar/pin", action: () => props.pinGroup(group) },
+      { label: "归档", icon: "sidebar/archive", action: () => props.archiveGroup(group) },
+      { divider: true },
+      { label: "删除", icon: "sidebar/delete", action: () => props.removeGroup(group), danger: true },
     ];
     return <div className="group-branch" key={id}>
       <div className="group-row">
-        <button type="button" className="group-label" aria-expanded={open} aria-controls={"group-" + group.id}
-          title={group.name} onClick={() => { setMenu(undefined); props.toggleGroup(group.id); }}>
-          <WorkspaceGlyph icon={group.icon} color={group.color} />
-          <span className="group-name">{group.name}</span>
-          {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
-          {group.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
-        </button>
-        {more(id, group.name + " 的分组操作", items)}
+        {inBatch ? (
+          <label className="group-label group-batch-label">
+            <BatchSelectCheck checked={allSelected} indeterminate={someSelected}
+              label={"全选 " + group.name + " 的任务"} onChange={() => props.onBatchToggleAll?.()} />
+            <span className="group-name">{group.name}</span>
+            {group.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
+          </label>
+        ) : (
+          <button type="button" className="group-label" aria-expanded={open} aria-controls={"group-" + group.id}
+            title={group.name} onClick={() => { setMenu(undefined); props.toggleGroup(group.id); }}>
+            <MaskIcon icon={open ? "sidebar/folder-expand" : "sidebar/folder-collapse"} className="group-folder-icon" />
+            <span className="group-name">{group.name}</span>
+            {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
+            {group.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
+          </button>
+        )}
+        {!inBatch && more(id, group.name + " 的分组操作", items)}
       </div>
       {open && <div className="group-children" id={"group-" + group.id}>
-        {rows.length ? rows.map(task => <SessionRow key={task.id} task={task}
+        {rows.map(task => <SessionRow key={task.id} task={task}
           selected={props.activeId === task.id} indicator={props.taskIndicators?.get(task.id)}
-          updatedAt={task.updatedAt} onSelect={() => props.select(task)}
+          updatedAt={task.updatedAt} detailsOnHover onSelect={() => props.select(task)}
           onPin={() => props.pinTask(task)} onRename={() => props.renameTask(task)}
           onOpenFolder={() => props.openTaskFolder(task.id)} onArchive={() => props.archiveTask(task)}
-          onDelete={() => props.deleteTask(task)} />) :
-          <p className="group-empty">暂无会话或任务</p>}
+          onDelete={() => props.deleteTask(task)}
+          batchMode={inBatch} batchSelected={props.batchSelected?.has(task.id)}
+          onBatchEnter={props.onBatchEnter ? () => props.onBatchEnter?.(task, { kind: "group", id: group.id }) : undefined}
+          onBatchToggle={props.onBatchToggle ? () => props.onBatchToggle?.(task.id) : undefined} />)}
       </div>}
     </div>;
   }
@@ -342,40 +464,60 @@ export function GroupTree(props: {
     const open = props.expandedProjects.includes(project.id);
     const rows = projectTasks(project.id);
     const busy = props.sessions.some(task => task.projectId === project.id && props.busySessions.has(task.id));
+    const inBatch = Boolean(props.batchMode && props.batchScope?.kind === "project" && props.batchScope.id === project.id);
+    const selectedRows = rows.filter(task => props.batchSelected?.has(task.id));
+    const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+    const someSelected = selectedRows.length > 0 && !allSelected;
     const items: GroupMenuItem[] = [
-      { label: "在此新建聊天", action: () => props.compose("ask", "project", project.id) },
-      { label: "在此新建任务", action: () => props.startTask(project.id) },
-      { label: "打开目录", action: () => props.openProject(project.id) },
-      { label: "编辑分组", action: () => props.editProject(project), disabled: busy },
-      { label: "查看定时工作", action: () => props.openSchedules(project.id) },
-      { label: project.pinnedAt ? "取消置顶" : "置顶", action: () => props.pinProject(project) },
-      { label: "归档", action: () => props.archiveProject(project), disabled: busy },
-      { label: "删除", action: () => props.removeProject(project), disabled: busy, danger: true },
+      { label: "在此新建任务", icon: "nav/nav-new-task", action: () => props.startTask(project.id) },
+      { label: "在此新建聊天", icon: "nav/nav-new-chat", action: () => props.compose("ask", "project", project.id) },
+      { divider: true },
+      { label: "打开目录", icon: "sidebar/folder-expand", action: () => props.openProject(project.id) },
+      { label: "编辑分组", icon: "sidebar/rename", action: () => props.editProject(project), disabled: busy },
+      { label: "查看定时工作", icon: "nav/nav-schedule", action: () => props.openSchedules(project.id) },
+      { divider: true },
+      { label: project.pinnedAt ? "取消置顶" : "置顶", icon: project.pinnedAt ? "sidebar/unpin" : "sidebar/pin", action: () => props.pinProject(project) },
+      { label: "归档", icon: "sidebar/archive", action: () => props.archiveProject(project), disabled: busy },
+      { divider: true },
+      { label: "删除", icon: "sidebar/delete", action: () => props.removeProject(project), disabled: busy, danger: true },
     ];
     return <div className="group-branch" key={id}>
       <div className="group-row">
-        <button type="button" className="group-label" title={project.root} aria-expanded={open}
-          aria-controls={"workspace-" + project.id} onClick={() => { setMenu(undefined); props.toggleProject(project.id); }}>
-          <WorkspaceGlyph icon={project.icon} color={project.color} />
-          <span className="group-name">{project.name}</span>
-          {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
-          {project.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
-        </button>
-        {more(id, project.name + " 的分组操作", items)}
+        {inBatch ? (
+          <label className="group-label group-batch-label">
+            <BatchSelectCheck checked={allSelected} indeterminate={someSelected}
+              label={"全选 " + project.name + " 的任务"} onChange={() => props.onBatchToggleAll?.()} />
+            <span className="group-name">{project.name}</span>
+            {project.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
+          </label>
+        ) : (
+          <button type="button" className="group-label" title={project.root} aria-expanded={open}
+            aria-controls={"workspace-" + project.id} onClick={() => { setMenu(undefined); props.toggleProject(project.id); }}>
+            <MaskIcon icon={open ? "sidebar/folder-expand" : "sidebar/folder-collapse"} className="group-folder-icon" />
+            <span className="group-name">{project.name}</span>
+            {!open && <GroupStateMarks sessions={rows} states={props.taskIndicators} />}
+            {project.pinnedAt ? <span className="group-pin" title="已置顶" aria-label="已置顶"><PinGlyph /></span> : null}
+          </button>
+        )}
+        {!inBatch && more(id, project.name + " 的分组操作", items)}
       </div>
       {open && <div className="group-children" id={"workspace-" + project.id}>
-        {!rows.length && <p className="group-empty">暂无会话或任务</p>}
         {rows.map(task => {
           const title = task.title || "未命名任务";
-          const openFolder: GroupMenuItem = { label: "打开任务文件夹", action: () => props.openTaskFolder(task.id) };
+          const openFolder: GroupMenuItem = { label: "打开任务文件夹", icon: "sidebar/folder-expand", action: () => props.openTaskFolder(task.id) };
           return <div className="sidebar-session-row" key={task.id}>
             <SidebarTaskButton task={task} selected={props.activeId === task.id}
               detail={props.taskStatuses?.get(task.id)} indicator={props.taskIndicators?.get(task.id)}
-              updatedAt={task.updatedAt} onSelect={() => props.select(task)} />
-            {more("t:" + task.id, title + " 的任务操作", [
+              updatedAt={task.updatedAt} detailsOnHover onSelect={() => props.select(task)}
+              batchMode={inBatch} batchSelected={props.batchSelected?.has(task.id)}
+              onBatchToggle={props.onBatchToggle ? () => props.onBatchToggle?.(task.id) : undefined} />
+            {!inBatch && more("t:" + task.id, title + " 的任务操作", [
               openFolder,
-              { label: "重命名", action: () => props.manageTask(task, "rename"), disabled: props.busySessions.has(task.id) },
-              { label: "删除", action: () => props.manageTask(task, "delete"), disabled: props.busySessions.has(task.id), danger: true },
+              { label: "重命名", icon: "sidebar/rename", action: () => props.manageTask(task, "rename"), disabled: props.busySessions.has(task.id) },
+              { divider: true },
+              ...(props.onBatchEnter ? [{ label: "批量操作", icon: "sidebar/batch", action: () => props.onBatchEnter?.(task, { kind: "project", id: project.id }) }] : []),
+              { divider: true },
+              { label: "删除", icon: "sidebar/delete", action: () => props.manageTask(task, "delete"), disabled: props.busySessions.has(task.id), danger: true },
             ], "sidebar-session-more")}
           </div>;
         })}
@@ -387,7 +529,7 @@ export function GroupTree(props: {
     <div className="groups-heading">
       <button type="button" className="groups-toggle" aria-expanded={props.open}
         aria-label="分组" title="分组" onClick={props.toggle}>
-        {props.compact ? <WorkspaceGlyph /> : <><span>分组</span><Chevron open={props.open} /></>}
+        {!props.compact && <><span>分组</span><Chevron open={props.open} /></>}
         {!props.open && !props.compact && <GroupStateMarks sessions={grouped} states={props.taskIndicators} />}
       </button>
       {!props.compact &&
@@ -398,7 +540,6 @@ export function GroupTree(props: {
         </button>}
     </div>
     {props.open && !props.compact && <div className="groups-list">
-      {!props.groups.length && !active.length && <p className="groups-empty">还没有分组</p>}
       {ordered.map(item => item.node())}
     </div>}
     {menu && <AnchoredPopover anchor={menu.anchor} label={menu.label} className="groups-popover"
@@ -410,7 +551,10 @@ export function GroupTree(props: {
             onClick={() => {
               setMenu(undefined);
               item.action();
-            }}>{item.label}</button>)}
+            }}>
+            <MaskIcon icon={item.icon} className="workspace-popover-icon" />
+            <span>{item.label}</span>
+          </button>)}
     </AnchoredPopover>}
   </nav>;
 }
@@ -488,8 +632,8 @@ export function WorkspaceEditor({ project, group, close, save }: {
   save: (details: ProjectDetails, token?: string, folderTokens?: string[], removedFolderIds?: string[]) => Promise<void>;
 }) {
   const [name, setName] = useState(project?.name ?? group?.name ?? "");
-  const [icon, setIcon] = useState(project?.icon ?? group?.icon ?? projectIcons[0]);
-  const [color, setColor] = useState(project?.color ?? group?.color ?? projectColors[0]);
+  const icon = project?.icon ?? group?.icon ?? projectIcons[0];
+  const color = project?.color ?? group?.color ?? projectColors[0];
   // 编辑已有文件夹分组时，列表初始为「主文件夹 + 已授权的资料文件夹」。
   const [folders, setFolders] = useState<EditorFolder[]>(() => project ? [
     { key: "root", name: folderName(project.root), path: project.root },
@@ -562,7 +706,7 @@ export function WorkspaceEditor({ project, group, close, save }: {
               <div className="workspace-folder-list">
                 {folders.map((item, index) => (
                   <div className="workspace-folder-item" key={item.key}>
-                    <WorkspaceGlyph icon="folder" />
+                    <MaskIcon icon="sidebar/folder-collapse" className="workspace-folder-icon" />
                     <span className="workspace-folder-copy">
                       <strong>{item.name}</strong>
                       <small>{displayPath(item.path)}</small>
@@ -581,7 +725,7 @@ export function WorkspaceEditor({ project, group, close, save }: {
             )}
             <button type="button" id="workspace-pick" className={"workspace-folder-add" + (folders.length ? " has-list" : "")}
               onClick={() => void pickFolder()}>
-              <WorkspaceGlyph icon="folder" />
+              <MaskIcon icon="sidebar/folder-collapse" className="workspace-folder-icon" />
               {folders.length ? "添加文件夹" : "点击选择源文件夹"}
             </button>
             {project && folders[0] && folders[0].path !== project.root &&
@@ -589,24 +733,10 @@ export function WorkspaceEditor({ project, group, close, save }: {
           </div>
         ) : (
           <button type="button" className="workspace-folder-link" onClick={() => void pickFolder()}>
-            <WorkspaceGlyph icon="folder" size={16} />
+            <MaskIcon icon="sidebar/folder-collapse" className="workspace-folder-icon" />
             <span>关联本地文件夹（可选）</span>
           </button>
         )}
-        <div className="workspace-field">
-          <span>分组图标</span>
-          <div className="workspace-options" role="group" aria-label="分组图标">
-            {projectIcons.map(id => <button type="button" key={id} aria-pressed={icon === id} aria-label={icons[id].name}
-              title={icons[id].name} onClick={() => setIcon(id)}><WorkspaceGlyph icon={id} color={icon === id ? color : undefined} /></button>)}
-          </div>
-        </div>
-        <div className="workspace-field">
-          <span>分组颜色</span>
-          <div className="workspace-options" role="group" aria-label="分组颜色">
-            {projectColors.map(value => <button type="button" key={value} aria-pressed={color === value}
-              aria-label={"颜色 " + value} title={value} onClick={() => setColor(value)}><i style={{ backgroundColor: value }} /></button>)}
-          </div>
-        </div>
       </fieldset>
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
       <div className="workspace-dialog-actions">

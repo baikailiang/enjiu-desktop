@@ -14,6 +14,7 @@ export interface SkillResource {
 export interface SkillEntry {
   key: string;
   name: string;
+  category?: string;
   description: string;
   source: SkillSource;
   sourceId?: string;
@@ -69,6 +70,7 @@ export function parseSkillDirectory(options: {
   if (info.size > 1024 * 1024) throw Error("SKILL.md 超过 1 MiB");
   const parsed = frontmatter(readFileSync(entry, "utf8").replace(/^\uFEFF/, ""));
   const name = parsed.fields.get("name") || options.key;
+  const category = (parsed.fields.get("category") || "").trim().slice(0, 40);
   const description = parsed.fields.get("description") || name;
   const resources: SkillResource[] = [];
   const resourceDir = join(dir, "resources");
@@ -91,6 +93,7 @@ export function parseSkillDirectory(options: {
   return {
     key: options.key,
     name,
+    category,
     description,
     source: options.source,
     sourceId: options.sourceId,

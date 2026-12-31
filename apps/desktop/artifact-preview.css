@@ -1,0 +1,55 @@
+/* 会话右侧产物预览的局部外壳样式；仅作用于会话实例。 */
+.artifact-preview[data-preview-scope="conversation"] {
+  --preview-panel: var(--panel, #fff);
+  --preview-ink: var(--ink, #1f2124);
+  --preview-body-ink: #333;
+  --preview-list-ink: #666;
+  --preview-muted: var(--muted, #6b6d73);
+  --preview-line: var(--line, #e7e7e9);
+  --preview-soft: #f5f6f7;
+  --preview-code-bg: #f6f7f8;
+  --preview-link: #235fa5;
+  --preview-font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --preview-mono: Consolas, "Cascadia Mono", "Microsoft YaHei", monospace;
+}
+html[data-theme="dark"] .artifact-preview[data-preview-scope="conversation"] {
+  --preview-body-ink: var(--ink, #e6e7e9);
+  --preview-list-ink: var(--muted, #9fa3a9);
+  --preview-soft: #26272b;
+  --preview-code-bg: #26272b;
+  --preview-link: #86b4e6;
+}
+.artifact-preview[data-preview-scope="conversation"] > header {
+  font-family: var(--preview-font);
+}
+.artifact-preview[data-preview-scope="conversation"] > header strong {
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.artifact-preview[data-preview-scope="conversation"] > header .artifact-preview-export {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+.artifact-preview[data-preview-scope="conversation"] .artifact-preview-note {
+  font-family: var(--preview-font);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+.artifact-preview[data-preview-scope="conversation"][data-preview-format="md"] {
+  container: conversation-md / inline-size;
+  --preview-reading-start: 16px;
+}
+.artifact-preview[data-preview-scope="conversation"][data-preview-format="md"] > header {
+  padding-inline-start: var(--preview-reading-start);
+}
+@container conversation-md (width < 440px) {
+  .artifact-preview[data-preview-scope="conversation"][data-preview-format="md"]
+    > :is(header, .artifact-preview-body) {
+    --preview-reading-start: 12px;
+  }
+}

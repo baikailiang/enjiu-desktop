@@ -88,7 +88,7 @@ test("Electron 任务输入框展示唯一引用、区分同名产物并拒绝�
     const follow = page.getByRole("textbox", { name: "继续任务" });
     const openSession = (title: string) => page.locator(".recent-list .sidebar-task").filter({ hasText: title }).click();
     const panel = page.getByRole("region", { name: "选择任务引用" });
-    const chip = page.locator(".task-reference-chip");
+    const chip = page.locator(".entry-selection .reference-tag");
     const choose = (id: string) => panel.locator(`[data-reference-id="${id}"]`).click();
     const runFor = (prompt: string) => page.evaluate(async value => (await window.desk.state()).runs.find(run => run.prompt === value), prompt);
     async function completed(prompt: string) {
@@ -139,7 +139,8 @@ test("Electron 任务输入框展示唯一引用、区分同名产物并拒绝�
     await expect(page.getByText(/所引用的产物.*移动/)).toBeVisible();
     expect(await runFor("按上次那个来")).toBeUndefined();
     await expect(newInput).toHaveText("按上次那个来");
-    await chip.getByRole("button", { name: "移除任务引用" }).click();
+    await chip.hover();
+    await chip.getByRole("button", { name: "移除引用 同名分析报告" }).click();
     await newInput.press("Enter");
     await choose(report.id);
     await page.evaluate(async input => {

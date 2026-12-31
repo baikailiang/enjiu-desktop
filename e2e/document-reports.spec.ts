@@ -151,13 +151,12 @@ test("生成 PDF、PPTX 和 Word，验证保存、同页预览与跨任务读取
     }));
     await page.locator(".recent-list").getByRole("button", { name: "旧 Word 报告验收", exact: true }).click();
     const legacyCard = page.locator('[data-interaction-id="legacy-approval"]');
-    await expect(legacyCard.getByRole("heading", { name: "生成「《红楼梦》导读」？" })).toBeVisible();
-    await expect(legacyCard.getByText("已允许本次操作")).toHaveCount(1);
-    await legacyCard.getByRole("button", { name: "预览报告内容" }).click();
+    await expect(legacyCard.locator(".interaction-receipt-text")).toHaveText("你已允许本次操作。");
+    await legacyCard.locator(".interaction-receipt-more > summary").click();
     await expect(legacyCard.getByRole("heading", { name: "作品简介" })).toBeVisible();
-    await expect(legacyCard.getByText("已允许本次操作")).toHaveCount(1);
+    await expect(legacyCard.locator(".interaction-receipt-text")).toHaveText("你已允许本次操作。");
     await expect(legacyCard).not.toContainText('"sections"');
-    await legacyCard.getByRole("button", { name: "收起预览" }).click();
+    await legacyCard.locator(".interaction-receipt-more > summary").click();
     await expect(legacyCard.getByRole("heading", { name: "作品简介" })).toHaveCount(0);
     for (const [id, status] of [["denied-approval", "已拒绝"], ["expired-approval", "等待超时"]]) {
       const card = page.locator(`[data-interaction-id="${id}"]`);
@@ -165,12 +164,11 @@ test("生成 PDF、PPTX 和 Word，验证保存、同页预览与跨任务读取
       await expect(card.getByRole("button")).toHaveCount(0);
     }
     const question = page.locator('[data-interaction-id="answered-question"]');
-    await expect(question.getByText("已回答")).toHaveCount(1);
-    await question.getByRole("button", { name: "查看详情" }).click();
-    await expect(question.getByText("作品背景 · 主要人物", { exact: false })).toBeVisible();
+    await expect(question.locator(".interaction-receipt-text")).toHaveText("你已回答：作品背景 · 主要人物。");
+    await expect(question).toContainText("作品背景 · 主要人物");
     const scope = page.locator('[data-interaction-id="confirmed-scope"]');
-    await expect(scope.getByText("已确认可行范围")).toHaveCount(1);
-    await scope.getByRole("button", { name: "查看详情" }).click();
+    await expect(scope.locator(".interaction-receipt-text")).toHaveText("你已确认可行范围。");
+    await scope.locator(".interaction-receipt-more > summary").click();
     await expect(scope.getByText("可以整理正文并保存。")).toBeVisible();
     await page.locator(".task-output").getByRole("button", { name: "《红楼梦》导读", exact: true }).click();
     const legacyPanel = page.getByRole("complementary", { name: "预览 《红楼梦》导读" });
@@ -198,7 +196,7 @@ test("生成 PDF、PPTX 和 Word，验证保存、同页预览与跨任务读取
     await expect.poll(async () => (await taskRun())?.status, { timeout: 55_000 }).toMatch(/^(waiting|failed)$/);
     const firstState = await taskRun();
     expect(firstState?.status, firstState?.result).toBe("waiting");
-    const approval = page.locator('.task-card[data-awaiting="true"]');
+    const approval = page.locator('.interaction-panel[data-awaiting="true"]');
     await approval.getByText("预览内容提纲").click();
     await expect(approval.locator("pre")).toContainText("拒绝样本");
     await approval.getByRole("button", { name: "拒绝", exact: true }).click();

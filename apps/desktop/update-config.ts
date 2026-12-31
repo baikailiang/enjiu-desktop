@@ -41,3 +41,16 @@ export const updateConfig = {
   startupDelayMs: 8000,
   intervalMs: 60 * 60 * 1000,
 };
+export function schoolUpdateBase(updateUrl: string) {
+  const platform = process.platform === "win32" ? "win" : process.platform === "darwin" ? "mac" : process.platform;
+  const arch = process.arch === "arm64" ? "arm64" : process.arch === "x64" ? "x64" : process.arch;
+  return `${updateUrl.replace(/\/+$/, "")}/${platform}/${arch}`;
+}
+
+/** 学校配置生效时，更新清单固定为 latest.yml / latest-mac.yml；通道标识只保留在学校配置中。 */
+export function applySchoolUpdateConfig(school: { updateUrl?: string; configSource?: string; configError?: string }) {
+  if (school.configSource === "legacy" && !school.updateUrl) return;
+  updateConfig.url = school.updateUrl && !school.configError ? schoolUpdateBase(school.updateUrl) : "";
+  updateConfig.channel = "latest";
+  updateConfig.feed = "";
+}

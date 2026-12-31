@@ -53,12 +53,15 @@ test("侧栏待处理可在没有通知时定位到原卡片", async () => {
     await page.setViewportSize({ width: 1100, height: 760 });
     const entry = page.locator("button.pending-nav-head");
     await expect(entry).toHaveCount(1);
-    await expect(entry).toHaveAccessibleName("待处理");
+    await expect(entry).toHaveAccessibleName("消息中心");
     await entry.click();
-    const panel = page.getByRole("dialog", { name: "待处理事项" });
+    const panel = page.getByRole("region", { name: "消息中心" });
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText("没有等待回复的事项");
-    await panel.getByRole("button", { name: "关闭" }).click();
+    await expect(panel.locator("h1")).toHaveText("消息中心");
+    await expect(panel.locator(".message-row")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "全部已读" })).toBeDisabled();
+    await panel.getByRole("button", { name: "关闭消息中心" }).click();
+    await expect(panel).toHaveCount(0);
     await app.close();
     app = await launch(profile);
     void app;
@@ -90,17 +93,20 @@ test("侧栏待处理可在没有通知时定位到原卡片", async () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1100, height: 760 });
     const entry = page.locator("button.pending-nav-head");
+    await expect(entry).toHaveAccessibleName("消息中心");
     await entry.click();
-    const panel = page.getByRole("dialog", { name: "待处理事项" });
-    await expect(panel).toContainText("待处理验收");
-    await expect(panel).toContainText("操作审批");
-    await expect(panel).toContainText("审批已超时");
-    await panel.getByRole("button", { name: /待处理验收/ }).click();
+    const panel = page.getByRole("region", { name: "消息中心" });
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".message-row")).toHaveCount(0);
+    await expect(panel).not.toContainText("待处理验收");
+    await expect(panel).not.toContainText("审批已超时");
+    await panel.getByRole("button", { name: "关闭消息中心" }).click();
+    await page.locator(".recent-list").getByRole("button", { name: "待处理验收", exact: true }).click();
     await expect(page.locator("h1")).toHaveCount(0);
     const card = page.locator('[data-interaction-id="' + PENDING_ID + '"]');
     await expect(card).toBeVisible();
-    await expect(card).toContainText("执行以下操作？");
-    await expect(card).toContainText("审批已超时");
+    await expect(card.locator(".interaction-receipt-text")).toContainText("审批已超时");
+    await expect(card).not.toContainText("执行以下操作？");
     await expect(card.getByRole("button", { name: "重新预览并确认" })).toBeVisible();
     await expect(page.getByRole("button", { name: "允许本次操作" })).toHaveCount(0);
   } finally {
@@ -131,7 +137,8 @@ test("新到的待处理在侧栏计数并给出一次应用内提示", async ()
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1100, height: 760 });
     const entry = page.locator("button.pending-nav-head");
-    await expect(entry.locator(".nav-count")).toHaveCount(0);
+    await expect(entry.locator(".account-unread-dot")).toHaveCount(0);
+    await expect(entry).toHaveAttribute("aria-label", "消息中心");
     const live = new DatabaseSync(dbFile);
     try {
       live.prepare("INSERT INTO runs(id,session,requestId,fingerprint,prompt,status,mode,unread) VALUES (?,?,?,?,?,?,?,?)")
@@ -147,8 +154,8 @@ test("新到的待处理在侧栏计数并给出一次应用内提示", async ()
     // 触发一次主进程变更刷新（同时把未读置为已读）。
     await page.evaluate(async (session) => window.desk.markRead(session, "22222222-2222-2222-2222-222222222222"), SESSION_ID);
 
-    await expect(entry.locator(".nav-count")).toHaveText("1");
-    await expect(entry).toHaveAttribute("aria-label", "待处理 · 1 项");
+    await expect(entry.locator(".account-unread-dot")).toHaveCount(1);
+    await expect(entry).toHaveAttribute("aria-label", "消息中心 · 1 项待处理");
     const notice = page.locator(".pending-notice");
     await expect(notice).toBeVisible();
     await expect(notice).toContainText("新到的事项");
@@ -157,6 +164,7 @@ test("新到的待处理在侧栏计数并给出一次应用内提示", async ()
     await expect(card).toBeVisible();
     await expect(card).toContainText("截止");
     await expect(card.getByRole("button", { name: "提交回答" })).toBeVisible();
+    await expect(entry.locator(".account-unread-dot")).toHaveCount(0);
   } finally {
     await app.close().catch(() => undefined);
     await rm(profile, { recursive: true, force: true }).catch(() => undefined);

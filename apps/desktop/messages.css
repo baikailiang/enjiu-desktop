@@ -1,0 +1,356 @@
+.messages-page {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--paper);
+  color: #333;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.messages-inner {
+  width: 100%;
+  max-width: 1184px;
+  margin: 0 auto;
+  padding: 30px 30px 56px;
+  box-sizing: border-box;
+}
+
+.messages-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 34px;
+  margin-bottom: 30px;
+}
+
+.messages-head h1 {
+  margin: 0;
+  color: #333;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 23px;
+}
+
+.messages-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+
+.messages-read-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 110px;
+  height: 34px;
+  padding: 0 19px 0 18px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.messages-read-all:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+
+.messages-read-all:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.messages-read-all-icon {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.messages-close {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.messages-close:hover {
+  opacity: 0.6;
+}
+
+.messages-close img {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+
+.messages-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 未读消息行可点击（点击标为已读并清除红点）；已读行保持静态，仅「去处理」按钮可点 */
+.message-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px 20px;
+  border-radius: 20px;
+  transition: background-color 0.16s ease;
+}
+.message-row.unread {
+  cursor: pointer;
+}
+.message-row.unread:hover {
+  background: #f5f5f5;
+}
+
+.message-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #e6e4ff;
+}
+
+.message-icon img {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.message-unread-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #e03134;
+  box-sizing: border-box;
+}
+
+.message-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.message-title {
+  overflow: hidden;
+  color: #333;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 21px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-desc {
+  min-width: 0;
+  margin-top: 10px;
+  color: #888;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.message-desc:not(.expanded) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.message-desc:not(.expanded) .message-desc-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-desc.expanded .message-desc-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.message-desc-toggle {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #666;
+  font: inherit;
+  font-size: 14px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.message-desc.expanded .message-desc-toggle {
+  margin-left: 8px;
+}
+
+.message-desc-toggle:hover {
+  color: #333;
+}
+
+.message-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 10px;
+  white-space: nowrap;
+}
+
+.message-date {
+  flex: none;
+  color: #666;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.message-submeta {
+  overflow: hidden;
+  color: #888;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+.message-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #eaeaea;
+  color: #666;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.message-action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  align-self: center;
+  width: 80px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #222;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.message-action:hover {
+  background: #000;
+}
+
+.messages-read-all:focus-visible,
+.messages-close:focus-visible,
+.message-desc-toggle:focus-visible,
+.message-action:focus-visible {
+  outline: 2px solid #4338ca;
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .messages-inner {
+    padding: 24px 18px 40px;
+  }
+}
+
+@media (max-width: 900px) {
+  .messages-inner {
+    padding: 20px 16px 32px;
+  }
+
+  .messages-head {
+    margin-bottom: 20px;
+  }
+}
+
+html[data-theme="dark"] .messages-page {
+  color: #e6e7e9;
+}
+
+html[data-theme="dark"] .messages-head h1,
+html[data-theme="dark"] .message-title {
+  color: #e6e7e9;
+}
+
+html[data-theme="dark"] .messages-read-all {
+  border-color: #3b3d43;
+  background: #232529;
+  color: #d5d8dd;
+}
+
+html[data-theme="dark"] .messages-read-all:hover:not(:disabled) {
+  background: #2e2f34;
+}
+
+html[data-theme="dark"] .message-row.unread:hover {
+  background: #232529;
+}
+
+html[data-theme="dark"] .message-icon {
+  background: #2c2a44;
+}
+
+html[data-theme="dark"] .message-unread-dot {
+  border-color: #232529;
+}
+
+html[data-theme="dark"] .message-desc,
+html[data-theme="dark"] .message-submeta {
+  color: #9fa3a9;
+}
+
+html[data-theme="dark"] .message-date {
+  color: #b0b4ba;
+}
+
+html[data-theme="dark"] .message-desc-toggle {
+  color: #b0b4ba;
+}
+
+html[data-theme="dark"] .message-desc-toggle:hover {
+  color: #e6e7e9;
+}
+
+html[data-theme="dark"] .message-state {
+  background: #2e2f34;
+  color: #b7bbc2;
+}
+
+html[data-theme="dark"] .message-action {
+  background: #e6e7e9;
+  color: #16171a;
+}
+
+html[data-theme="dark"] .message-action:hover {
+  background: #fff;
+}

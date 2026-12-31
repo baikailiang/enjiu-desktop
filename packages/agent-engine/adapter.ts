@@ -11,7 +11,19 @@ import {
   providerMeta,
   providerSettings,
 } from "../model-providers";
-export async function harness(options: {
+
+/** Windows 冷启动首次编译 DSH 插件树时可能超过 45 秒，留足余量避免首个任务被误判失败。 */
+const INITIALIZE_TIMEOUT_MS = 120_000;
+
+export type HarnessBindings = {
+  current: {
+    session: string;
+    tools: string[];
+    ask: (message: string, kind: "approval" | "question") => Promise<string>;
+  } | null;
+};
+
+export interface HarnessOptions {
   home: string;
   compileCache?: string;
   signal?: AbortSignal;
@@ -28,8 +40,15 @@ export async function harness(options: {
   spec: AgentSpec;
   session: string;
   team?: boolean;
+  plugin?: string;
+  pipe?: string;
+  key?: string;
   ask: (message: string, kind: "approval" | "question") => Promise<string>;
-} & ({ plugin: string; pipe: string; key: string } | { plugin?: undefined; pipe?: undefined; key?: undefined })) {
+  /** 可复用执行环境的当前任务回调；每次任务开始前由 RuntimeManager 重新绑定。 */
+  bindings?: HarnessBindings;
+}
+
+export async function harness(options: HarnessOptions): Promise<DeepSeekHarness> {
   const { home, root, plugin, pipe, key, settings, session } = options;
   const spec = options.spec,
     tools = options.tools ?? spec.tools;
@@ -87,7 +106,7 @@ export async function harness(options: {
     ELECTRON_RUN_AS_NODE: "1",
     ...(options.compileCache ? { NODE_COMPILE_CACHE: options.compileCache } : {}),
     [providerMeta(provider).apiKeyEnv]: connection.apiKey,
-    ...(plugin ? { STEPLUME_PIPE: pipe, STEPLUME_PIPE_KEY: key } : {}),
+    ...(plugin && pipe && key ? { STEPLUME_PIPE: pipe, STEPLUME_PIPE_KEY: key } : {}),
     STEPLUME_TOOLS: JSON.stringify(tools),
     ...(options.toolDefs?.length
       ? { STEPLUME_TOOL_DEFS: JSON.stringify(options.toolDefs.slice(0, 80)) }
@@ -97,6 +116,13 @@ export async function harness(options: {
     DSH_SYSTEM_PROMPT: spec.prompt,
     ...(options.team ? { STEPLUME_TEAM_ROOT: session } : {}),
   });
+  const bindings = options.bindings;
+  const fallback = {
+    session,
+    tools,
+    ask: options.ask,
+  };
+  const activeBinding = () => (bindings ? bindings.current : fallback);
   const h = new DeepSeekHarness({
     cwd: root,
     processCwd: home,
@@ -107,12 +133,13 @@ export async function harness(options: {
     provider,
     model: settings.model,
     approvalRequests: true,
-    initializeTimeoutMs: 45000,
+    initializeTimeoutMs: INITIALIZE_TIMEOUT_MS,
     onUserQuestion: async (req) => {
-      if (req.sessionId !== session) return { cancelled: true };
+      const bound = activeBinding();
+      if (!bound || req.sessionId !== bound.session) return { cancelled: true };
       const answers = [];
       for (const q of req.questions) {
-        const reply = await options.ask(
+        const reply = await bound.ask(
           q.question + " " + (q.options ?? []).map((o) => o.label).join(" / "),
           "question",
         );
@@ -128,15 +155,17 @@ export async function harness(options: {
   options.signal?.throwIfAborted();
   h.client.start();
   h.client.onRequest(async (method, params) => {
+    const bound = activeBinding();
     if (
+      !bound ||
       method !== "approval/request" ||
-      params.sessionId !== session ||
-      !tools.includes(String(params.toolName))
+      params.sessionId !== bound.session ||
+      !bound.tools.includes(String(params.toolName))
     )
       return { outcome: "rejected" };
     return {
       outcome:
-        (await options.ask(
+        (await bound.ask(
           String(params.toolName) + " " + String(params.reason ?? ""),
           "approval",
         )) === "allow"

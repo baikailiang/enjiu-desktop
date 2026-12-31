@@ -33,7 +33,7 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
       "5. 部分支持时，patch 只包含可行范围，桌面端会等待用户确认才保存；全部不支持时提交空 patch 和逐项评估以展示缺口。用户拒绝或未确认时，结束本轮，等待新的要求。",
       "保存成功后简要总结草稿配置和仍需补充的条件。桌面端负责显示确认入口和操作结果。回复中不要提示用户输入确认口令或点击确认，也不要声称草稿已安装或已启用。",
       skill
-        ? "技能的工作方法写在 instructions，所需工具写在 tools，样例写在 samples。不要填写 skills 或 skillRefs。"
+        ? "技能的工作方法写在 instructions，所需工具写在 tools，样例写在 samples。分类写在 category（适用业务领域，选填）。不要填写 skills 或 skillRefs。"
         : "skills 是专家随包工作方法，skillRefs 是独立技能的版本引用。用户明确要求携带或固定使用时选择 required，其他相关技能使用 on-demand。",
       "6. 模板和样例资源由用户通过“添加模板或样例”选择，你不能修改 resources。需要模板时，在 output 或 instructions 中说明并提示用户添加。",
       ...(!skill ? ["用户明确要求用指定的 .docx 生成报告时，把完整文件名写入 patch.wordTemplate，即使文件还没添加。只在用户明确同意默认排版时填 null。未指定模板时省略该字段。已保存的模板选择在其他修改中应保留。"] : []),
@@ -59,7 +59,7 @@ export function builderSpec(skill = false, managedConnectors = false): AgentSpec
       "建议连接器（仅参考）：",
       connectorList,
       "",
-      "提交 patch 共用字段：name、description、category（适用行业或领域）、instructions、samples、input、output、acceptance、tools、connectors、limits。",
+      "提交 patch 共用字段：name、description、category（适用行业或领域，选填；用户提到或能明确归纳时填写，不要为了分类额外追问）、instructions、samples、input、output、acceptance、tools、connectors、limits。",
       skill
         ? "技能工具写在 tools，作为该技能自己的 allowed-tools；实际执行仍受全局工具限制。"
         : "专家还可使用 skills、skillRefs；skills 每项包含 id、name、version、instructions、tools。",

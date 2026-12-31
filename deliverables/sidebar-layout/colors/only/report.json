@@ -1,0 +1,390 @@
+[
+  {
+    "label": "task",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 32,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .on": [
+        "rgb(51, 51, 51)",
+        "rgb(229, 229, 229)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-label svg": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "hover",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 33,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .on": [
+        "rgb(51, 51, 51)",
+        "rgb(229, 229, 229)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-task:hover": [
+        "rgb(31, 33, 36)",
+        "rgb(237, 237, 237)"
+      ],
+      ".group-label svg": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "active",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 32,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-task.current": [
+        "rgb(31, 33, 36)",
+        "rgb(229, 229, 229)"
+      ],
+      ".group-label svg": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "chat",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 32,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .on": [
+        "rgb(51, 51, 51)",
+        "rgb(229, 229, 229)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-label svg": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "sm",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 32,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .on": [
+        "rgb(51, 51, 51)",
+        "rgb(229, 229, 229)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-label svg": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "collapsed",
+    "nodes": 84,
+    "same": true,
+    "changedColors": 21,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(31, 33, 36)",
+        "rgb(245, 245, 245)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".pending-nav-head": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(51, 51, 51)",
+        "rgb(51, 51, 51)"
+      ],
+      ".primary-nav .on": [
+        "rgb(51, 51, 51)",
+        "rgb(229, 229, 229)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(51, 51, 51)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(102, 102, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".app-body": [
+        "rgb(31, 33, 36)",
+        "rgb(246, 247, 248)"
+      ],
+      ".shell-content": [
+        "rgb(31, 33, 36)",
+        "rgb(255, 255, 255)"
+      ]
+    }
+  },
+  {
+    "label": "dark",
+    "nodes": 129,
+    "same": true,
+    "changedColors": 0,
+    "preview": {
+      ".shell-sidebar": [
+        "rgb(230, 231, 233)",
+        "rgb(30, 31, 35)"
+      ],
+      ".sidebar-toggle": [
+        "rgb(159, 163, 169)",
+        "rgb(35, 37, 41)"
+      ],
+      ".pending-nav-head": [
+        "rgb(159, 163, 169)",
+        "rgb(35, 37, 41)"
+      ],
+      ".primary-nav .nav-icon": [
+        "rgb(159, 163, 169)",
+        "rgb(159, 163, 169)"
+      ],
+      ".primary-nav .on": [
+        "rgb(230, 231, 233)",
+        "rgb(46, 47, 52)"
+      ],
+      ".primary-nav .nav-label": [
+        "rgb(213, 216, 221)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-label svg": [
+        "rgb(201, 210, 204)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".group-branch:last-child .group-label svg": [
+        "rgb(38, 150, 102)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".sidebar-session-more": [
+        "rgb(159, 163, 169)",
+        "rgba(0, 0, 0, 0)"
+      ],
+      ".app-titlebar": [
+        "rgb(230, 231, 233)",
+        "rgb(30, 31, 35)"
+      ],
+      ".app-body": [
+        "rgb(230, 231, 233)",
+        "rgb(30, 31, 35)"
+      ],
+      ".shell-content": [
+        "rgb(230, 231, 233)",
+        "rgb(30, 31, 35)"
+      ]
+    }
+  }
+]

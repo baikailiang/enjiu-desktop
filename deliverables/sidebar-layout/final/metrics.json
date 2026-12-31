@@ -1,0 +1,89 @@
+{
+  "layout": {
+    "sidebarWidth": 256,
+    "historyPadding": [
+      "0px",
+      "-2px",
+      "-2px"
+    ],
+    "topGap": 13,
+    "recentTitle": [
+      "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+      "12px",
+      "16px",
+      "400",
+      "rgb(136, 136, 136)",
+      "normal",
+      22
+    ],
+    "firstRow": [
+      338,
+      32,
+      12,
+      "8px"
+    ],
+    "firstRowGap": 34,
+    "firstName": [
+      "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+      "13px",
+      "32px",
+      "400",
+      "rgb(51, 51, 51)",
+      "normal",
+      22
+    ],
+    "recentTime": [
+      "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+      "11px",
+      "32px",
+      "400",
+      "rgb(136, 136, 136)",
+      "normal"
+    ],
+    "recentHeadToRow": 10,
+    "recentListToGroupText": 16,
+    "groupTitle": [
+      "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+      "12px",
+      "16px",
+      "400",
+      "rgb(136, 136, 136)",
+      "normal"
+    ],
+    "groupLabel": [
+      32,
+      22,
+      16,
+      16,
+      582,
+      48,
+      "13px",
+      "32px",
+      "400",
+      "rgb(38, 51, 43)"
+    ],
+    "groupIconGap": 10,
+    "moreText": "",
+    "rowCount": 6
+  },
+  "groupLayout": {
+    "childLeft": 48,
+    "childFont": [
+      "12px",
+      "32px",
+      "400",
+      "rgb(38, 51, 43)"
+    ],
+    "childTest": [
+      206,
+      32
+    ],
+    "childCenterGap": 32,
+    "groupChildStep": 32,
+    "border": "0px",
+    "childrenLayout": [
+      "26px",
+      "0px"
+    ]
+  }
+}

@@ -44,10 +44,9 @@ test("连接器安装界面按接口结果显示失败、待确认或已安装�
         ipcMain.handle(name, handler);
       }
     }, { item, plugin });
-    await page.getByRole("button", { name: "能力扩展", exact: true }).click();
+    await page.getByRole("button", { name: "专家 · 技能 · 连接器", exact: true }).click();
     await page.getByRole("navigation", { name: "能力分类" }).getByRole("button", { name: "连接器", exact: true }).click();
-    await page.getByRole("button", { name: /^连接器市场/ }).click();
-    const market = page.getByRole("region", { name: "连接器市场" });
+    const market = page.getByRole("region", { name: "连接器", exact: true });
     const install = market.getByRole("button", { name: "安装", exact: true });
     await install.click();
     await expect(page.getByText("连接器安装失败。连接器包校验失败，请重新下载", { exact: true })).toBeVisible();

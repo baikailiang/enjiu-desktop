@@ -123,6 +123,11 @@ export class UpdateService {
     return { ...this.state };
   }
 
+  reconfigure() {
+    if (this.disabled || this.disposed || !this.starting) return;
+    this.applyUpdaterFeed(electronUpdater.autoUpdater);
+  }
+
   get blocked() {
     return this.installing || this.scheduled;
   }
@@ -137,14 +142,7 @@ export class UpdateService {
     updater.autoRunAppAfterInstall = true;
     updater.disableWebInstaller = true;
     updater.allowPrerelease = false;
-    if (updateConfig.channel !== "latest")
-      updater.channel = updateConfig.channel;
-    updater.allowDowngrade = false;
-    updater.setFeedURL({
-      provider: "generic",
-      url: updateConfig.url,
-      channel: updateConfig.channel,
-    });
+    this.applyUpdaterFeed(updater);
     this.bind(updater);
     powerMonitor.on("resume", this.onResume);
     powerMonitor.on("unlock-screen", this.onResume);
@@ -162,6 +160,17 @@ export class UpdateService {
       });
       this.feed.start();
     }
+  }
+
+  private applyUpdaterFeed(updater: typeof electronUpdater.autoUpdater) {
+    if (updateConfig.channel !== "latest")
+      updater.channel = updateConfig.channel;
+    updater.allowDowngrade = false;
+    updater.setFeedURL({
+      provider: "generic",
+      url: updateConfig.url,
+      channel: updateConfig.channel,
+    });
   }
 
   private bind(updater: typeof electronUpdater.autoUpdater) {

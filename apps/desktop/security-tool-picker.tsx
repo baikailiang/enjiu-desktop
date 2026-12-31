@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { securityToolGroups, type SecurityToolOption } from "../../packages/contracts/security";
 import { EmptyState, InlineMessage } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 import "./security-tool-picker.css";
 
 export function SecurityToolDialog({ title, close, children }: {
@@ -60,7 +61,7 @@ export function SecurityToolPicker({ options, blocked, seed, locked, close, subm
 
   return <SecurityToolDialog title={locked ? "浏览工具" : "添加禁止工具"} close={close}>
     <label className="lib-search security-tool-search">
-      <span aria-hidden="true">⌕</span>
+      <MaskIcon icon="composer/picker-search" />
       <input data-security-focus aria-label="搜索工具" placeholder="搜索名称、用途或工具标识"
         value={query} onChange={event => setQuery(event.currentTarget.value)} />
     </label>

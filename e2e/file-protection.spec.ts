@@ -85,8 +85,8 @@ test("任务覆盖前展示路径和备份原因，安全中心保留审批记�
     const input = page.getByRole("textbox", { name: "继续任务" });
     await input.fill(prompt);
     await input.press("Enter");
-    const approval = page.locator('.task-card[data-awaiting="true"]');
-    const approvalPath = approval.locator("pre");
+    const approval = page.locator('.interaction-panel[data-awaiting="true"]');
+    const approvalPath = approval.locator(".interaction-desc");
     const task = () => page.evaluate(value => window.desk.state().then(state => state.runs.find(item => item.prompt === value)), prompt);
     await expect.poll(async () => (await task())?.status, { timeout: 60_000 }).toMatch(/^(waiting|completed|failed)$/);
     const runBeforeApproval = await task();
@@ -143,8 +143,10 @@ test("任务覆盖前展示路径和备份原因，安全中心保留审批记�
     await expect(page.getByText(/询问 · 未执行/)).toBeVisible();
     await page.getByRole("textbox", { name: "禁止站点" }).fill("example.com");
     await page.getByRole("checkbox", { name: "关闭完全访问" }).check();
-    await page.getByRole("button", { name: "保存安全规则" }).click();
-    await expect(page.getByText("当前规则版本 2")).toBeVisible();
+    await expect.poll(() => page.evaluate(async () => {
+      const rules = await window.desk.securityRules();
+      return { disabled: rules.disableFullAccess, sites: rules.blockedSites.includes("example.com") };
+    })).toEqual({ disabled: true, sites: true });
     await expect(page.evaluate(() => window.desk.requestFullAccess())).rejects.toThrow(/设备规则已关闭完全访问/);
   } finally {
     await app?.close().catch(() => undefined);

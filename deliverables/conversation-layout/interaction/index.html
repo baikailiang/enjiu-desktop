@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话交互预览 · 等待与结果</title>
+<style>
+:root{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#333;font-size:14px;--muted:#666;--line:#e6e6e8;--soft:#f6f6f8;--blue:#5046bf;--focus:#6859cd;--paper:white;--ink:#222;--text:#333;--inner:#fff;--bubble:#e8f1fb;--bubble-line:#d9e7f7;--bubble-text:#1f2d3a;--tint:#efedfc;--danger:#a03924}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;overflow:hidden;color:var(--text);background:var(--paper)}
+button,textarea,select{font:inherit;color:inherit}
+button,select,summary{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;background:transparent;padding:0 12px;font-size:13px;line-height:18px;min-height:34px;border-radius:8px}
+button:disabled{opacity:.42;cursor:default}button:not(:disabled):hover{background:var(--line)}
+button.primary{background:var(--ink);color:var(--paper);min-width:94px}
+button.primary:not(:disabled):hover{background:var(--muted)}
+button.secondary{border-color:#d9d9df;background:var(--inner)}
+button.link{padding:0 3px;color:var(--blue);min-height:24px;font-size:13px}
+button.link:hover{background:transparent;text-decoration:underline}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+h1,h2,h3,p,ul{margin:0}small{font-size:12px;line-height:18px}
+aside{background:var(--soft);padding:25px 14px 20px;flex:0 0 240px;display:flex;flex-direction:column;gap:20px;overflow:auto;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;padding:0 10px;font-weight:700;font-size:16px}
+.brand span{width:29px;height:29px;background:var(--blue);color:white;border-radius:9px;display:grid;place-items:center}
+aside small{display:block;color:var(--muted);padding:0 10px}
+nav{display:grid;gap:4px;margin-top:9px}
+nav button{justify-content:flex-start;gap:11px;text-align:left;min-height:40px;font-size:14px;border:0}
+nav button[aria-pressed=true]{background:var(--tint);color:var(--blue);font-weight:700}
+aside .note{margin-top:auto;padding:15px 10px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.8}
+.sim{display:flex;flex-direction:column;gap:4px}.sim button{justify-content:flex-start;min-height:34px}.sim small{margin-bottom:6px}
+.sim .enabled{color:var(--blue);background:var(--tint)}
+main{min-width:0;flex:1;display:flex;flex-direction:column;height:100%;position:relative;container-type:inline-size}
+header{display:flex;align-items:center;justify-content:space-between;flex-shrink:0;padding:0 28px;min-height:64px;border-bottom:1px solid var(--line);gap:12px}
+h1{font-size:18px;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+header button{flex:none;color:var(--muted);padding-inline:6px}
+#history{overflow:auto;flex:1;min-height:0;scrollbar-gutter:stable both-edges;overscroll-behavior:contain}
+.col{width:min(778px,100cqi - 64px,100%);margin-inline:auto;min-width:0}
+#log{padding:24px 0 26px;display:flex;flex-direction:column;gap:20px;line-height:20px;font-size:14px;overflow-wrap:anywhere}
+.bubble{align-self:flex-end;max-width:88%;padding:11px 16px;font-size:15px;line-height:26px;background:var(--bubble);color:var(--bubble-text);border:1px solid var(--bubble-line);border-radius:14px;margin-bottom:6px}
+#log h2{font-size:18px;line-height:23px}
+#log .result{white-space:pre-wrap;overflow-wrap:anywhere}
+#log .detail{margin-top:6px}
+#log .progress{font-size:13px;color:var(--muted);line-height:18px}
+#log .progress:before{content:"";display:inline-block;background:var(--blue);width:6px;height:6px;border-radius:50%;margin:0 8px 2px 0}
+#log p + .continued{margin-top:-10px}#log .recovery{margin-top:5px}
+footer{flex:none;padding-bottom:clamp(14px,10vh - 50px,40px)}
+#dock:not(:empty){margin-bottom:12px}
+.sheet{background:var(--soft);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;padding:14px 19px;max-height:min(45dvh,368px);gap:10px}
+.sheetTop,.line,.tools,.actions,.headRight,.group{display:flex;align-items:center;gap:10px}
+.sheetTop,.tools,.line{justify-content:space-between}
+.sheetTop{flex:none;min-height:20px;font-size:13px}
+.label{display:flex;align-items:center;gap:7px;color:var(--blue);font-weight:600}
+.headRight{font-size:12px;color:var(--muted);gap:12px}
+.headRight button{padding-inline:3px;min-height:24px;border-radius:5px}
+.count{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+#fields{overflow:auto;min-height:0;padding:3px;margin:-3px;overscroll-behavior:contain;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:10px}
+#fields>*{flex-shrink:0}
+#fields h3{font-size:16px;line-height:22px;color:var(--text);font-weight:700}
+#fields p,details{font-size:14px;line-height:20px;color:var(--muted)}
+#fields .spec{display:grid;gap:6px;color:var(--muted)}
+summary{font-size:13px;line-height:20px;color:var(--muted);width:fit-content}
+details p{padding:8px 0;line-height:20px;font-size:14px}
+.choices{display:flex;gap:8px;flex-wrap:wrap}
+.choice{display:flex;align-items:center;gap:8px;cursor:pointer;padding:8px 13px;min-height:38px;background:var(--inner);border-radius:9px;border:1px solid var(--line);font-size:14px;line-height:20px;min-width:0}
+.choice:has(:checked){color:var(--blue);border-color:var(--focus);background:var(--tint)}
+.choice:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+input[type=radio]{margin:0;accent-color:var(--blue);width:14px;height:14px}
+textarea{display:block;border:1px solid #d9d9de;border-radius:9px;background:var(--inner);resize:none;padding:9px 12px;font:inherit;line-height:20px;width:100%;min-height:42px;outline-offset:0}
+textarea:focus{outline:1px solid var(--focus)}
+.line{flex:none;min-height:34px}
+.actions{justify-content:flex-end;margin-left:auto;flex-wrap:wrap;gap:8px}
+.error{font-size:13px;line-height:18px;color:var(--danger)}
+.editor{border-radius:18px;border:1px solid #ddd;min-height:124px;padding:17px 11px 11px 19px;display:flex;flex-direction:column;justify-content:space-between;gap:10px}
+.editor:focus-within{border-color:#aaa}
+.editor textarea{background:transparent;border:0;outline:0;padding:0 8px 0 0;border-radius:0}
+.editor textarea::placeholder{color:#888}
+.tools{color:var(--muted);font-size:13px}
+.tools .group{gap:16px}
+.tools .square{display:grid;place-items:center;height:32px;width:32px;min-height:32px;padding:0;border-radius:10px;background:var(--ink);color:var(--paper)}
+.tools .square:not(:disabled):hover{background:var(--muted)}
+#compact{display:none}
+[hidden]{display:none!important}
+@container(max-width:600px){
+header{padding:0 16px;min-height:52px}h1{font-size:16px}
+.sheet{padding:12px 14px}.headRight{gap:6px}.sheetTop{flex-wrap:wrap;gap:4px}
+.line{gap:4px}.choice{padding:6px 9px;font-size:13px}.line button{padding-inline:8px}
+.actions button.primary{min-width:0}
+}
+@media(max-height:700px){
+aside{padding-block:14px;gap:12px}nav button{min-height:34px}
+header{min-height:48px}.sheet{padding-block:10px;gap:7px;max-height:37dvh}
+footer{padding-bottom:14px}#dock:not(:empty){margin-bottom:8px}
+#log{padding:15px 0;gap:14px}.editor{padding-block:12px}
+}
+@media(max-width:1000px){aside{flex-basis:188px;padding-inline:8px}.brand{font-size:15px;gap:7px}}
+@media(max-width:760px){
+aside{display:none}#compact{display:flex;flex:none;gap:6px;padding:6px 12px;background:var(--soft);align-items:center;justify-content:space-between;font-size:12px}#compact select{min-width:0;background:var(--paper);border:1px solid var(--line);padding:5px;border-radius:7px}
+.col{width:min(778px,100cqi - 40px,100%)}.editor{min-height:102px;padding-block:12px}
+}
+@media(max-height:450px){main{overflow:auto}#history{flex:none;min-height:100px;max-height:40dvh}.sheet{max-height:none}}
+@media(prefers-color-scheme:dark){:root{--paper:#191a1e;--soft:#23252a;--inner:#1c1e23;--ink:#ededf0;--text:#ededf0;--muted:#b7b8bf;--line:#393b43;--tint:#343152;--blue:#b9b1ff;--focus:#a39aff;--bubble:#24364c;--bubble-line:#324763;--bubble-text:#ebf3ff;--danger:#ffa98d}.editor,textarea,button.secondary{border-color:#484a52}}
+</style></head>
+<body>
+<aside>
+<div class="brand"><span id="logo"></span>会话交互预览</div>
+<div><small>切换演示场景</small><nav aria-label="切换场景" id="scenes"></nav></div>
+<div class="sim"><small>演示控制</small><button id="fail" aria-pressed="false">下次提交模拟失败</button><button id="expire">模拟本项超时</button></div>
+<p class="note">本地交互原型<br>选择、回答和授权都只在此页模拟，不读取文件，不发送数据。<br>左侧是演示工具，正式产品保留原侧栏。</p>
+</aside>
+<main>
+<div id="compact"><select aria-label="场景" id="select"></select><span>本地模拟</span><button id="expireMobile">模拟超时</button></div>
+<header><h1>培养方案学时复核</h1><button id="reset">重新体验</button></header>
+<section id="history" aria-label="会话正文"><div class="col" id="log"></div></section>
+<footer class="col">
+<div id="dock"></div>
+<div class="editor">
+<textarea rows="2" id="draft" placeholder="继续输入任务要求…" aria-label="下一条消息草稿"></textarea>
+<div class="tools"><div class="group" id="toolsLeft"></div><div class="group"><span id="mic"></span><button class="square" id="stop"></button></div></div>
+</div>
+</footer>
+<div role="status" id="announce" style="position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const paths={
+ chat:'<path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8M8 13h5"/>',
+ options:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+ question:'<path d="M14 5l5 5M4 20l5-1 12-12-5-5L4 14Z"/>',
+ approval:'<path d="m12 2 8 4v6c0 5-5 8-8 10-3-2-8-5-8-10V6Z"/><path d="m8 12 3 3 5-6"/>',
+ scope:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m4-3 3 3 5-6"/>',
+ multi:'<rect x="3" y="5" width="18" height="5" rx="2"/><rect x="3" y="14" width="18" height="5" rx="2"/>',
+ reset:'<path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/>',
+ plus:'<path d="M4 12h16M12 4v16"/>',mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/>',
+ stop:'<rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="currentColor" stroke="none"/>',send:'<path d="M12 20V4m-7 7 7-7 7 7"/>',
+ left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>'};
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24">'+paths[k]+'</svg>';
+$('logo').innerHTML=icon('chat');$('reset').innerHTML=icon('reset')+'重新体验';$('toolsLeft').innerHTML=icon('plus')+'<span>'+icon('approval')+' 每次询问</span>';$('mic').innerHTML=icon('mic');
+const info={
+ options:{name:'选择口径',label:'需要你选择',title:'学时不一致时，以哪份资料为准？',desc:'选定后，将用同一口径复核其余课程。',intro:'已比对 24 门课程，发现 2 门课程的学时记录不一致。',choices:['以课程表为准','以培养方案为准']},
+ question:{name:'补充说明',label:'需要补充信息',title:'岗位实习的学时如何折算？',desc:'请补充实习周数和每周折算学时。',intro:'已完成 23 门课程的核对，岗位实习还缺少折算依据。'},
+ approval:{name:'读取授权',label:'需要授权',title:'允许读取本地课程表吗？',desc:'仅读取这一个文件，用于核对培养方案中的课程学时。',intro:'已找到培养方案。继续核对学时需要读取课程表。'},
+ scope:{name:'核对范围',label:'需要确认范围',title:'先完成可以核对的 23 门课程吗？',desc:'岗位实习缺少折算依据，将标为待补，不计入本次学时合计。',intro:'已整理课程目录，其中 23 门可以直接核对。'},
+ multi:{name:'多项待办',intro:'已对照课程表和培养方案。两项信息需要你确认。'}
+};
+const keys=Object.keys(info);
+const node=(tag,cls='',txt='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=txt;return e};
+const btn=(id,txt,act,cls='secondary')=>{const b=node('button',cls,txt);b.type='button';b.id=id;b.onclick=act;return b};
+let scene,items,index,failedNext=false,version=0,stopped=false;
+const state=()=>items[index];
+const waiting=()=>items.filter(q=>!q.done);
+const announce=txt=>{$('announce').textContent=txt};
+const canSubmit=q=>!q.sending&&((q.key!=='question'&&q.key!=='options')||q.value.trim()||q.choice);
+const showDeadline=q=>new Date(q.deadline).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+function createItem(key){return {key,value:'',choice:'',own:key==='question',sending:false,error:false,done:false,deadline:Date.now()+(key==='approval'?110:900)*1000}}
+function start(key){
+ version++;scene=key;stopped=false;index=0;items=(key==='multi'?['options','question']:[key]).map(createItem);
+ failedNext=false;$('draft').value='';$('select').value=key;
+ [...$('scenes').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(keys[i]===scene)));
+ render();$('history').scrollTop=0;
+}
+keys.forEach(k=>{const b=btn('demo-'+k,'',()=>start(k),'');b.innerHTML=icon(k)+info[k].name;$('scenes').append(b);const o=node('option','',info[k].name);o.value=k;$('select').append(o)});
+$('select').onchange=e=>start(e.target.value);$('reset').onclick=()=>start(scene);
+function controls(){
+ const q=state(),lock=!waiting().length||q.sending;
+ $('draft').placeholder=waiting().length?'可先写下后续要求，当前事项请在上方处理':'继续输入任务要求…';
+ $('expire').disabled=$('expireMobile').disabled=$('fail').disabled=lock;
+ $('fail').setAttribute('aria-pressed',String(failedNext));$('fail').classList.toggle('enabled',failedNext);
+ $('fail').textContent=failedNext?'下次提交将失败':'下次提交模拟失败';
+ $('stop').innerHTML=icon(waiting().length?'stop':'send');
+ $('stop').disabled=!waiting().length;
+ $('stop').title=waiting().length?'模拟停止任务':'仅演示草稿输入';
+ $('stop').setAttribute('aria-label',$('stop').title);
+}
+$('fail').onclick=()=>{failedNext=!failedNext;controls()};
+$('expire').onclick=$('expireMobile').onclick=()=>finish('timeout');
+$('stop').onclick=()=>{version++;stopped=true;items.forEach(q=>{if(!q.done){q.done=true;q.cancelled=true}});render();announce('已停止')};
+function finish(action){
+ const q=state(),k=q.key;
+ if(q.done)return;q.sending=false;q.done=true;q.action=action;
+ if(action==='timeout'){
+  q.receipt=k==='approval'?'本次读取授权已超时，未获得许可。':'等待'+(k==='scope'?'范围确认':k==='question'?'补充实习折算依据':'选择学时核对口径')+'已超时。';
+ }else if(k==='question'){q.receipt='你已回答有关岗位实习学时折算的问题。'}
+ else if(k==='options'){q.receipt='你选择的核对口径是“'+(q.choice||q.value.trim())+'”。'}
+ else if(k==='approval'){q.receipt=action==='approve'?'你已允许本次读取《课程表.xlsx》。':'你已拒绝本次读取《课程表.xlsx》。'}
+ else q.receipt=action==='approve'?'你已确认先核对 23 门课程，岗位实习暂不计入合计。':'你选择了调整本次任务的核对范围。';
+ if(waiting().length)index=items.findIndex(v=>!v.done);
+ const follow=$('history').scrollHeight-$('history').clientHeight-$('history').scrollTop<48;
+ render();announce(q.receipt);
+ if(follow)$('history').scrollTop=$('history').scrollHeight;
+}
+function send(action){
+ const q=state();if(q.done||!canSubmit(q))return;
+ const n=version;q.sending=true;q.error=false;renderSheet();controls();announce('正在提交');
+ setTimeout(()=>{
+  if(n!==version||q.done)return;
+  if(failedNext){q.sending=false;q.error=true;failedNext=false;renderSheet();controls();announce('提交失败，已保留填写内容');return}
+  finish(action);
+ },520);
+}
+function historyView(){
+ const log=$('log');log.replaceChildren(node('div','bubble','请复核智能制造专业培养方案，列出学时差异和待补资料。'),node('p','',info[scene].intro));
+ if(scene==='options'||scene==='multi'){
+ log.append(node('p','continued','机械制图在课程表中为 64 学时，培养方案中为 60 学时。'));
+ }
+ for(const q of items.filter(v=>v.done&&!v.cancelled)){
+  const row=node('div','result',q.receipt);
+  if(q.action==='timeout'&&q.key!=='approval'&&!stopped){
+   const retry=btn('retry-'+q.key,'补充后继续',()=>{
+    const i=items.indexOf(q);items[i]=createItem(q.key);index=i;render();
+   },'link');
+   const d=node('div','recovery');d.append(retry);row.append(d)
+  }
+  log.append(row);
+ }
+ if(stopped){log.append(node('p','result','任务已停止，未处理的请求已撤销。'));return}
+ if(waiting().length||items.some(q=>q.action==='timeout'))return;
+ const q=items[0];
+ if(q.action==='deny'){log.append(node('p','','未继续执行本次请求。'));return}
+ if(scene==='options'&&q.choice){
+  const hours=q.choice===info.options.choices[0]?'64':'60';
+  log.append(node('h2','','复核结果'),node('p','','机械制图按 '+hours+' 学时计入本次复核，两个来源相差 4 学时。'));
+ }else if(scene==='scope'){log.append(node('p','progress','正在核对可用的课程记录…'))}
+ else if(scene==='approval'){log.append(node('p','progress','正在核对课程表中的学时…'))}
+ else {log.append(node('p','progress','正在根据你的补充继续复核…'))}
+}
+function renderSheet(){
+ const holder=$('dock');holder.replaceChildren();if(!waiting().length)return;
+ const q=state(),d=info[q.key],sheet=node('section','sheet');sheet.setAttribute('aria-labelledby','question-title');sheet.setAttribute('aria-busy',String(q.sending));
+ const top=node('div','sheetTop'),label=node('div','label');label.innerHTML=icon(q.key)+d.label;
+ const right=node('div','headRight');right.append(node('time','','截止 '+showDeadline(q)));
+ if(waiting().length>1){
+  const cnt=node('div','count'),arr=waiting(),i=arr.indexOf(q);
+  const turn=(delta)=>{index=items.indexOf(arr[(i+delta+arr.length)%arr.length]);renderSheet();controls();$('question-title').focus()};
+  const prev=btn('prev','',()=>turn(-1),''),next=btn('next','',()=>turn(1),'');
+  prev.innerHTML=icon('left');next.innerHTML=icon('right');prev.setAttribute('aria-label','上一项');next.setAttribute('aria-label','下一项');
+  cnt.append(prev,node('span','',(i+1)+' / '+arr.length),next);right.append(cnt);
+ }
+ top.append(label,right);const fields=node('div');fields.id='fields';
+ const title=node('h3','',d.title);title.id='question-title';title.tabIndex=-1;
+ fields.append(title,node('p','',d.desc));
+ const line=node('div','line'),actions=node('div','actions');
+ if(q.key==='approval'){
+  fields.append(node('div','spec','文件　教学资料 / 2026 春季 / 课程表.xlsx'));
+ }
+ if(q.key==='options'){
+  const choices=node('div','choices');choices.setAttribute('role','radiogroup');choices.setAttribute('aria-label','选择核对口径');
+  d.choices.forEach(txt=>{
+    const opt=node('label','choice'),radio=node('input');radio.type='radio';radio.name='choice';radio.checked=q.choice===txt;radio.value=txt;
+    radio.onchange=()=>{q.choice=txt;q.value='';q.own=false;q.error=false;renderSheet();$('fields').querySelector('input:checked')?.focus({preventScroll:true})};
+    opt.append(radio,node('span','',txt));choices.append(opt);
+  });
+  fields.append(choices);
+  line.append(btn('other',q.own?'返回选项':'自行填写',()=>{q.own=!q.own;q.choice='';q.error=false;if(!q.own)q.value='';renderSheet();if(q.own)$('answer').focus()},'link'));
+ }
+ if(q.own){
+  const edit=node('textarea');edit.id='answer';edit.rows=1;edit.value=q.value;edit.placeholder=q.key==='question'?'例如，实习 4 周，每周折算 20 学时':'填写其他核对口径';edit.setAttribute('aria-label','本次回答');edit.maxLength=q.key==='question'?8000:7995;
+  edit.oninput=()=>{q.value=edit.value;q.choice='';$('submit').disabled=!canSubmit(q);edit.style.height='auto';edit.style.height=Math.min(88,edit.scrollHeight+2)+'px'};
+  fields.append(edit);
+ }
+ if(q.key==='approval'||q.key==='scope'){
+  actions.append(btn('deny',q.key==='approval'?'拒绝':'调整需求',()=>send('deny')));
+ }
+ actions.append(btn('submit',q.sending?'提交中…':q.key==='approval'?'允许读取':q.key==='scope'?'按可行范围继续':'提交回答',()=>send('approve'),'primary'));
+ line.append(actions);
+ sheet.append(top,fields);
+ if(q.error){const error=node('div','error','提交失败，已保留填写内容。请重试。');error.setAttribute('role','alert');sheet.append(error)}
+ sheet.append(line);holder.append(sheet);
+ if(q.sending)sheet.querySelectorAll('button,input,textarea').forEach(el=>el.disabled=true);
+ $('submit').disabled=!canSubmit(q);
+}
+function render(){historyView();renderSheet();controls()}
+start('options');
+</script></body></html>

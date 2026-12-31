@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { DraftConfirmation, TaskTurn } from "./task-turn";
-import { draftReplyText } from "./task-timeline";
+import { dockableInteraction, draftReplyText, isLive } from "./task-timeline";
 import { mediaFormat, type MediaPreviewRequest } from "../../packages/contracts/media";
 import { AttachmentCards, type AttachmentCard } from "./attachment-cards";
 import { attachmentChunkBytes, attachmentMaxCount } from "../../packages/contracts/attachments";
@@ -57,7 +57,15 @@ import {
   type MarketSort,
   type MarketTab,
 } from "./capability-view";
-import { ModeSwitch, OwnershipBar, TaskComposer, type OwnershipChoice, type OwnershipOption } from "./composer";
+import { ModeSwitch, OwnershipBar, ReadonlyOwnership, TaskComposer, type ChipTarget, type ComposerEditor, type InlineChip, type OwnershipChoice, type OwnershipOption } from "./composer";
+import { MaskIcon } from "./mask-icon";
+import {
+  applyHandoffToRun,
+  applyLiveTextUpdate,
+  emptyStreamHandoffState,
+  handoffEventKey,
+  reconcileStreamHandoff,
+} from "./stream-handoff";
 import { TaskApprovalControl } from "./task-approval-control";
 import { TaskReferenceControl, useTaskReferenceDraft } from "./task-reference-composer";
 import { ConnectorApiKeyDialog } from "./connector-view";
@@ -71,18 +79,23 @@ import { SchedulePage } from "./schedule-view";
 import { ScheduleEditor } from "./schedule-editor";
 import type { ScheduleOptions, ScheduleRecognition } from "../../packages/contracts/schedule";
 import { LibraryView } from "./library-view";
+import { MessagesView } from "./messages-view";
 import "./style.css";
 import { StoragePanel } from "./project-view";import { StartupSettingsPanel } from "./startup-settings";
-import { GroupTree, SessionRow, WorkspaceActionDialog, WorkspaceEditor, WorkspaceGlyph, type SidebarTaskState } from "./workspace-navigation";
+import { BatchSelectCheck, GroupTree, SessionRow, WorkspaceActionDialog, WorkspaceEditor, WorkspaceGlyph, type SidebarTaskState } from "./workspace-navigation";
 import type { Project } from "../../packages/contracts/projects";
 import "./shell.css";
+import "./entry-layout.css";
 import { EmptyState, FeedbackProvider, HelpText, InlineMessage, StatusText, friendlyError, useFeedback } from "./feedback";
 import { SecurityCenter } from "./security-center";
-import { SettingsRow, SettingsSection } from "./settings-ui";
+import { ConfirmDialog, SettingsNavIcon, SettingsRow, SettingsSection } from "./settings-ui";
+import { SecuritySelect } from "./security-select";
 import { LearnedMemoryView } from "./learned-memory-view";
+import { ProfileSettingsPanel, type LocalProfile } from "./profile-settings";
 
 /** 草稿里的附件比历史多带一个来源标记，用来做粘贴去重。 */
 type DraftAttachment = AttachmentCard & { source?: string };
+type BatchScope = { kind: "recent" } | { kind: "group"; id: string } | { kind: "project"; id: string };
 
 /** 会话输入区的草稿：切换页面/会话后回来时恢复已选内容。 */
 type SessionComposerDraft = {
@@ -118,10 +131,11 @@ const signatures: Record<string, string> = {
 };
 const fileTools = ["list_materials", "read_text", "read_excel", "search_materials", "transform_table"];
 const defaultAskSamples = [
-  "校本课程的口径怎么统一？",
-  "帮我提炼材料里的关键要点",
-  "家长会通知怎么写更清楚？",
+  "形成性评价和总结性评价有什么区别？",
+  "帮我概括这份课程标准中的考核要求。",
+  "下周教研会可以从哪些问题聊起？",
 ];
+const defaultAskCardTitles = ["解释一个概念", "解读资料", "梳理思路"];
 
 function updateLabel(update: UpdateState | null) {
   if (!update) return "检查更新";
@@ -165,15 +179,10 @@ function lastSegment(path: string) {
 type EntryIconName = "plus" | "arrow" | "search" | "file" | "folder" | "archive" | "chat";
 
 function EntryIcon({ name }: { name: EntryIconName }) {
-  const paths: Record<EntryIconName, React.ReactNode> = {
+  if (name === "search") return <MaskIcon icon="composer/picker-search" className="entry-icon" />;
+  const paths: Record<Exclude<EntryIconName, "search">, React.ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />,
     arrow: <path d="M12 19V5M6 11l6-6 6 6" />,
-    search: (
-      <>
-        <circle cx="11" cy="11" r="6.5" />
-        <path d="m16 16 4 4" />
-      </>
-    ),
     file: (
       <>
         <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -205,6 +214,17 @@ function EntryIcon({ name }: { name: EntryIconName }) {
   );
 }
 
+function NavMaskIcon({ name }: { name: string }) {
+  const source = `url("./icons/nav/${name}.svg")`;
+  return (
+    <span
+      className="nav-icon nav-icon-mask"
+      aria-hidden="true"
+      style={{ WebkitMaskImage: source, maskImage: source } as React.CSSProperties}
+    />
+  );
+}
+
 function messageTime(at?: number | null) {
   if (!at) return "";
   const date = new Date(at);
@@ -224,15 +244,11 @@ function PromptBubble({ text, at, copied, onCopy }: {
         <button type="button" className="prompt-copy" title={copied ? "已复制" : "复制"}
           aria-label={copied ? "已复制" : "复制这条消息"} onClick={onCopy}>
           {copied
-            ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
+            ? <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
                 strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m3.4 8.3 2.9 2.9 6.3-6.3" />
               </svg>
-            : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor"
-                strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="5.2" y="5.2" width="7.6" height="7.6" rx="1.5" />
-                <path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v5.8a1.4 1.4 0 0 0 1.4 1.4h1.6" />
-              </svg>}
+            : <MaskIcon icon="message/copy" className="prompt-copy-icon" />}
         </button>
       </div>
     </div>
@@ -247,7 +263,6 @@ type PickerIconName =
   | "spark"
   | "db"
   | "chevron"
-  | "search"
   | "library"
   | "workspace";
 
@@ -258,28 +273,6 @@ function pickerHue(value: string) {
 }
 const pickerTint = (value: string) => "hsl(" + pickerHue(value) + " 45% 90%)";
 const pickerInk = (value: string) => "hsl(" + pickerHue(value) + " 38% 33%)";
-
-function LibraryGlyph({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3.5" y="4" width="4.6" height="16" rx="1.5" />
-      <rect x="10" y="4" width="4.6" height="16" rx="1.5" />
-      <g transform="rotate(-13 17.9 12)">
-        <rect x="15.6" y="4" width="4.6" height="16" rx="1.5" />
-        <rect x="16.75" y="7.2" width="1.3" height="3.6" rx="0.65" />
-      </g>
-    </svg>
-  );
-}
 
 function PickerIcon({ name }: { name: PickerIconName }) {
   const paths: Record<PickerIconName, React.ReactNode> = {
@@ -319,12 +312,6 @@ function PickerIcon({ name }: { name: PickerIconName }) {
       </>
     ),
     chevron: <path d="m9 6 6 6-6 6" />,
-    search: (
-      <>
-        <circle cx="11" cy="11" r="6.5" />
-        <path d="m16 16 4 4" />
-      </>
-    ),
     library: (
       <>
         <path d="M4 5.5h4v13H4zM10 5.5h4v13h-4z" />
@@ -362,6 +349,46 @@ function expertName(caps: CapabilityCatalog | null, id?: string) {
 
 const skillInstallationCommand = /^(?:确认安装(?:技能)?|安装(?:这个|该)?技能)[。！!]?$/u;
 const isSkillDraft = (id: string) => /^skill-[a-f0-9]{8}$/.test(id);
+const draftCategoryOptions = ["人才培养", "课堂教学", "教学设计", "教研协作", "质量管理"];
+
+function DraftCategoryField(props: {
+  value: string;
+  disabled?: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [text, setText] = useState(props.value);
+  useEffect(() => {
+    setText(props.value);
+  }, [props.value]);
+  return (
+    <label className="draft-category-field">
+      <span>分类（选填）</span>
+      <input
+        value={text}
+        maxLength={40}
+        disabled={props.disabled}
+        list="draft-expert-category-options"
+        placeholder="如：人才培养、课堂教学、质量管理"
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => {
+          const next = text.trim().slice(0, 40);
+          setText(next);
+          if (next !== (props.value ?? "")) props.onCommit(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
+      />
+      <datalist id="draft-expert-category-options">
+        {draftCategoryOptions.map((option) => (
+          <option key={option} value={option} />
+        ))}
+      </datalist>
+    </label>
+  );
+}
 type ApprovalPreferences = { task: ApprovalMode; localRead: ApprovalMode };
 const defaultApprovalPreferences: ApprovalPreferences = { task: defaultApprovalMode, localRead: defaultApprovalMode };
 const sessionApprovalKey = (session: string) => "steplume-session-approval:" + session;
@@ -417,9 +444,42 @@ function packageSkillInfos(expert?: ExpertInfo): SkillInfo[] {
   }));
 }
 
+function PendingStatus({ intent, at }: { intent: boolean; at?: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [at]);
+  const seconds = at ? Math.max(0, Math.floor((now - at) / 1000)) : 0;
+  const elapsed = seconds >= 3
+    ? " · 已用 " + (seconds < 60 ? seconds + " 秒" : Math.floor(seconds / 60) + " 分" + (seconds % 60 ? " " + (seconds % 60) + " 秒" : ""))
+    : "";
+  return <StatusText tone="muted" className="task-starting">{intent ? "正在理解你的需求…" : "正在准备执行环境…"}{elapsed}</StatusText>;
+}
+
+function profileStorageKey(account: ConnectorAccount) {
+  return "steplume-profile:" + account.endpoint + ":" + account.username;
+}
+
+function readLocalProfile(account: ConnectorAccount): LocalProfile {
+  try {
+    const raw = JSON.parse(localStorage.getItem(profileStorageKey(account)) ?? "null") as
+      | { nickname?: unknown; avatar?: unknown }
+      | null;
+    return {
+      nickname: typeof raw?.nickname === "string" ? raw.nickname.slice(0, 30) : "",
+      avatar: typeof raw?.avatar === "string" && raw.avatar.startsWith("data:image/") ? raw.avatar : "",
+    };
+  } catch {
+    return { nickname: "", avatar: "" };
+  }
+}
+
 function App({ account }: { account: ConnectorAccount }) {
-  type AppView = "home" | "directory" | "session" | "settings" | "schedule" | "plaza" | "collab" | "library";
+  type AppView = "home" | "directory" | "session" | "schedule" | "plaza" | "collab" | "library" | "messages";
   const { notify } = useFeedback();
+  const markdownExportBusy = useRef(new Set<string>());
   const [data, setData] = useState(empty),
     [caps, setCaps] = useState<CapabilityCatalog | null>(null),
     [market, setMarket] = useState<ExpertMarketList | null>(null),
@@ -432,14 +492,17 @@ function App({ account }: { account: ConnectorAccount }) {
     [skillMarketBusy, setSkillMarketBusy] = useState<string | null>(null),
     [skillMarketError, setSkillMarketError] = useState(""),
     [view, setView] = useState<AppView>("home"),
+    [libraryVisit, setLibraryVisit] = useState(0),
     [sidebarCollapsed, setSidebarCollapsed] = useState(false),
-    [sidebarWidth, setSidebarWidth] = useState(252),
+    [sidebarWidth, setSidebarWidth] = useState(280),
     [settingsTab, setSettingsTab] = useState<
-      "general" | "connection" | "memory" | "archived" | "security" | "usage" | "about"
-    >("general"),
+      "general" | "connection" | "memory" | "archived" | "security" | "usage" | "profile"
+    >("profile"),
+    [settingsOpen, setSettingsOpen] = useState(false),
     [settingsQuery, setSettingsQuery] = useState(""),
-    [settingsMenuWidth, setSettingsMenuWidth] = useState(240),
     [accountOpen, setAccountOpen] = useState(false),
+    [accountOrgName, setAccountOrgName] = useState(""),
+    [profile, setProfile] = useState<LocalProfile>(() => readLocalProfile(account)),
     [darkMode, setDarkMode] = useState(() => {
       try {
         return localStorage.getItem("steplume-theme") === "dark";
@@ -454,7 +517,8 @@ function App({ account }: { account: ConnectorAccount }) {
     [settingsBusy, setSettingsBusy] = useState(false),
     [editingKey, setEditingKey] = useState(false),
     [directoryTab, setDirectoryTab] = useState<MarketTab>("专家"),
-    [mode, setMode] = useState<TaskMode>("ask"),
+    // 侧栏第一项是「新建任务」，启动默认与其保持一致，避免高亮落在第二项
+    [mode, setMode] = useState<TaskMode>("do"),
     [teamExecution, setTeamExecution] = useState(false),
     [draftApprovals, setDraftApprovals] = useState(defaultApprovalPreferences),
     [savedApprovals, setSavedApprovals] = useState(new Map<string, ApprovalPreferences>()),
@@ -477,9 +541,16 @@ function App({ account }: { account: ConnectorAccount }) {
       { kind: "archiveWorkspace" | "deleteWorkspace"; project: Project } |
       { kind: "renameTask" | "deleteTask"; task: Session }
     >(),
+    [batchMode, setBatchMode] = useState(false),
+    [batchScope, setBatchScope] = useState<BatchScope | null>(null),
+    [batchSelected, setBatchSelected] = useState<Set<string>>(() => new Set()),
+    [batchDialog, setBatchDialog] = useState<{ kind: "delete" | "archive"; ids: string[] } | null>(null),
     [workspace, setWorkspace] = useState(""),
     [mediaPreview, setMediaPreview] = useState<MediaPreviewRequest>(),
     [artifactPreview, setArtifactPreview] = useState<{ id: string; title: string }>(),
+    [interactionDockElement, setInteractionDockElement] = useState<HTMLElement | null>(null),
+    [activeInteractionKey, setActiveInteractionKey] = useState(""),
+    [markdownExporting, setMarkdownExporting] = useState<Set<string>>(() => new Set()),
     [previewWidth, setPreviewWidth] = useState<number>(),
     [materialFiles, setMaterialFiles] = useState<Array<{ id: string; name: string }>>([]),
     [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]),
@@ -501,7 +572,7 @@ function App({ account }: { account: ConnectorAccount }) {
     [connectorAccount, setConnectorAccount] = useState<ConnectorAccount | null>(account),
     [plazaRefs, setPlazaRefs] = useState<PlazaReference[]>([]),
     [picker, setPicker] = useState<
-      "root" | "files" | "experts" | "skills" | "connectors" | null
+      "root" | "files" | "experts" | "skills" | "connectors" | "attachments" | "references" | null
     >(null),
     [pickerQuery, setPickerQuery] = useState(""),
     [pickerAnchor, setPickerAnchor] = useState<{
@@ -509,6 +580,12 @@ function App({ account }: { account: ConnectorAccount }) {
       top: number;
       bottom: number;
       right: number;
+    } | null>(null),
+    [recentAsksAnchor, setRecentAsksAnchor] = useState<{
+      left: number;
+      top?: number;
+      bottom?: number;
+      width: number;
     } | null>(null),
     [detail, setDetail] = useState<Detail | null>(null),
     [followDrafts, setFollowDrafts] = useState(new Map<string, string>()),
@@ -519,11 +596,9 @@ function App({ account }: { account: ConnectorAccount }) {
     [trialWorkspace, setTrialWorkspace] = useState(""),
     [libraryPick, setLibraryPick] = useState<((files: MaterialPick[]) => void) | null>(null),
     [readingHistory, setReadingHistory] = useState(false),
-    /** 侧栏「待处理」列表：任务名、事项类型与等待时间。 */
-    [pendingOpen, setPendingOpen] = useState(false),
-    [pendingAnchor, setPendingAnchor] = useState<{ left: number; top: number } | null>(null),
     /** 桌面端在前台、用户在其他页面时显示一次的应用内提示。 */
     [pendingNotice, setPendingNotice] = useState<{ id: string; title: string; kind: PendingItem["kind"]; session: string; run: string } | null>(null),
+    [pendingReadIds, setPendingReadIds] = useState<Set<string>>(() => new Set()),
     [error, setError] = useState(""),
     [config, setConfig] = useState<Settings | null>(null),
     [update, setUpdate] = useState<UpdateState | null>(null),
@@ -538,7 +613,8 @@ function App({ account }: { account: ConnectorAccount }) {
       resolve: (ok: boolean) => void;
     } | null>(null),
     [pending, setPending] = useState(false),
-    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; session?: string; runId?: string; attachments?: AttachmentCard[] } | null>(null),
+    [pendingTurn, setPendingTurn] = useState<{ message: string; mode: TaskMode; session?: string; runId?: string; attachments?: AttachmentCard[]; at?: number } | null>(null),
+    [streamHandoff, setStreamHandoff] = useState(emptyStreamHandoffState),
     /** 正在判断这条输入的意图：判断期间禁止重复提交。 */
     [intentPending, setIntentPending] = useState(false),
     /** 从创建入口进来时的引导类型；只影响标题/占位，不参与意图判断。 */
@@ -554,6 +630,7 @@ function App({ account }: { account: ConnectorAccount }) {
     [draftPanelOpen, setDraftPanelOpen] = useState(false),
     [panelPrompt, setPanelPrompt] = useState(""),
     [panelBusy, setPanelBusy] = useState(false),
+    [categorySaving, setCategorySaving] = useState(false),
     /** 会话里发起、但仍留在当前页面显示的草稿请求。 */
     [inPageRequests, setInPageRequests] = useState<Array<{ id: string; session: string; message: string; draftId: string }>>([]);
   const version = useRef(0),
@@ -568,12 +645,15 @@ function App({ account }: { account: ConnectorAccount }) {
     followLatest = useRef(true),
     answers = useRef(new Map<string, { choice: string; text: string }>()),
     eventCache = useRef({ key: "", events: [] as Entry[], after: 0 }),
+    snapshotEventKeysRef = useRef<ReadonlySet<string>>(new Set()),
     scopeRef = useRef({ session: "", draftId: undefined as string | undefined, key: "" }),
     viewRef = useRef(view),
+    messagesReturn = useRef<AppView>("home"),
     /** 刚提交、正在切过去的会话：状态快照到位前不能显示「会话不存在」。 */
     pendingSessionRef = useRef(""),
     /** 意图判断的导航编号：切换会话/新建后，迟到的判断结果直接丢弃。 */
     classifyNav = useRef(0),
+    activeIntentRequest = useRef(""),
     draftNavigation = useRef(0),
     connectorOperation = useRef(0),
     connectorDraftSession = useRef(""),
@@ -589,16 +669,77 @@ function App({ account }: { account: ConnectorAccount }) {
     draftAttachmentsRef = useRef<DraftAttachment[]>([]),
     composerOwnerRef = useRef(""),
     sessionComposerDrafts = useRef(new Map<string, SessionComposerDraft>()),
-    sidebarWidthRef = useRef(252),
-    settingsMenuWidthRef = useRef(240),
-    settingsReturn = useRef<Exclude<AppView, "settings">>("home"),
-    sidebarReturn = useRef<boolean | null>(null),
+    sidebarWidthRef = useRef(280),
     /** 已经用应用内提示提醒过的事项，同一事项只提示一次。 */
     announcedPending = useRef(new Set<string>()),
-    noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
+    entryEditor = useRef<ComposerEditor | null>(null),
+    sessionEditor = useRef<ComposerEditor | null>(null),
+    entryInsertion = useRef<{ draft: string; target: ChipTarget | null }>({ draft: "", target: null }),
+    sessionInsertion = useRef<{ session: string; target: ChipTarget | null }>({ session: "", target: null }),
+    entryPlacements = useRef<Record<string, ChipTarget>>({}),
+    sessionPlacements = useRef<Record<string, Record<string, ChipTarget>>>({}),
+    entryScopeRef = useRef<"new-chat" | "new-task" | undefined>(undefined),
+    entryDraftKeyRef = useRef(""),
+    pickerTrigger = useRef<HTMLElement | null>(null);
   draftRef.current = draft;
   viewRef.current = view;
   draftAttachmentsRef.current = draftAttachments;
+  const entryScope = view === "home" && !entryIntent
+    ? (mode === "ask" ? "new-chat" as const : "new-task" as const)
+    : undefined;
+  entryScopeRef.current = entryScope;
+  entryDraftKeyRef.current = entryScope ? `${mode}:${composerEpoch}` : "";
+  const isInlineAttachment = (item: DraftAttachment, scope = entryScope) =>
+    Boolean(scope) && item.state === "ready" && Boolean(item.id) && item.readable !== false &&
+    !item.kind && !mediaFormat(item.name);
+  const isInlineMaterial = (file: { name: string }, scope = entryScope) =>
+    Boolean(scope) && !mediaFormat(file.name);
+
+  function entryInsertionTarget() {
+    if (!entryScopeRef.current) return null;
+    const saved = entryInsertion.current;
+    return saved.draft === entryDraftKeyRef.current ? saved.target : null;
+  }
+
+  function rememberEntryInsertion() {
+    if (entryScopeRef.current) {
+      entryInsertion.current = {
+        draft: entryDraftKeyRef.current,
+        target: entryEditor.current?.captureChipTarget() ?? null,
+      };
+      return;
+    }
+    if (viewRef.current === "session") {
+      sessionInsertion.current = {
+        session: scopeRef.current.session,
+        target: sessionEditor.current?.captureChipTarget() ?? null,
+      };
+      return;
+    }
+    entryInsertion.current = { draft: "", target: null };
+  }
+
+  function composerInsertionTarget() {
+    if (entryScopeRef.current) return entryInsertionTarget();
+    if (viewRef.current === "session" && sessionInsertion.current.session === scopeRef.current.session)
+      return sessionInsertion.current.target;
+    return null;
+  }
+
+  function placeEntryInlineChip(key: string, orderOffset = 0, base = composerInsertionTarget()) {
+    const target = base ? { offset: base.offset, order: base.order + orderOffset } : null;
+    if (entryScopeRef.current) {
+      entryEditor.current?.placeInlineChip(key, target);
+      return;
+    }
+    if (viewRef.current === "session") sessionEditor.current?.placeInlineChip(key, target);
+  }
+
+  function clearComposerInlineChipTarget(key: string) {
+    if (entryScopeRef.current) entryEditor.current?.placeInlineChip(key, null);
+    else if (viewRef.current === "session") sessionEditor.current?.placeInlineChip(key, null);
+  }
 
   // 新建草稿只有一处归属选择：普通分组传 groupId，关联本地文件夹的分组传 projectId。
   const newGroupId = ownership.kind === "group" ? ownership.id : "";
@@ -680,6 +821,7 @@ function App({ account }: { account: ConnectorAccount }) {
       const events = (previous?.events.filter(e => allowed.has(e.run)) ?? []).concat(d.events);
       eventCache.current = { key: scope.key, events, after: events.at(-1)?.seq ?? 0 };
       setData({ ...d, events });
+      setStreamHandoff((current) => reconcileStreamHandoff(current, events, d.runs));
     }
     const current = draftRef.current;
     if (current) {
@@ -689,6 +831,30 @@ function App({ account }: { account: ConnectorAccount }) {
       } catch {}
     }
     return d;
+  }
+  async function exportMarkdownArtifact(id: string, format: "docx" | "pdf") {
+    const key = id + ":" + format;
+    if (markdownExportBusy.current.has(key)) return;
+    markdownExportBusy.current.add(key);
+    setMarkdownExporting(prev => new Set(prev).add(key));
+    notify("正在导出 " + (format === "docx" ? "Word" : "PDF") + " 文档…", "info");
+    try {
+      const result = await api.exportMarkdownArtifact(id, format);
+      if (result.status === "cancelled") { notify(""); return; }
+      if (result.status === "failed") { notify(result.message || "导出未完成，请重试。", "error"); return; }
+      notify(result.message
+        ? "已导出「" + result.fileName + "」；" + result.message
+        : "已导出「" + result.fileName + "」", "success");
+    } catch (error) {
+      notify(friendlyError(error, "导出未完成，请重试。"), "error");
+    } finally {
+      markdownExportBusy.current.delete(key);
+      setMarkdownExporting(prev => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
   }
   async function act(fn: () => Promise<unknown>) {
     setError("");
@@ -709,6 +875,8 @@ function App({ account }: { account: ConnectorAccount }) {
         setError("待处理事项所在会话已不存在");
         return;
       }
+      if (next.pending?.some(item => item.id === interactionId && item.state === "waiting"))
+        setActiveInteractionKey(run + "/" + interactionId);
       selectSession(found, next.runs);
       locateInteraction(run, interactionId);
     } catch (e) {
@@ -717,24 +885,74 @@ function App({ account }: { account: ConnectorAccount }) {
   }
   function locateInteraction(run: string, interactionId: string, attempt = 0) {
     requestAnimationFrame(() => {
+      const dockPanel = document.querySelector<HTMLElement>(
+        `.interaction-dock [data-interaction-id="${interactionId}"]`,
+      );
+      if (dockPanel) {
+        const target = dockPanel.querySelector<HTMLElement>(
+          "h3, input, textarea, button",
+        ) ?? dockPanel;
+        target.focus({ preventScroll: true });
+        return;
+      }
       const box = history.current;
       const card = box?.querySelector<HTMLElement>(
         `[data-run-id="${run}"] [data-interaction-id="${interactionId}"]`,
-      ) ?? document.querySelector<HTMLElement>(`[data-interaction-id="${interactionId}"]`);
+      ) ?? box?.querySelector<HTMLElement>(`[data-interaction-id="${interactionId}"]`)
+        ?? document.querySelector<HTMLElement>(`.interaction-receipt[data-interaction-id="${interactionId}"]`);
       if (!card) {
         if (attempt < 45) locateInteraction(run, interactionId, attempt + 1);
         return;
       }
       followLatest.current = false;
-      card.scrollIntoView({ block: "center" });
+      if (box?.contains(card)) card.scrollIntoView({ block: "center" });
       card.focus({ preventScroll: true });
       card.classList.add("interaction-flash");
       setTimeout(() => card.classList.remove("interaction-flash"), 1600);
     });
   }
+  function persistPendingRead(ids: string[]) {
+    const clean = [...new Set(ids.filter((id) => typeof id === "string" && id))];
+    if (!clean.length) return;
+    setPendingReadIds((previous) => {
+      const next = new Set(previous);
+      for (const id of clean) next.add(id);
+      return next;
+    });
+    void api
+      .markPendingRead(clean)
+      .then((rows) => setPendingReadIds(new Set(rows)))
+      .catch((error) => notify(friendlyError(error, "消息已读状态未保存，请重试。"), "error"));
+  }
+  function openMessages() {
+    if (viewRef.current !== "messages") messagesReturn.current = viewRef.current;
+    // 进入消息中心只同步最新待处理，不自动标记已读；未读要逐条点击或「全部已读」后清除。
+    void refresh();
+    setPendingNotice(null);
+    setAccountOpen(false);
+    setPicker(null);
+    setDetail(null);
+    setError("");
+    notify("");
+    setView("messages");
+  }
+  function closeMessages() {
+    const previous = messagesReturn.current;
+    setView(previous === "messages" ? "home" : previous);
+  }
+  function markAllMessagesRead() {
+    persistPendingRead(pendingMessages.map((item) => item.id));
+  }
+  function readPendingItem(item: PendingItem) {
+    if (pendingReadIds.has(item.id)) return;
+    persistPendingRead([item.id]);
+  }
   function gotoPending(item: PendingItem) {
-    setPendingOpen(false);
-    setPendingAnchor(null);
+    persistPendingRead([item.id]);
+    if (viewRef.current === "messages") {
+      const previous = messagesReturn.current;
+      setView(previous === "messages" ? "home" : previous);
+    }
     if (item.kind.startsWith("web-")) {
       // 网页人工操作没有可定位的卡片，优先回到对应的网页操作窗口。
       void api.revealWebPrompt().then(revealed => {
@@ -743,19 +961,6 @@ function App({ account }: { account: ConnectorAccount }) {
       return;
     }
     void revealInteraction(item.session, item.run, item.id);
-  }
-  function pendingElapsed(item: PendingItem) {
-    const ms = item.state === "waiting" ? Date.now() - item.createdAt : item.waitedMs;
-    const minutes = Math.max(0, Math.floor(ms / 60_000));
-    if (minutes < 1) return "不到 1 分钟";
-    if (minutes < 60) return minutes + " 分钟";
-    const hours = Math.floor(minutes / 60);
-    return hours + " 小时" + (minutes % 60 ? " " + (minutes % 60) + " 分钟" : "");
-  }
-  function pendingStateLabel(item: PendingItem) {
-    if (item.state === "waiting") return "待处理";
-    if (item.state === "interrupted") return "执行已中断";
-    return item.kind === "approval" ? "审批已超时" : "等待超时";
   }
   function remember(nextWorkspace: string, nextSession: string) {
     void api
@@ -829,6 +1034,32 @@ function App({ account }: { account: ConnectorAccount }) {
       await refresh();
     });
   }
+  function enterBatchMode(task?: Session, scope: BatchScope = { kind: "recent" }) {
+    setBatchMode(true);
+    setBatchScope(scope);
+    setBatchSelected(new Set(task ? [task.id] : []));
+  }
+  function exitBatchMode() {
+    setBatchMode(false);
+    setBatchScope(null);
+    setBatchSelected(new Set());
+  }
+  function toggleBatchSelected(id: string) {
+    setBatchSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  function toggleBatchAll() {
+    const ids = batchScopeIds;
+    setBatchSelected(prev => ids.length > 0 && ids.every(id => prev.has(id)) ? new Set() : new Set(ids));
+  }
+  function requestBatch(kind: "delete" | "archive") {
+    const ids = [...batchSelected];
+    if (ids.length) setBatchDialog({ kind, ids });
+  }
   function toggleGroupPin(group: ConversationGroup) {
     return act(async () => {
       await api.groups.pin(group.id, !group.pinnedAt);
@@ -886,11 +1117,11 @@ function App({ account }: { account: ConnectorAccount }) {
     return value;
   }
 
-  const marketParams = useRef({ q: "", sort: "综合" as MarketSort, page: 1 });
+  const marketParams = useRef({ q: "", sort: "综合" as MarketSort, category: "", page: 1 });
   const marketRequest = useRef(0);
   const [marketMore, setMarketMore] = useState(false);
   const [marketHasMore, setMarketHasMore] = useState(false);
-  const skillMarketParams = useRef({ q: "", sort: "综合" as MarketSort, page: 1 });
+  const skillMarketParams = useRef({ q: "", sort: "综合" as MarketSort, category: "", page: 1 });
   const skillMarketRequest = useRef(0);
   const [skillMarketMore, setSkillMarketMore] = useState(false);
   const [skillMarketHasMore, setSkillMarketHasMore] = useState(false);
@@ -902,20 +1133,23 @@ function App({ account }: { account: ConnectorAccount }) {
   async function loadMarket(options: {
     q?: string;
     sort?: MarketSort;
+    category?: string;
     page?: number;
     append?: boolean;
   } = {}) {
     const q = options.q ?? marketParams.current.q;
     const sort = options.sort ?? marketParams.current.sort;
+    const category = options.category ?? marketParams.current.category;
     const page = Math.max(1, options.page ?? 1);
     const append = Boolean(options.append);
-    marketParams.current = { q, sort, page };
+    marketParams.current = { q, sort, category, page };
     const token = ++marketRequest.current;
     if (append) setMarketMore(true);
     else setMarketMore(false);
     try {
       const value = await api.expertMarket({
         q,
+        category,
         sort: sort === "最热" ? "installs" : "updated",
         page,
         page_size: marketPageSize,
@@ -950,15 +1184,17 @@ function App({ account }: { account: ConnectorAccount }) {
   async function loadSkillMarket(options: {
     q?: string;
     sort?: MarketSort;
+    category?: string;
     page?: number;
     append?: boolean;
   } = {}) {
     const q = options.q ?? skillMarketParams.current.q;
     const sort = options.sort ?? skillMarketParams.current.sort;
+    const category = options.category ?? skillMarketParams.current.category;
     const page = Math.max(1, options.page ?? 1);
     const append = Boolean(options.append);
     const withMeta = !append;
-    skillMarketParams.current = { q, sort, page };
+    skillMarketParams.current = { q, sort, category, page };
     const token = ++skillMarketRequest.current;
     if (append) setSkillMarketMore(true);
     else setSkillMarketMore(false);
@@ -966,6 +1202,7 @@ function App({ account }: { account: ConnectorAccount }) {
       const [value, status, config] = await Promise.all([
         api.skillMarket({
           q,
+          category,
           sort: sort === "最热" ? "installs" : "updated",
           page,
           page_size: marketPageSize,
@@ -1047,6 +1284,19 @@ function App({ account }: { account: ConnectorAccount }) {
     void window.desk.setWindowTheme?.(darkMode ? "dark" : "light");
   }, [darkMode]);
 
+  useEffect(() => api.onWindowMenuAction?.(action => {
+    if (action === "check-update") openUpdate();
+  }), []);
+
+  useEffect(() => {
+    if (!batchMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") exitBatchMode();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [batchMode]);
+
   const toggleDarkMode = () => {
     setDarkMode((current) => {
       const next = !current;
@@ -1060,7 +1310,7 @@ function App({ account }: { account: ConnectorAccount }) {
   useEffect(() => {
     // 进入「专家」市场：重置搜索词与排序，从第 1 页重新拉
     if (view !== "directory" || directoryTab !== "专家") return;
-    marketParams.current = { q: "", sort: "综合", page: 1 };
+    marketParams.current = { q: "", sort: "综合", category: "", page: 1 };
     void loadMarket({ q: "", sort: "综合", page: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, directoryTab]);
@@ -1068,7 +1318,7 @@ function App({ account }: { account: ConnectorAccount }) {
   useEffect(() => {
     // 进入「技能」市场：重置搜索词与排序，从第 1 页重新拉
     if (view !== "directory" || directoryTab !== "技能") return;
-    skillMarketParams.current = { q: "", sort: "综合", page: 1 };
+    skillMarketParams.current = { q: "", sort: "综合", category: "", page: 1 };
     void loadSkillMarket({ q: "", sort: "综合", page: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, directoryTab]);
@@ -1126,11 +1376,8 @@ function App({ account }: { account: ConnectorAccount }) {
     notify("分享码已复制：" + info.code + "（有效期至 " +
       (info.expires_at ? new Date(info.expires_at).toLocaleDateString() : "长期") + "）");
   }
-  async function publishExpert(id: string, version: string, changelog: string) {
-    const result = await api.expertMarketPublish(id, version, changelog);
-    notify(result.status === "pending"
-      ? "已提交审核，通过后会出现在专家市场"
-      : result.repeated ? "该版本已提交过，无需重复发布" : "已发布到专家市场");
+  async function exportExpertPackage(id: string) {
+    if (await api.expertPackage(id)) notify("专家包已导出");
   }
   async function updateMarket(id: string) {
     if (marketBusy) return;
@@ -1357,29 +1604,46 @@ function App({ account }: { account: ConnectorAccount }) {
     void loadConnectorMarket({ q: "", page: 1 });
   }, [view, directoryTab]);
 
+  useEffect(() => {
+    const refreshMarket = () => {
+      void loadCapabilities().catch(() => undefined);
+      if (view !== "directory") return;
+      if (directoryTab === "专家") void loadMarket({ page: 1 });
+      if (directoryTab === "技能") void loadSkillMarket({ page: 1 });
+      if (directoryTab === "连接器") void loadConnectorMarket({ page: 1 });
+    };
+    if (view === "directory") void loadCapabilities().catch(() => undefined);
+    window.addEventListener("focus", refreshMarket);
+    return () => window.removeEventListener("focus", refreshMarket);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, directoryTab]);
+
   function resetConnectorDraft() {
     connectorDraftSession.current = "";
     setConnectorSelections([]);
     setPlazaRefs([]);
   }
 
-  async function leaveAccount(switchAccount = false) {
+  async function leaveAccount() {
     try {
       await api.desktopAuthLogout();
-      if (switchAccount) await api.desktopAuthStart();
     } catch (error) {
       notify(friendlyError(error, "暂时无法退出登录，请重试。"), "error");
     }
   }
 
+  function saveProfile(next: LocalProfile) {
+    setProfile(next);
+    try { localStorage.setItem(profileStorageKey(account), JSON.stringify(next)); } catch {}
+  }
+
   async function openSettings(
-    tab: typeof settingsTab = "general",
+    tab: typeof settingsTab = "profile",
   ) {
-    if (view !== "settings") settingsReturn.current = view;
     setSettingsTab(tab);
     setSettingsQuery("");
+    setSettingsOpen(true);
     setAccountOpen(false);
-    setView("settings");
     setPicker(null);
     setDetail(null);
     setError("");
@@ -1398,7 +1662,7 @@ function App({ account }: { account: ConnectorAccount }) {
   }
 
   function closeSettings() {
-    setView(settingsReturn.current);
+    setSettingsOpen(false);
     setSettingsQuery("");
     setError("");
     notify("");
@@ -1541,6 +1805,7 @@ function App({ account }: { account: ConnectorAccount }) {
       const host = snapshot.sessions.find((item) => item.id === target);
       if (host) setWorkspace(host.workspace);
       setData(snapshot);
+      setStreamHandoff((current) => reconcileStreamHandoff(current, snapshot.events, snapshot.runs));
       eventCache.current = {
         key: JSON.stringify([target, next.id]),
         events: snapshot.events,
@@ -1549,32 +1814,54 @@ function App({ account }: { account: ConnectorAccount }) {
     }
   }
 
+  function cancelActiveIntent() {
+    const requestId = activeIntentRequest.current;
+    if (!requestId) return;
+    activeIntentRequest.current = "";
+    void api.cancelCapabilityIntent(requestId).catch(() => undefined);
+  }
   async function classifyIntent(
     message: string,
     turnMode: TaskMode,
     sessionId?: string,
     draftId?: string,
+    meta?: { requestId: string; clickedAt: number },
   ): Promise<{ intent: CapabilityIntent | null; cancelled: boolean }> {
     const nav = ++classifyNav.current;
+    if (meta?.requestId) {
+      cancelActiveIntent();
+      activeIntentRequest.current = meta.requestId;
+    }
     setError("");
     setPicker(null);
     followLatest.current = true;
     setReadingHistory(false);
-    setPendingTurn({ message, mode: turnMode, session: sessionId });
+    setPendingTurn({ message, mode: turnMode, session: sessionId, at: Date.now() });
     setIntentPending(true);
     let routedCreation = false;
     try {
-      const intent = await api.classifyCapabilityIntent({ message, session: sessionId, draftId });
+      const intent = await api.classifyCapabilityIntent({
+        message, session: sessionId, draftId,
+        requestId: meta?.requestId, clickedAt: meta?.clickedAt,
+      });
       routedCreation = intent.action === "clarify" || (intent.action === "create" && Boolean(intent.kind));
       return { intent, cancelled: nav !== classifyNav.current };
     } catch {
       return { intent: null, cancelled: nav !== classifyNav.current };
     } finally {
+      if (meta?.requestId && activeIntentRequest.current === meta.requestId) activeIntentRequest.current = "";
       if (nav === classifyNav.current) {
         setIntentPending(false);
         if (!routedCreation) setPendingTurn(null);
       }
     }
+  }
+  function cancelPendingSubmission() {
+    cancelActiveIntent();
+    classifyNav.current++;
+    setIntentPending(false);
+    setPendingTurn(null);
+    setPending(false);
   }
 
   async function clarifyCreation(message: string, question?: string, host?: Session) {
@@ -1700,6 +1987,7 @@ function App({ account }: { account: ConnectorAccount }) {
       setEntryIntent("");
       setComposerVersion((value) => value + 1);
       setData(snapshot);
+      setStreamHandoff((current) => reconcileStreamHandoff(current, snapshot.events, snapshot.runs));
       setPendingTurn(null);
       eventCache.current = {
         key: JSON.stringify([hostSession, next.id]),
@@ -1836,6 +2124,30 @@ function App({ account }: { account: ConnectorAccount }) {
       }
     } catch (e) {
       if (navigation === draftNavigation.current) setError(friendlyError(e));
+    }
+  }
+
+  async function saveDraftCategory(category: string) {
+    const current = draftRef.current;
+    if (!current || createPending || active || categorySaving) return;
+    const next = category.trim().slice(0, 40);
+    if ((current.category ?? "") === next) return;
+    const navigation = draftNavigation.current;
+    setCategorySaving(true);
+    setError("");
+    try {
+      const result = await api.saveExpertDraft({
+        id: current.id,
+        revision: current.revision,
+        patch: { category: next },
+      });
+      if (navigation === draftNavigation.current && draftRef.current?.id === result.id) {
+        applyRemoteDraft(result);
+      }
+    } catch (e) {
+      if (navigation === draftNavigation.current) setError(friendlyError(e));
+    } finally {
+      setCategorySaving(false);
     }
   }
 
@@ -2007,6 +2319,24 @@ function App({ account }: { account: ConnectorAccount }) {
 
   useEffect(() => {
     let alive = true;
+    setAccountOrgName("");
+    void api.library.orgLibraries().then(items => {
+      if (alive) setAccountOrgName(items.find(item => item.name?.trim())?.name.trim() ?? "");
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [account.endpoint, account.username]);
+
+  useEffect(() => {
+    let alive = true;
+    void api.pendingReadState()
+      .then((ids) => {
+        if (alive) setPendingReadIds((previous) => new Set([...previous, ...ids]));
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    let alive = true;
     void (async () => {
       try {
         const d = await refresh();
@@ -2074,20 +2404,15 @@ function App({ account }: { account: ConnectorAccount }) {
       .catch(() => {});
   }, [view, session]);
   useEffect(() => {
-    if (view === "settings") {
-      if (sidebarReturn.current === null) {
-        sidebarReturn.current = sidebarCollapsed;
-        sidebarCollapsedRef.current = true;
-        setSidebarCollapsed(true);
-      }
-      return;
-    }
-    if (sidebarReturn.current !== null) {
-      sidebarCollapsedRef.current = sidebarReturn.current;
-      setSidebarCollapsed(sidebarReturn.current);
-      sidebarReturn.current = null;
-    }
-  }, [view]);
+    if (!settingsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      closeSettings();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen]);
   useEffect(() => {
     const onResize = () => {
       const next = clampSidebarWidth(sidebarWidthRef.current);
@@ -2114,6 +2439,22 @@ function App({ account }: { account: ConnectorAccount }) {
     return api.onOpenInteraction((target) => {
       void revealInteraction(target.session, target.run, target.interactionId);
     });
+  }, []);
+  useEffect(() => {
+    const off = api.onTaskLiveText((update) => {
+      setStreamHandoff((previous) => applyLiveTextUpdate(previous, update, snapshotEventKeysRef.current));
+      const committedText = update.committed &&
+        (update.committed.type === "message.delta" || update.committed.type === "message.progress")
+        ? update.committed.text : "";
+      const panelText = update.text || committedText;
+      setInPageDraft((current) => current && current.runs.some((run) => run.id === update.runId)
+        ? { ...current, runs: current.runs.map((run) => run.id === update.runId ? { ...run, liveText: panelText || undefined } : run) }
+        : current);
+    });
+    return () => {
+      off();
+      cancelActiveIntent();
+    };
   }, []);
   useEffect(() => {
     void api.update().then(setUpdate).catch(() => {});
@@ -2191,7 +2532,7 @@ function App({ account }: { account: ConnectorAccount }) {
     } else {
       setReadingHistory(box.scrollHeight - box.scrollTop - box.clientHeight >= 48);
     }
-  }, [data.events.at(-1)?.seq, data.runs, pendingTurn?.message, scopeKey, Boolean(artifactPreview)]);
+  }, [data.events.at(-1)?.seq, data.runs, streamHandoff, pendingTurn?.message, scopeKey, Boolean(artifactPreview)]);
   useEffect(() => setArtifactPreview(undefined), [view, session]);
   const eventsByRun = useMemo(() => {
     const grouped = new Map<string, Entry[]>();
@@ -2202,16 +2543,45 @@ function App({ account }: { account: ConnectorAccount }) {
     }
     return grouped;
   }, [data.events]);
+  const snapshotEventKeys = useMemo(
+    () => new Set(data.events.map((event) => handoffEventKey(event.run, event.seq))),
+    [data.events],
+  );
+  snapshotEventKeysRef.current = snapshotEventKeys;
+  const displayEventsByRun = useMemo(() => {
+    if (!streamHandoff.pending.length) return eventsByRun;
+    const grouped = new Map(eventsByRun);
+    const runSessions = new Map(data.runs.map((run) => [run.id, run.session]));
+    for (const item of streamHandoff.pending) {
+      if (runSessions.get(item.runId) !== item.session) continue;
+      const base = grouped.get(item.runId) ?? [];
+      if (base.some((event) => event.seq === item.entry.seq)) continue;
+      grouped.set(item.runId, [...base, item.entry].sort((a, b) => a.seq - b.seq));
+    }
+    return grouped;
+  }, [data.runs, eventsByRun, streamHandoff.pending]);
   useEffect(() => {
     const closeDetail = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (detail) setDetail(null);
-        if (picker) setPicker(null);
+        if (picker) closePicker("trigger");
+        if (recentAsksAnchor) setRecentAsksAnchor(null);
       }
     };
     window.addEventListener("keydown", closeDetail);
     return () => window.removeEventListener("keydown", closeDetail);
-  }, [detail, picker]);
+  }, [detail, picker, recentAsksAnchor]);
+  useEffect(() => {
+    if (!picker) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (target.closest(".pickwrap") || target.closest(".plusbtn")) return;
+      closePicker("none");
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [picker]);
 
   const workspaceObj = data.workspaces.find((item) => item.id === workspace);
   const sessionObj = data.sessions.find((item) => item.id === session);
@@ -2243,7 +2613,7 @@ function App({ account }: { account: ConnectorAccount }) {
     run.session === session ||
     childThreadSessions.has(run.session) ||
     (draft && (draft.hostSessionId === session || draft.sessionId === session) && run.draftId === draft.id),
-  );
+  ).map((run) => applyHandoffToRun(run, streamHandoff));
   const lastRun = threadRuns.at(-1);
   // 未读按整条线程计算：宿主会话与它内联的创建子会话共用同一个蓝点。
   const unreadKey = view === "session"
@@ -2307,6 +2677,12 @@ function App({ account }: { account: ConnectorAccount }) {
   // 待处理摘要来自主进程；这里只做展示和定位，不改变事项状态。
   const pendingItems = data.pending ?? [];
   const pendingWaiting = pendingItems.filter(item => item.state === "waiting");
+  // 消息中心展示仍可追溯的待处理记录（等待中、已超时、执行已中断），历史记录带状态标签；
+  // 侧栏会话提示、应用内提醒仍只针对等待中的事项。
+  const pendingMessages = pendingItems.filter(item =>
+    item.state === "waiting" || item.state === "timed-out" || item.state === "interrupted");
+  const pendingUnreadCount = pendingMessages.filter(item => !pendingReadIds.has(item.id)).length;
+  const isPendingUnread = (item: PendingItem) => !pendingReadIds.has(item.id);
   const sessionPending = pendingWaiting.filter(item => item.session === session);
   const pendingById = new Map(pendingItems.map(item => [item.id, item]));
   const pendingKey = pendingWaiting.map(item => item.id).join(",");
@@ -2316,6 +2692,7 @@ function App({ account }: { account: ConnectorAccount }) {
     for (const item of pendingWaiting) {
       if (announcedPending.current.has(item.id)) continue;
       announcedPending.current.add(item.id);
+      if (viewRef.current === "messages") continue;
       if (!document.hasFocus()) continue;
       // 创建回合跑在子会话里，卡片却显示在当前宿主线程中；这种情况用户已经在看，不再弹提醒。
       if (viewRef.current === "session" &&
@@ -2367,6 +2744,14 @@ function App({ account }: { account: ConnectorAccount }) {
     const state = taskIndicators.get(item.id);
     return !state?.status && !state?.unread;
   });
+  const recentListSessions = [...pinnedRecentSessions, ...activeRecentSessions, ...idleRecentSessions.slice(0, recentShown)];
+  const batchScopeIds = !batchMode || !batchScope ? [] :
+    batchScope.kind === "recent" ? recentListSessions.map(item => item.id) :
+    batchScope.kind === "group" ? normalSessions.filter(item => item.groupId === batchScope.id).map(item => item.id) :
+    normalSessions.filter(item => item.projectId === batchScope.id).map(item => item.id);
+  const batchSelectedCount = batchScopeIds.filter(id => batchSelected.has(id)).length;
+  const batchAllSelected = batchScopeIds.length > 0 && batchSelectedCount === batchScopeIds.length;
+  const batchSomeSelected = batchSelectedCount > 0 && !batchAllSelected;
   const groupDeleteCount = groupDialog
     ? data.sessions.filter(item => item.groupId === groupDialog.group.id &&
         !(item.agentId === "expert-builder" && item.hostSessionId)).length : 0;
@@ -2510,16 +2895,20 @@ function App({ account }: { account: ConnectorAccount }) {
   }
   function selectExpert(id: string) {
     const expert = caps?.experts.find((item) => item.id === id);
+    const nextSkills = skillIdsFor(expert);
+    for (const skill of skillsList)
+      if (!nextSkills.includes(skill)) clearComposerInlineChipTarget("skill:" + skill);
     if (view === "session") {
       setNextSessionExpert(id === sessionObj?.agentId ? "" : id);
       followSkillsChanged.current = true;
     } else setExpertId(id);
-    setSkillsList(skillIdsFor(expert));
+    setSkillsList(nextSkills);
     if (view !== "session" && workspaceObj?.kind === "ask") setWorkspace("");
     setPicker(null);
     setError("");
   }
   function removeExpert() {
+    for (const skill of skillsList) clearComposerInlineChipTarget("skill:" + skill);
     setExpertId("");
     setNextSessionExpert("");
     setSkillsList([]);
@@ -2527,6 +2916,7 @@ function App({ account }: { account: ConnectorAccount }) {
     setError("");
   }
   function toggleSkill(id: string) {
+    if (skillsList.includes(id)) clearComposerInlineChipTarget("skill:" + id);
     if (view === "session") followSkillsChanged.current = true;
     setSkillsList((list) =>
       list.includes(id) ? list.filter((item) => item !== id) : [...list, id],
@@ -2539,23 +2929,42 @@ function App({ account }: { account: ConnectorAccount }) {
   }
   function anchorPicker(anchor: HTMLElement) {
     for (const animation of entryModeAnimations.current) animation.finish();
+    pickerTrigger.current = anchor;
     setPickerAnchor(anchor.getBoundingClientRect());
   }
   async function openPicker(
     group: NonNullable<typeof picker>,
     anchor?: HTMLElement,
   ) {
+    rememberEntryInsertion();
     setError("");
     if (anchor) anchorPicker(anchor);
     setPickerQuery("");
     setPicker(group);
   }
   function openPickerRoot(anchor: HTMLElement) {
+    rememberEntryInsertion();
     taskReferenceDraft.close();
     setError("");
     anchorPicker(anchor);
     setPickerQuery("");
-    setPicker("files");
+    setPicker(entryScopeRef.current || viewRef.current === "session" ? "attachments" : "files");
+  }
+  function closePicker(restore: "trigger" | "editor" | "none" = "trigger") {
+    setPicker(null);
+    setPickerQuery("");
+    if (restore === "trigger") {
+      const trigger = pickerTrigger.current;
+      requestAnimationFrame(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      });
+    } else if (restore === "editor") {
+      const target = entryEditor.current ?? (viewRef.current === "session" ? sessionInput.current : null);
+      requestAnimationFrame(() => {
+        if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+        else target?.focus();
+      });
+    }
   }
   function openPlaza(forTask = false) {
     plazaTaskSession.current = forTask && view === "session" ? session : "";
@@ -2641,6 +3050,18 @@ function App({ account }: { account: ConnectorAccount }) {
     }
   }
   function appendMaterialFiles(files: MaterialPick[]) {
+    const scope = entryScopeRef.current;
+    const base = entryInsertionTarget();
+    const accepted: MaterialPick[] = [];
+    for (const file of files)
+      if (materialFiles.length + accepted.length < 20 &&
+          !materialFiles.some((entry) => entry.id === file.id) &&
+          !accepted.some((entry) => entry.id === file.id)) accepted.push(file);
+    let inlineIndex = 0;
+    for (const file of accepted) {
+      if (scope && isInlineMaterial(file, scope))
+        placeEntryInlineChip("material:" + file.id, inlineIndex++, base);
+    }
     setMaterialFiles((list) => {
       const next = [...list];
       for (const file of files)
@@ -2648,6 +3069,10 @@ function App({ account }: { account: ConnectorAccount }) {
           next.push({ id: file.id, name: file.name });
       return next;
     });
+  }
+
+  function removeMaterialFile(id: string) {
+    setMaterialFiles((list) => list.filter((item) => item.id !== id));
   }
 
   function attachmentName(path: string) {
@@ -2679,26 +3104,33 @@ function App({ account }: { account: ConnectorAccount }) {
   }
 
   /** 一次粘贴/选择的所有路径走同一条导入链路；同一路径只添加一次。 */
-  async function importAttachmentPaths(paths: string[]) {
+  async function importAttachmentPaths(
+    items: Array<{ path: string; order: number }>,
+    insertion?: { base: ChipTarget | null },
+  ) {
     const seen = new Set<string>();
-    const fresh: string[] = [];
-    for (const path of paths) {
-      if (!path || seen.has(path) || attachmentSources.current.has(path)) continue;
-      seen.add(path);
-      attachmentSources.current.add(path);
-      fresh.push(path);
+    const fresh: Array<{ path: string; order: number }> = [];
+    for (const item of items) {
+      if (!item.path || seen.has(item.path) || attachmentSources.current.has(item.path)) continue;
+      seen.add(item.path);
+      attachmentSources.current.add(item.path);
+      fresh.push(item);
     }
     if (!fresh.length) return;
-    const provisional = fresh.map((path) => ({
+    const scope = entryScopeRef.current;
+    const base = insertion ? insertion.base : entryInsertionTarget();
+    const provisional = fresh.map((item) => ({
       key: "draft-" + ++attachmentSeq.current,
-      name: attachmentName(path),
+      name: attachmentName(item.path),
       size: 0,
       state: "adding" as const,
-      source: path,
+      source: item.path,
     }));
+    if (scope)
+      provisional.forEach((item, index) => placeEntryInlineChip("attachment:" + item.key, fresh[index].order, base));
     setDraftAttachments((list) => [...list, ...provisional]);
     try {
-      const results = await api.attachFiles(fresh);
+      const results = await api.attachFiles(fresh.map((item) => item.path));
       const byIndex = new Map(results.map((item) => [item.index, item]));
       const orphans: string[] = [];
       provisional.forEach((item, index) => {
@@ -2734,7 +3166,7 @@ function App({ account }: { account: ConnectorAccount }) {
   }
 
   /** 浏览器只给了字节时按块传回主进程，卡片在接收完成前保持「正在添加」。 */
-  async function uploadAttachmentFile(file: File) {
+  async function uploadAttachmentFile(file: File, order = 0, insertion?: { base: ChipTarget | null }) {
     const source = "bytes:" + (file.name || "附件") + ":" + file.size + ":" + file.lastModified;
     if (attachmentSources.current.has(source)) return;
     if (attachmentSlots() <= 0) {
@@ -2747,6 +3179,8 @@ function App({ account }: { account: ConnectorAccount }) {
     }
     attachmentSources.current.add(source);
     const key = "draft-" + ++attachmentSeq.current;
+    if (entryScopeRef.current)
+      placeEntryInlineChip("attachment:" + key, order, insertion ? insertion.base : entryInsertionTarget());
     setDraftAttachments((list) => [
       ...list,
       { key, name: file.name || "附件", size: file.size, state: "adding", source },
@@ -2793,28 +3227,36 @@ function App({ account }: { account: ConnectorAccount }) {
 
   /** 粘贴：有磁盘路径的走快照复制，只有字节的走分块传输。 */
   async function addAttachmentFiles(files: File[]) {
-    const withPath: Array<{ file: File; path: string }> = [];
-    const bytesOnly: File[] = [];
-    for (const file of files) {
+    const withPath: Array<{ file: File; path: string; order: number }> = [];
+    const bytesOnly: Array<{ file: File; order: number }> = [];
+    files.forEach((file, order) => {
       let path = "";
       try {
         path = api.filePathOf(file) || "";
       } catch {
         path = "";
       }
-      if (path) withPath.push({ file, path });
-      else bytesOnly.push(file);
-    }
-    if (withPath.length) await importAttachmentPaths(withPath.map((item) => item.path));
-    for (const file of bytesOnly) await uploadAttachmentFile(file);
+      if (path) withPath.push({ file, path, order });
+      else bytesOnly.push({ file, order });
+    });
+    const base = entryInsertionTarget();
+    if (withPath.length)
+      await importAttachmentPaths(withPath.map((item) => ({ path: item.path, order: item.order })), { base });
+    for (const item of bytesOnly) await uploadAttachmentFile(item.file, item.order, { base });
   }
 
   /** 资源管理器复制只留下 CF_HDROP 时，由主进程读出文件再走同一导入链路。 */
   async function pasteClipboardAttachments() {
+    const scope = entryScopeRef.current;
+    const base = entryInsertionTarget();
     try {
       const results = await api.attachFromClipboard();
       if (!results.length) return;
       const cards = results.map((result) => attachmentCardFrom("draft-" + ++attachmentSeq.current, result));
+      if (scope)
+        cards.forEach((card, order) => {
+          if (isInlineAttachment(card, scope)) placeEntryInlineChip("attachment:" + card.key, order, base);
+        });
       setDraftAttachments((list) => [...list, ...cards]);
       const failed = results.filter((item) => !item.ok);
       if (failed.length) setError(failed[0]?.error || "部分附件添加失败");
@@ -2825,10 +3267,18 @@ function App({ account }: { account: ConnectorAccount }) {
 
   async function pickAttachments() {
     setPicker(null);
+    const scope = entryScopeRef.current;
     try {
       const results = await api.pickAttachments();
       if (!results.length) return;
-      const cards = results.map((result) => attachmentCardFrom("draft-" + ++attachmentSeq.current, result));
+      const base = entryInsertionTarget();
+      let inlineIndex = 0;
+      const cards = results.map((result) => {
+        const card = attachmentCardFrom("draft-" + ++attachmentSeq.current, result);
+        if (scope && isInlineAttachment(card, scope))
+          placeEntryInlineChip("attachment:" + card.key, inlineIndex++, base);
+        return card;
+      });
       setDraftAttachments((list) => [...list, ...cards]);
       const failed = results.filter((item) => !item.ok);
       setError(failed.length ? failed[0]?.error || "部分附件添加失败" : "");
@@ -2878,36 +3328,13 @@ function App({ account }: { account: ConnectorAccount }) {
     setCaps(value);
     const expert = value.experts.find((item) => item.id === id);
     if (!expert?.hired) throw Error("专家尚未聘用，请重新聘用后再开工");
-    // 点击展示案例：总是新开一个「新建任务」并把案例文案填进输入框。
-    if (sample !== undefined) {
-      newTask();
-      setMode("do");
-      setExpertId(id);
-      setSkillsList(skillIdsFor(expert));
-      setPrompt(sample);
-      setComposerVersion((value) => value + 1);
-      return;
-    }
-    const switchingSession = Boolean(sessionObj && sessionObj.agentId !== "expert-builder" && !sessionObj.trial);
-    if (switchingSession) {
-      setNextSessionExpert(id === sessionObj?.agentId ? "" : id);
-    } else if (session) {
-      newTask();
-    }
+    // 从专家详情开工（含展示案例）总是新开一个「新建任务」，不接管当前会话。
+    newTask();
     setMode("do");
     setExpertId(id);
     setSkillsList(skillIdsFor(expert));
-    if (!switchingSession && workspaceObj?.kind === "ask") setWorkspace("");
-    if (sample) {
-      if (switchingSession) setFollowPrompt(sample);
-      else setPrompt(sample);
-    }
+    if (sample !== undefined) setPrompt(sample);
     setComposerVersion((value) => value + 1);
-    setView(switchingSession ? "session" : "home");
-    setDetail(null);
-    setPicker(null);
-    setError("");
-    if (!switchingSession && !session) remember(workspace, "");
   }
   async function skillPackage(
     action: Parameters<typeof api.skillPackage>[0],
@@ -2970,6 +3397,7 @@ function App({ account }: { account: ConnectorAccount }) {
       ? data.sessions.find((entry) => entry.id === source.hostSessionId) ?? source
       : source;
     classifyNav.current++;
+    cancelActiveIntent();
     setIntentPending(false);
     setPendingTurn(null);
     const previousOwner = composerOwnerRef.current;
@@ -2997,6 +3425,8 @@ function App({ account }: { account: ConnectorAccount }) {
     notify("");
     setError("");
     setPicker(null);
+    setPickerQuery("");
+    setRecentAsksAnchor(null);
     setDetail(null);
     remember(item.workspace, item.id);
     if (item.agentId === "expert-builder" && !initialDraft) {
@@ -3013,7 +3443,6 @@ function App({ account }: { account: ConnectorAccount }) {
     const next = !sidebarCollapsed;
     sidebarCollapsedRef.current = next;
     setSidebarCollapsed(next);
-    if (view === "settings") sidebarReturn.current = null;
     setAccountOpen(false);
     remember(workspace, session);
   }
@@ -3050,7 +3479,7 @@ function App({ account }: { account: ConnectorAccount }) {
   }
 
   function resetSidebarWidth() {
-    applySidebarWidth(252);
+    applySidebarWidth(280);
     remember(workspace, session);
   }
 
@@ -3063,52 +3492,12 @@ function App({ account }: { account: ConnectorAccount }) {
     remember(workspace, session);
   }
 
-  function clampSettingsMenuWidth(value: number) {
-    const max = Math.min(420, Math.floor(window.innerWidth * 0.5));
-    return Math.max(180, Math.min(max, Math.round(value)));
-  }
-
-  function applySettingsMenuWidth(value: number) {
-    const next = clampSettingsMenuWidth(value);
-    settingsMenuWidthRef.current = next;
-    setSettingsMenuWidth(next);
-  }
-
-  function beginSettingsMenuResize(event: React.PointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = settingsMenuWidthRef.current;
-    document.body.classList.add("resizing-settings-menu");
-    const move = (e: PointerEvent) =>
-      applySettingsMenuWidth(startWidth + e.clientX - startX);
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      document.body.classList.remove("resizing-settings-menu");
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-  }
-
-  function resetSettingsMenuWidth() {
-    applySettingsMenuWidth(240);
-  }
-
-  function resizeSettingsMenuKey(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    applySettingsMenuWidth(
-      settingsMenuWidthRef.current + (event.key === "ArrowRight" ? 16 : -16),
-    );
-  }
-
   function newTask() {
     discardFullAccess();
     setDraftApprovals(defaultApprovalPreferences);
     pendingSessionRef.current = "";
     classifyNav.current++;
+    cancelActiveIntent();
     setIntentPending(false);
     setEntryIntent("");
     if (viewRef.current !== "session") taskReferenceDraft.clear();
@@ -3133,6 +3522,10 @@ function App({ account }: { account: ConnectorAccount }) {
     setDraft(null);
     notify("");
     setPicker(null);
+    setPickerQuery("");
+    setRecentAsksAnchor(null);
+    entryInsertion.current = { draft: "", target: null };
+    entryPlacements.current = {};
     setDetail(null);
     setPrompt("");
     setComposerVersion((value) => value + 1);
@@ -3187,6 +3580,8 @@ function App({ account }: { account: ConnectorAccount }) {
   }
   async function send() {
     if (pending || createPending || intentPending || fullAccessPending) return;
+    const requestId = crypto.randomUUID();
+    const clickedAt = Date.now();
     if (!prompt.trim()) {
       setError("请输入任务或问题");
       return;
@@ -3214,7 +3609,7 @@ function App({ account }: { account: ConnectorAccount }) {
     const hasTypedSources = hasLocalPathInput(message);
     const localReadApprovalMode = mode === "ask" && hasTypedSources ? draftApprovals.localRead : undefined;
     // 入口只提供输入引导；这条消息到底走哪条流程，由统一意图判断决定。
-    const { intent, cancelled } = await classifyIntent(message, mode, undefined, draft?.id);
+    const { intent, cancelled } = await classifyIntent(message, mode, undefined, draft?.id, { requestId, clickedAt });
     if (cancelled) return;
     if (intent?.action === "clarify") {
       await clarifyCreation(message, intent.question);
@@ -3263,15 +3658,17 @@ function App({ account }: { account: ConnectorAccount }) {
       message,
       mode,
       attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
+      at: clickedAt,
     });
     // 新任务切到会话后，乐观占位要留到真正的任务记录进入状态快照，
     // 否则中间会闪一帧「未命名会话 / 开始第一次工作」。
     let switched = false;
     try {
-      const requestId = crypto.randomUUID();
       const submission = await api.submitTask({
         requestId,
+        clickedAt,
         mode,
+        delivery: intent?.delivery,
         execution: newTeamExecution ? "team" : undefined,
         approvalMode,
         localReadApprovalMode,
@@ -3318,13 +3715,15 @@ function App({ account }: { account: ConnectorAccount }) {
       return;
     }
     if (!sessionObj || !followPrompt.trim() || pending || active || intentPending || (!force && fullAccessPending)) return;
+    const requestId = crypto.randomUUID();
+    const clickedAt = Date.now();
     if (draftAttachments.some((item) => item.state === "adding")) {
       setError("附件正在添加，请稍候再发送");
       return;
     }
     const message = followPrompt.trim();
     // 会话里每次输入都判断；创建意图在当前页面打开草稿面板，不切换会话。
-    const { intent, cancelled } = await classifyIntent(message, sessionMode, sessionObj.id, draft?.id);
+    const { intent, cancelled } = await classifyIntent(message, sessionMode, sessionObj.id, draft?.id, { requestId, clickedAt });
     if (cancelled) return;
     if (intent?.action === "clarify") {
       await clarifyCreation(message, intent.question, sessionObj);
@@ -3376,12 +3775,15 @@ function App({ account }: { account: ConnectorAccount }) {
       mode: sessionMode,
       session: sessionObj.id,
       attachments: draftAttachments.filter((item) => item.state === "ready" && item.id),
+      at: clickedAt,
     });
     setComposerVersion((value) => value + 1);
     try {
       const { runId: id } = await api.submitTask({
-        requestId: crypto.randomUUID(),
+        requestId,
+        clickedAt,
         mode: sessionMode,
+        delivery: intent?.delivery,
         approvalMode,
         localReadApprovalMode,
         agentId: nextSessionExpert || sessionObj.agentId,
@@ -3456,8 +3858,9 @@ function App({ account }: { account: ConnectorAccount }) {
     const runs = data.runs.filter((run) => run.session === item.id);
     return runs.at(-1);
   }
-  function pickerContent() {
+  function pickerContent(scope: "new-chat" | "new-task" | "session" | "legacy" = "legacy") {
     if (!picker) return null;
+    const isNewPicker = scope !== "legacy";
     const rootGroup = picker;
     const query = pickerQuery.trim().toLowerCase();
     const matched = (...values: string[]) =>
@@ -3520,7 +3923,7 @@ function App({ account }: { account: ConnectorAccount }) {
     );
     const search = (placeholder: string) => (
       <label className="pkfind">
-        <PickerIcon name="search" />
+        <MaskIcon icon="composer/picker-search" className="pkico-svg" />
         <input
           className="pkinput"
           type="search"
@@ -3532,10 +3935,246 @@ function App({ account }: { account: ConnectorAccount }) {
         />
       </label>
     );
+    if (isNewPicker) {
+      const rootWidth = 182;
+      const subWidth = picker === "attachments" || picker === "references" ? 253 : 320;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const activeSub = picker !== "root";
+      const fitsSplit = !activeSub || rootWidth + 6 + subWidth <= viewportWidth - 24;
+      const layout = activeSub && fitsSplit ? "split" : "single";
+      const menuWidth = layout === "split"
+        ? rootWidth + 6 + subWidth
+        : activeSub ? Math.min(subWidth, viewportWidth - 24) : Math.min(rootWidth, viewportWidth - 24);
+      const newPickerStyle = pickerAnchor ? (() => {
+        const below = viewportHeight - pickerAnchor.bottom - 12;
+        const above = pickerAnchor.top - 12;
+        const down = below >= 220 || below >= above;
+        const space = Math.max(120, (down ? below : above) - 8);
+        let left = pickerAnchor.left;
+        if (left + menuWidth > viewportWidth - 12) left = viewportWidth - 12 - menuWidth;
+        left = Math.max(12, left);
+        return {
+          left,
+          alignItems: "flex-start",
+          "--pick-space": space + "px",
+          "--pick-menu-width": menuWidth + "px",
+          "--pick-sub-width": subWidth + "px",
+          ...(down
+            ? { top: pickerAnchor.bottom + 8 }
+            : { bottom: Math.max(12, viewportHeight - pickerAnchor.top + 8) }),
+        } as unknown as import("react").CSSProperties;
+      })() : undefined;
+      const entryRootButton = (
+        id: "experts" | "connectors" | "skills" | "attachments" | "references",
+        label: string,
+        icon: string,
+      ) => (
+        <button
+          type="button"
+          className={"pkroot" + (picker === id ? " on" : "")}
+          aria-expanded={picker === id}
+          onClick={() => { setPicker(id); setPickerQuery(""); }}
+        >
+          <span className="pkrootic"><MaskIcon icon={icon} className="pkico-svg" /></span>
+          <span className="pkrootname">{label}</span>
+          <span className="pkrootarrow"><PickerIcon name="chevron" /></span>
+        </button>
+      );
+      const referenceAvailable = view === "home" ||
+        (view === "session" && Boolean(sessionObj && !sessionObj.trial && !sessionObj.scheduled &&
+          sessionObj.agentId !== "expert-builder" && !workspaceHistory));
+      return (
+        <>
+          <div className="picker-backdrop" onClick={() => closePicker("trigger")} />
+          <div
+            className="pickwrap"
+            data-entry={scope}
+            data-picker={picker}
+            data-layout={layout}
+            style={newPickerStyle}
+            role="dialog"
+            aria-label="添加任务内容"
+          >
+            <div className="pickmain">
+              <div className="pkroots">
+                {entryRootButton("attachments", "添加附件", "composer/picker-attachment")}
+                {entryRootButton("references", "引用资料", "composer/picker-reference")}
+              </div>
+              <div className="pkroots">
+                {entryRootButton("experts", "专家", "composer/picker-expert")}
+                {entryRootButton("skills", "技能", "composer/picker-skill")}
+                {entryRootButton("connectors", "连接器", "composer/picker-connector")}
+              </div>
+            </div>
+            {picker !== "root" && (
+              <div className="picksub" data-kind={picker}>
+                <button type="button" className="pkback" aria-label="返回一级菜单"
+                  onClick={() => { setPickerQuery(""); setPicker("root"); }}>
+                  <PickerIcon name="chevron" /><span>返回</span>
+                </button>
+                {picker === "attachments" && (
+                  <div className="pklist">
+                    <button type="button" className="pkrow" aria-label="本地文件"
+                      onClick={() => void pickAttachments()}>
+                      <span className="picker-symbol"><MaskIcon icon="composer/picker-local-file" className="pkico-svg" /></span>
+                      <span className="pkcol">
+                        <span className="pkname">本地文件</span>
+                        <small>从本机选择文档、图片或音视频</small>
+                      </span>
+                    </button>
+                  </div>
+                )}
+                {picker === "references" && (
+                  <div className="pklist">
+                    <button type="button" className="pkrow" aria-label="资料库"
+                      onClick={() => { closePicker("none"); openLibraryPicker((files) => appendMaterialFiles(files)); }}>
+                      <span className="picker-symbol"><MaskIcon icon="nav/nav-library" className="pkico-svg" /></span>
+                      <span className="pkcol">
+                        <span className="pkname">资料库</span>
+                        <small>引用资料库中的文档</small>
+                      </span>
+                    </button>
+                    {referenceAvailable && (
+                      <button type="button" className="pkrow" aria-label="历史任务或产物"
+                        onClick={() => { closePicker("none"); void taskReferenceDraft.open(); }}>
+                        <span className="picker-symbol"><MaskIcon icon="composer/picker-history" className="pkico-svg" /></span>
+                        <span className="pkcol">
+                          <span className="pkname">历史任务或产物</span>
+                          <small>引用历史答复或已保存成果</small>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {picker === "experts" && (
+                  <>
+                    {search("搜索专家")}
+                    <div className="pklist">
+                      {experts.length ? experts.map((expert) => (
+                        <button
+                          type="button"
+                          className={"pkrow" + (effectiveExpertId === expert.id ? " on" : "")}
+                          key={expert.id}
+                          aria-pressed={effectiveExpertId === expert.id}
+                          onClick={() => { selectExpert(expert.id); closePicker("editor"); }}
+                        >
+                          <span className="pk-avatar"
+                            style={{ background: pickerTint(expert.name), color: pickerInk(expert.name) }}>
+                            <MaskIcon icon="composer/picker-expert" className="pkico-svg" />
+                          </span>
+                          <span className="pkcol">
+                            <span className="pkname">{expert.name}</span>
+                          </span>
+                          {effectiveExpertId === expert.id && <span className="pktick" aria-hidden="true">✓</span>}
+                        </button>
+                      )) : (
+                        <EmptyState compact>{query ? "没有匹配的专家" : "还没有聘用专家"}</EmptyState>
+                      )}
+                    </div>
+                    <div className="pkfoot">
+                      <button type="button" className="pkfootbtn" onClick={() => goDirectory("专家")}>
+                        <span className="pkfoot-arrow">→</span><span>查看专家市场</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+                {picker === "skills" && (
+                  <>
+                    {search("搜索技能")}
+                    <div className="pklist">
+                      {skillOptions.length ? skillOptions.map((skill) => (
+                        <button
+                          type="button"
+                          className={"pkrow" + (skillsList.includes(skill.id) ? " on" : "")}
+                          key={skill.id}
+                          aria-pressed={skillsList.includes(skill.id)}
+                          onClick={() => {
+                            const adding = !skillsList.includes(skill.id);
+                            if (adding) placeEntryInlineChip("skill:" + skill.id);
+                            toggleSkill(skill.id);
+                            closePicker(adding ? "none" : "editor");
+                          }}
+                        >
+                          <span className="pk-square"
+                            style={{ background: pickerTint(skill.name), color: pickerInk(skill.name) }}>
+                            <MaskIcon icon="composer/picker-skill" className="pkico-svg" />
+                          </span>
+                          <span className="pkcol">
+                            <span className="pkname">{skill.name}</span>
+                          </span>
+                          {skillsList.includes(skill.id) && <span className="pktick" aria-hidden="true">✓</span>}
+                        </button>
+                      )) : (
+                        <EmptyState compact>{query ? "没有匹配的技能" : "当前上下文没有可选用技能"}</EmptyState>
+                      )}
+                    </div>
+                    <div className="pkfoot">
+                      <button type="button" className="pkfootbtn" onClick={() => goDirectory("技能")}>
+                        <span className="pkfoot-arrow">→</span><span>查看技能市场</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+                {picker === "connectors" && (
+                  <>
+                    {search("搜索连接器")}
+                    {!connectorPlugins.length ? (
+                      <div className="pklist">
+                        <EmptyState compact>请先从连接器市场安装连接器。</EmptyState>
+                      </div>
+                    ) : (
+                      <div className="pklist">
+                        {connectorPlugins
+                          .filter((item) => matched(item.displayName, item.description, item.category, item.unavailableReason ?? ""))
+                          .map((item) => {
+                            const connected = item.status === "已连接";
+                            const disabled = Boolean(item.unavailableReason) || !item.enabled || !connected;
+                            const status = item.unavailableReason ? "不可用" : !item.enabled ? "已停用" : !connected ? "未连接" : "已连接";
+                            return (
+                              <button
+                                type="button"
+                                disabled={disabled}
+                                className={"pkrow" + (connectorSelections.includes(item.slug) ? " on" : "") + (disabled ? " disabled" : "")}
+                                key={item.slug}
+                                aria-pressed={connectorSelections.includes(item.slug)}
+                                onClick={() => {
+                                  if (disabled) return;
+                                  toggleConnectorPlugin(item.slug);
+                                  closePicker("editor");
+                                }}
+                              >
+                                <span className="pk-square"
+                                  style={{ background: pickerTint(item.displayName), color: pickerInk(item.displayName) }}>
+                                  <MaskIcon icon="composer/picker-connector" className="pkico-svg" />
+                                </span>
+                                <span className="pkcol">
+                                  <span className="pkname">{item.displayName}</span>
+                                </span>
+                                <span className="pkstate">{status}</span>
+                                {connectorSelections.includes(item.slug) && <span className="pktick" aria-hidden="true">✓</span>}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
+                    <div className="pkfoot">
+                      <button type="button" className="pkfootbtn" onClick={() => goDirectory("连接器")}>
+                        <span className="pkfoot-arrow">→</span><span>查看连接器市场</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      );
+    }
 
     return (
       <>
-        <div className="picker-backdrop" onClick={() => setPicker(null)} />
+        <div className="picker-backdrop" onClick={() => closePicker("trigger")} />
         <div
           className="pickwrap"
           style={pickerStyle}
@@ -3562,7 +4201,7 @@ function App({ account }: { account: ConnectorAccount }) {
                     onClick={() => void pickAttachments()}
                   >
                     <span className="picker-symbol">
-                      <PickerIcon name="upload" />
+                      <MaskIcon icon="composer/picker-local-file" className="pkico-svg" />
                     </span>
                     <span className="pkcol">
                       <span className="pkname">本地文件</span>
@@ -3573,7 +4212,7 @@ function App({ account }: { account: ConnectorAccount }) {
                     className="pkrow"
                     onClick={() => { setPicker(null); openLibraryPicker((files) => appendMaterialFiles(files)); }}
                   >
-                    <span className="picker-symbol"><LibraryGlyph className="pkico-svg" /></span>
+                    <span className="picker-symbol"><MaskIcon icon="nav/nav-library" className="pkico-svg" /></span>
                     <span className="pkcol">
                       <span className="pkname">资料库</span>
                     </span>
@@ -3583,7 +4222,7 @@ function App({ account }: { account: ConnectorAccount }) {
                       setPicker(null);
                       void taskReferenceDraft.open();
                     }}>
-                      <span className="picker-symbol"><PickerIcon name="file" /></span>
+                      <span className="picker-symbol"><MaskIcon icon="composer/picker-history" className="pkico-svg" /></span>
                       <span className="pkcol"><span className="pkname">历史任务或产物</span></span>
                     </button>}
                 </div>
@@ -3610,7 +4249,7 @@ function App({ account }: { account: ConnectorAccount }) {
                               color: pickerInk(expert.name),
                             }}
                           >
-                            {expert.name.slice(0, 1)}
+                            <MaskIcon icon="composer/picker-expert" className="pkico-svg" />
                           </span>
                           <span className="pkname">{expert.name}</span>
                           {effectiveExpertId === expert.id && (
@@ -3633,7 +4272,7 @@ function App({ account }: { account: ConnectorAccount }) {
                       onClick={() => goDirectory("专家")}
                     >
                       <span className="pkfoot-arrow">→</span>
-                      <span>聘请更多专家</span>
+                      <span>查看专家市场</span>
                     </button>
                   </div>
                 </>
@@ -3660,11 +4299,10 @@ function App({ account }: { account: ConnectorAccount }) {
                               color: pickerInk(skill.name),
                             }}
                           >
-                            <PickerIcon name="spark" />
+                            <MaskIcon icon="composer/picker-skill" className="pkico-svg" />
                           </span>
                           <span className="pkcol">
                             <span className="pkname">{skill.name}</span>
-                            <small>{skill.description}</small>
                           </span>
                           {skillsList.includes(skill.id) && (
                             <span className="pktick" aria-hidden="true">
@@ -3686,7 +4324,7 @@ function App({ account }: { account: ConnectorAccount }) {
                       onClick={() => goDirectory("技能")}
                     >
                       <span className="pkfoot-arrow">→</span>
-                      <span>管理技能</span>
+                      <span>查看技能市场</span>
                     </button>
                   </div>
                 </>
@@ -3694,16 +4332,16 @@ function App({ account }: { account: ConnectorAccount }) {
               {picker === "connectors" && (
                 <>
                   {search("搜索连接器")}
-                  {!connectorPlugins.length && (
+                  {!connectorPlugins.some(item => !item.unavailableReason) && (
                     <div className="pklist">
                       <EmptyState compact>请先从连接器市场安装连接器。</EmptyState>
                     </div>
                   )}
-                  {connectorPlugins.length > 0 && (
+                  {connectorPlugins.some(item => !item.unavailableReason) && (
                     <div className="pklist">
                       {connectorPlugins
                         .filter((item) =>
-                          matched(item.displayName, item.description, item.category),
+                          !item.unavailableReason && matched(item.displayName, item.description, item.category),
                         )
                         .map((item) => {
                           const connected = item.status === "已连接";
@@ -3728,13 +4366,10 @@ function App({ account }: { account: ConnectorAccount }) {
                                   color: pickerInk(item.displayName),
                                 }}
                               >
-                                {item.displayName.slice(0, 1)}
+                                <MaskIcon icon="composer/picker-connector" className="pkico-svg" />
                               </span>
                               <span className="pkcol">
                                 <span className="pkname">{item.displayName}</span>
-                                <small>
-                                  {item.enabled ? item.status : "已停用"} · v{item.version}
-                                </small>
                               </span>
                               {!connected && <span>未连接</span>}
                               {connectorSelections.includes(item.slug) && (
@@ -3754,7 +4389,7 @@ function App({ account }: { account: ConnectorAccount }) {
                       onClick={() => goDirectory("连接器")}
                     >
                       <span className="pkfoot-arrow">→</span>
-                      <span>管理连接器</span>
+                      <span>查看连接器市场</span>
                     </button>
                   </div>
                 </>
@@ -3765,8 +4400,9 @@ function App({ account }: { account: ConnectorAccount }) {
       </>
     );
   }
-  function taskComposer(inSession = false, creation?: { creating: boolean; locked: boolean }) {
+  function taskComposer(inSession = false, creation?: { creating: boolean; locked: boolean; sessionLayout?: boolean }) {
     const bound = inSession && view === "session" && Boolean(sessionObj);
+    const entry = !inSession ? entryScope : undefined;
     const approvalPreferences = bound ? sessionApprovals : draftApprovals;
     const pendingHere = pendingTurn && (pendingTurn.session === session || !bound && !pendingTurn.session);
     const composerMode = inSession ? pendingHere && pendingTurn ? pendingTurn.mode : sessionMode : mode;
@@ -3780,24 +4416,46 @@ function App({ account }: { account: ConnectorAccount }) {
     const existingTeam = bound && sessionObj?.execution === "team";
     const materialObj = workspaceObj?.kind === "files" ? workspaceObj : undefined;
     const ownershipOptions: OwnershipOption[] = [
-      ...conversationGroups.map(group => ({ kind: "group" as const, id: group.id, name: group.name, icon: group.icon, color: group.color })),
+      ...conversationGroups.map(group => ({
+        kind: "group" as const, id: group.id, name: group.name, icon: group.icon, color: group.color,
+        expanded: groupsTree.expandedGroupIds.includes(group.id),
+      })),
       ...(data.projects ?? [])
         .filter(project => project.status === "active")
-        .map(project => ({ kind: "project" as const, id: project.id, name: project.name, path: project.root, icon: project.icon, color: project.color })),
+        .map(project => ({
+          kind: "project" as const, id: project.id, name: project.name, path: project.root, icon: project.icon, color: project.color,
+          expanded: workspaceTree.expandedWorkspaceIds.includes(project.id),
+        })),
     ];
-    const ownershipBar = !inSession ? (
-      <OwnershipBar
-        options={ownershipOptions}
-        value={ownership}
-        disabled={pending || createPending || intentPending}
-        picking={ownershipPicking}
-        onSelect={chooseOwnership}
-        onCreateGroup={() => setWorkspaceDialog({ kind: "editor", select: true })}
-        onPickFolder={() => void pickFolderGroup()}
-      />
-    ) : undefined;
+    const readonlyProject = sessionObj?.projectId ? sessionProject : undefined;
+    const readonlyGroup = !readonlyProject && sessionObj?.groupId
+      ? allGroups.find(group => group.id === sessionObj.groupId)
+      : undefined;
+    const readonlyOwnership = readonlyProject
+      ? <ReadonlyOwnership kind="project" name={readonlyProject.name} path={readonlyProject.root}
+          expanded={workspaceTree.expandedWorkspaceIds.includes(readonlyProject.id)} />
+      : readonlyGroup
+        ? <ReadonlyOwnership kind="group" name={readonlyGroup.name}
+            expanded={groupsTree.expandedGroupIds.includes(readonlyGroup.id)} />
+        : undefined;
+    const ownershipBar = !inSession
+      ? entry === "new-chat" ? undefined : (
+        <OwnershipBar
+          options={ownershipOptions}
+          value={ownership}
+          disabled={pending || createPending || intentPending}
+          picking={ownershipPicking}
+          onSelect={chooseOwnership}
+          onCreateGroup={() => setWorkspaceDialog({ kind: "editor", select: true })}
+          onPickFolder={() => void pickFolderGroup()}
+        />
+      )
+      : creation?.sessionLayout ? readonlyOwnership : undefined;
+    const visibleMaterialFiles = entry
+      ? materialFiles.filter((file) => !isInlineMaterial(file, entry))
+      : materialFiles;
     const hasSelection = Boolean(
-      materialObj || materialFiles.length || plazaRefs.length || taskReferenceDraft.selected,
+      materialObj || visibleMaterialFiles.length || plazaRefs.length || taskReferenceDraft.selected,
     );
     const referenceTag = taskReferenceDraft.selected ? (() => {
       const reference = taskReferenceDraft.selected;
@@ -3838,7 +4496,7 @@ function App({ account }: { account: ConnectorAccount }) {
             </button>
           </span>
         ))}
-        {materialFiles.map((file) => (
+        {visibleMaterialFiles.map((file) => (
           <span className="selection-tag" key={file.id}>
             <EntryIcon name="file" />
             {mediaFormat(file.name) ?
@@ -3848,11 +4506,7 @@ function App({ account }: { account: ConnectorAccount }) {
             <button
               type="button"
               aria-label={"移除文件 " + file.name}
-              onClick={() =>
-                setMaterialFiles((list) =>
-                  list.filter((item) => item.id !== file.id),
-                )
-              }
+              onClick={() => removeMaterialFile(file.id)}
             >
               ×
             </button>
@@ -3878,19 +4532,51 @@ function App({ account }: { account: ConnectorAccount }) {
         ?? caps?.skills?.find((item) => item.id === id);
       return skill ? [skill] : [];
     });
+    const inlineSkillSurface = Boolean(entry) || Boolean(inSession && creation?.sessionLayout);
+    const inlineChips: InlineChip[] = [
+      ...(inlineSkillSurface ? selectedSkills.map((skill) => ({
+        key: "skill:" + skill.id,
+        label: skill.name,
+        kind: "skill" as const,
+        icon: "composer/picker-skill",
+        tint: pickerTint(skill.name),
+        ink: pickerInk(skill.name),
+        onRemove: () => toggleSkill(skill.id),
+      })) : []),
+      ...(entry ? [
+        ...materialFiles.filter((file) => isInlineMaterial(file, entry)).map((file) => ({
+          key: "material:" + file.id,
+          label: file.name,
+          kind: "file" as const,
+          onRemove: () => removeMaterialFile(file.id),
+        })),
+        ...draftAttachments.filter((item) => isInlineAttachment(item, entry)).map((item) => ({
+          key: "attachment:" + item.key,
+          label: item.name,
+          kind: "file" as const,
+          onRemove: () => removeDraftAttachment(item.key),
+        })),
+      ] : []),
+    ];
+    const showSkillPills = !inlineSkillSurface;
     const hasMetaChips = Boolean(
-      effectiveExpert || connectorSelections.length || selectedSkills.length,
+      effectiveExpert || connectorSelections.length || (showSkillPills && selectedSkills.length),
     );
     const metaChips = (
       <>
         {effectiveExpert && (
           <span className="connector-pill" data-kind="expert" title={effectiveExpert.name}>
             <span className="connector-pill-kind" aria-hidden="true">
-              <PickerIcon name="profile" /><em>专家</em>
+              <span className="connector-pill-icon" data-kind="expert"
+                style={{ background: pickerTint(effectiveExpert.name), color: pickerInk(effectiveExpert.name) }}>
+                <MaskIcon icon="composer/picker-expert" className="pkico-svg" />
+              </span>
+              <em>专家</em>
             </span>
             <button
               type="button"
               className="connector-pill-label"
+              title={effectiveExpert.name}
               onClick={(event) => void openPicker("experts", event.currentTarget)}
             >
               {effectiveExpert.name}
@@ -3908,13 +4594,18 @@ function App({ account }: { account: ConnectorAccount }) {
           const plugin = connectorPlugins.find((item) => item.slug === slug);
           const name = plugin?.displayName ?? slug;
           return (
-            <span className="connector-pill" data-kind="connector" key={slug}>
+            <span className="connector-pill" data-kind="connector" key={slug} title={name}>
               <span className="connector-pill-kind" aria-hidden="true">
-                <PickerIcon name="db" /><em>连接器</em>
+                <span className="connector-pill-icon" data-kind="connector"
+                  style={{ background: pickerTint(name), color: pickerInk(name) }}>
+                  <MaskIcon icon="composer/picker-connector" className="pkico-svg" />
+                </span>
+                <em>连接器</em>
               </span>
               <button
                 type="button"
                 className="connector-pill-label"
+                title={name}
                 onClick={(event) => void openPicker("connectors", event.currentTarget)}
               >
                 {name}
@@ -3929,7 +4620,7 @@ function App({ account }: { account: ConnectorAccount }) {
             </span>
           );
         })}
-        {selectedSkills.map((skill) => (
+        {showSkillPills && selectedSkills.map((skill) => (
           <span className="connector-pill" data-kind="skill" key={"skill:" + skill.id} title={skill.name}>
             <span className="connector-pill-kind" aria-hidden="true">
               <PickerIcon name="spark" /><em>技能</em>
@@ -3953,96 +4644,140 @@ function App({ account }: { account: ConnectorAccount }) {
       </>
     );
     const hint = intentPending
-      ? "正在判断这条消息的去向…"
+      ? "正在理解你的需求…"
       : currentRun?.status === "queued"
       ? "排队中，可以先写下一条"
       : currentRun ? "可以先写下一条，本轮结束后发送"
       : composerMode === "do" && requiresLocalFiles && !hasFileAccess && !inSession
         ? "可输入本地资料路径，或通过＋添加资料"
         : "";
+    const unifiedSurface = Boolean(entry) || Boolean(creation?.sessionLayout);
     const plus = (
       <button
         type="button"
-        className="plusbtn"
+        className={"plusbtn" + (picker ? " on" : "")}
         aria-label="添加文件、专家、技能或连接器"
-        title="添加文件、专家、技能或连接器"
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(picker)}
+        title={picker ? "关闭添加内容" : "添加文件、专家、技能或连接器"}
         disabled={pending || Boolean(currentRun) || Boolean(creation?.creating)}
-        onClick={(event) => openPickerRoot(event.currentTarget)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          if (picker) {
+            closePicker("trigger");
+            return;
+          }
+          openPickerRoot(event.currentTarget);
+        }}
       >
-        <EntryIcon name="plus" />
+        {picker ? <span className="plus-close" aria-hidden="true">×</span>
+          : unifiedSurface ? <MaskIcon icon="composer/composer-add" className="entry-icon" />
+          : <EntryIcon name="plus" />}
       </button>
     );
     const label = composerMode === "ask" ? "提问" : "开始工作";
     const stopLabel = currentRun?.status === "queued" ? "取消排队" : "停止任务";
+    const pendingCancelable = !currentRun && intentPending;
     const submit = () => void (inSession ? followUp() : send());
+    const composerText = inSession ? pendingHere ? "" : followPrompt : prompt;
+    const hasComposerText = Boolean(composerText.trim());
+    const sendIcon = hasComposerText ? "composer/composer-send" : "composer/composer-submit";
     const submitButton = (
       <button
         type="button"
-        className="send"
-        disabled={currentRun ? currentRun.status === "cancelling" : pending || createPending || intentPending || Boolean(creation?.locked)}
-        onClick={() => currentRun ? void act(() => api.cancel(currentRun.id)) : submit()}
-        aria-label={currentRun ? stopLabel : label}
-        title={currentRun ? stopLabel : hint || label + "（Enter 发送，Alt + Enter 换行）"}
+        className={"send" + (unifiedSurface && !hasComposerText && !currentRun && !pendingCancelable ? " empty" : "")}
+        disabled={currentRun ? currentRun.status === "cancelling" : pendingCancelable ? false : pending || createPending || intentPending || Boolean(creation?.locked)}
+        onClick={() => currentRun ? void act(() => api.cancel(currentRun.id)) : pendingCancelable ? cancelPendingSubmission() : submit()}
+        aria-label={currentRun ? stopLabel : pendingCancelable ? "停止任务" : label}
+        title={currentRun ? stopLabel : pendingCancelable ? "停止任务" : hint || label + "（Enter 发送，Alt + Enter 换行）"}
       >
-        {currentRun ? <span className="task-stop-icon" aria-hidden="true" /> : <EntryIcon name="arrow" />}
+        {currentRun || pendingCancelable ? <span className="task-stop-icon" aria-hidden="true" /> : unifiedSurface
+          ? <MaskIcon icon={sendIcon} className="send-icon entry-icon" />
+          : <EntryIcon name="arrow" />}
       </button>
     );
     const attachmentEnabled =
       !creation?.creating &&
       (!inSession ||
         Boolean(sessionObj && !sessionObj.trial && !sessionObj.scheduled && sessionObj.agentId !== "expert-builder"));
-    const attachmentCards = draftAttachments.length ? (
+    const visibleAttachments = entry
+      ? draftAttachments.filter((item) => !isInlineAttachment(item, entry))
+      : draftAttachments;
+    const attachmentCards = visibleAttachments.length ? (
       <AttachmentCards
-        items={draftAttachments}
+        items={visibleAttachments}
         showSize={false}
         onRemove={removeDraftAttachment}
         onPreview={(item) => { if (item.id) setMediaPreview({ attachmentId: item.id }); }}
         loadThumb={api.taskMediaSource}
       />
     ) : undefined;
+    const approvalControl = (composerMode === "do" || readOnlyApproval) && (inSession ? sessionSupportsLocalApproval : !newTeamExecution) &&
+      <TaskApprovalControl
+        key={bound ? session : "new"}
+        value={readOnlyApproval ? approvalPreferences.localRead : approvalPreferences.task}
+        readOnly={readOnlyApproval}
+        disabled={pending || createPending || intentPending || fullAccessPending || Boolean(currentRun)}
+        hint={creation?.creating ? "所选档位用于后续的普通任务。创建草稿使用专用流程。"
+          : currentRun?.approvalMode && currentRun.approvalMode !== approvalPreferences.task
+            ? `正在运行的任务使用「${approvalModeLabels[currentRun.approvalMode]}」，所选档位用于后续任务。`
+            : readOnlyApproval ? "此档位用于聊天中点名的本地资料读取" : undefined}
+        onOpen={() => { setPicker(null); taskReferenceDraft.close(); }}
+        onChange={value => void chooseApprovalMode(value, bound ? session : undefined, readOnlyApproval)}
+      />;
+    const controlsNode = hasMetaChips || canSelectTeamExecution || existingTeam ? <>
+      {metaChips}
+      {canSelectTeamExecution && <button className="connector-pill-label" type="button"
+        aria-pressed={teamExecution} disabled={pending || createPending}
+        onClick={() => setTeamExecution(value => !value)}>
+        {teamExecution ? "✓ 团队执行" : "团队执行"}
+      </button>}
+      {existingTeam && <span className="connector-pill">本地 Team</span>}
+    </> : undefined;
+    const newChatSurface = entry === "new-chat" ||
+      Boolean(inSession && composerMode === "ask" && creation?.sessionLayout);
+    const forceChatExpanded = newChatSurface
+      ? Boolean(inlineChips.length || (attachmentEnabled && attachmentCards) || hasSelection || approvalControl || controlsNode)
+      : undefined;
+    const sessionInlinePlacements = sessionPlacements.current[session] ?? {};
+    const inlineSurface = inlineSkillSurface;
+    const activeEditor = entry ? entryEditor : inlineSurface ? sessionEditor : undefined;
+    const activePlacements = entry ? entryPlacements.current : inlineSurface ? sessionInlinePlacements : undefined;
     return <TaskComposer
       mode={composerMode}
-      value={inSession ? pendingHere ? "" : followPrompt : prompt}
+      sessionLayout={Boolean(creation?.sessionLayout)}
+      entryMode={entry}
+      forceExpanded={forceChatExpanded}
+      editorRef={activeEditor}
+      inlineChips={inlineSurface ? inlineChips : undefined}
+      inlinePlacements={inlineSurface ? activePlacements : undefined}
+      onInlinePlacementsChange={inlineSurface ? (placements) => {
+        if (entry) entryPlacements.current = placements;
+        else sessionPlacements.current[session] = placements;
+      } : undefined}
+      value={composerText}
       version={composerVersion}
       placeholder={waitingTrial ? "请在试运行的卡片里回复或确认操作" : inSession && creation?.creating
         ? "继续补充要求…"
         : !inSession && entryIntent
           ? `描述你想创建的${entryIntent}；也可以直接问别的`
-          : composerMode === "ask" ? "问问 Steplume：校本口径、材料要点" : "说清要交什么：给谁看、做什么用、有什么要求"}
+          : composerMode === "ask"
+            ? (entry === "new-chat" ? "问个问题，或聊聊你的想法" : "问问 Steplume：校本口径、材料要点")
+            : "说清要交什么：给谁看、做什么用、有什么要求"}
       label={inSession ? "继续任务" : undefined}
       inputRef={inSession ? sessionInput : undefined}
       disabled={pending || createPending || intentPending || Boolean(creation?.locked) || Boolean(waitingTrial)}
       onChange={inSession ? setFollowPrompt : setPrompt}
       onSubmit={submit}
       add={plus}
-      approval={(composerMode === "do" || readOnlyApproval) && (inSession ? sessionSupportsLocalApproval : !newTeamExecution) &&
-        <TaskApprovalControl
-          key={bound ? session : "new"}
-          value={readOnlyApproval ? approvalPreferences.localRead : approvalPreferences.task}
-          readOnly={readOnlyApproval}
-          disabled={pending || createPending || intentPending || fullAccessPending || Boolean(currentRun)}
-          hint={creation?.creating ? "所选档位用于后续的普通任务。创建草稿使用专用流程。"
-            : currentRun?.approvalMode && currentRun.approvalMode !== approvalPreferences.task
-              ? `正在运行的任务使用「${approvalModeLabels[currentRun.approvalMode]}」，所选档位用于后续任务。`
-              : readOnlyApproval ? "此档位用于聊天中点名的本地资料读取" : undefined}
-          onOpen={() => { setPicker(null); taskReferenceDraft.close(); }}
-          onChange={value => void chooseApprovalMode(value, bound ? session : undefined, readOnlyApproval)}
-        />}
+      approval={approvalControl}
       send={submitButton}
       ownership={ownershipBar}
-      controls={hasMetaChips || canSelectTeamExecution || existingTeam ? <>
-        {metaChips}
-        {canSelectTeamExecution && <button className="connector-pill-label" type="button"
-          aria-pressed={teamExecution} disabled={pending || createPending}
-          onClick={() => setTeamExecution(value => !value)}>
-          {teamExecution ? "✓ 团队执行" : "团队执行"}
-        </button>}
-        {existingTeam && <span className="connector-pill">本地 Team</span>}
-      </> : undefined}
+      controls={controlsNode}
       selection={hasSelection ? selectionTags : undefined}
       attachments={attachmentEnabled ? attachmentCards : undefined}
-      onPasteFiles={attachmentEnabled ? (files) => void addAttachmentFiles(files) : undefined}
-      onPasteClipboard={attachmentEnabled ? () => void pasteClipboardAttachments() : undefined}
+      onPasteFiles={attachmentEnabled ? (files) => { rememberEntryInsertion(); void addAttachmentFiles(files); } : undefined}
+      onPasteClipboard={attachmentEnabled ? () => { rememberEntryInsertion(); void pasteClipboardAttachments(); } : undefined}
       dictation={{ draft: inSession && session ? "session:" + session : "new:" + composerMode + ":" + composerEpoch }}
       references={<TaskReferenceControl draft={taskReferenceDraft} disabled={pending || createPending || Boolean(currentRun)}
         openArtifact={id => void act(() => api.projects.artifact(id, "open"))} />}
@@ -4050,8 +4785,6 @@ function App({ account }: { account: ConnectorAccount }) {
   }
 
   function home() {
-    const taskCardCount = 3;
-    const directExperts = hiredExperts.slice(0, taskCardCount);
     const expertSamples =
       (effectiveExpert?.samples?.length ? effectiveExpert.samples : hiredExperts[0]?.samples) ?? [];
     const creationSamples = entryIntent === "专家"
@@ -4060,20 +4793,106 @@ function App({ account }: { account: ConnectorAccount }) {
         ? ["把这套审核规则保存成技能", "把这段处理流程做成可安装技能", "把常见问答整理成技能"]
         : [];
     const samples = creationSamples.length ? creationSamples : expertSamples.length ? expertSamples : defaultAskSamples;
+    const isDefaultSamples = !creationSamples.length && !expertSamples.length;
+    const isNewChat = entryScope === "new-chat";
     const sampleIcons = ["search", "file", "chat"] as const;
     const recentAsks = normalSessions.filter((item) => recentRuns(item)?.mode === "ask").slice(0, 3);
     const hint = mode === "do" && requiresLocalFiles && !hasFileAccess ? "可输入本地资料路径，或通过＋添加资料" : "";
+    const taskExamples = ["整理一份本周教研活动计划", "根据课程标准生成教学设计", "检查培养方案的学时安排"];
+    const taskCategories = [
+      { label: "备课设计", prompt: "帮我根据课程标准生成一份教学设计" },
+      { label: "分析数据", prompt: "帮我分析这份学生成绩数据并生成统计报告" },
+      { label: "课程建设", prompt: "帮我编写一份课程建设方案" },
+      { label: "教研协作", prompt: "帮我整理一份本周教研活动计划" },
+      { label: "文档创作", prompt: "帮我写一份学校信息化建设方案" },
+    ];
+    const fillPrompt = (value: string) => {
+      entryPlacements.current = {};
+      setPrompt(value);
+      setComposerVersion((current) => current + 1);
+    };
+    const toggleRecentAsks = (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (recentAsksAnchor) {
+        setRecentAsksAnchor(null);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const width = Math.min(320, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+      const below = window.innerHeight - rect.bottom - 12;
+      const estimated = 48 + recentAsks.length * 40;
+      if (below < estimated && rect.top - 12 > below) {
+        setRecentAsksAnchor({ left, width, bottom: Math.max(12, window.innerHeight - rect.top + 8) });
+      } else setRecentAsksAnchor({ left, width, top: rect.bottom + 8 });
+    };
+    const recentAsksPortal = recentAsksAnchor && recentAsks.length
+      ? createPortal(
+          <div className="recent-asks-layer">
+            <div className="recent-asks-dismiss" onClick={() => setRecentAsksAnchor(null)} />
+            <section className="recent-asks-pop" role="dialog" aria-label="最近问过"
+              style={{
+                left: recentAsksAnchor.left,
+                width: recentAsksAnchor.width,
+                ...(recentAsksAnchor.top !== undefined ? { top: recentAsksAnchor.top } : { bottom: recentAsksAnchor.bottom }),
+              }}>
+              <div className="recent-asks-head">最近问过</div>
+              {recentAsks.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className="recentrow"
+                  onClick={() => {
+                    setRecentAsksAnchor(null);
+                    selectSession(item);
+                  }}
+                >
+                  <span>{item.title || "未命名会话"}</span>
+                  <small>{data.runs.filter((run) => run.session === item.id).length} 条对话</small>
+                </button>
+              ))}
+            </section>
+          </div>,
+          document.body,
+        )
+      : null;
 
     return (
       <section
         className={"entry " + (mode === "ask" ? "ask-entry" : "do-entry") + (inPageDraft && draftPanelOpen ? " with-draft-panel" : "")}
+        data-entry={entryScope}
       >
         <div className="entry-core" ref={entryCore}>
-          <h1 className="entry-q">
-            {entryIntent
-              ? `创建${entryIntent}：先说说你的需求`
-              : mode === "ask" ? "有什么想先问清的？" : "这次要一起做什么？"}
-          </h1>
+          {isNewChat ? (
+            <div className="ask-hero">
+              <span className="ask-hero-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                  strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 11.8c0 3.52-3.58 6.38-8 6.38-1.02 0-2-.15-2.9-.43L4 20l1.28-3.2A5.92 5.92 0 0 1 4 11.8c0-3.52 3.58-6.38 8-6.38s8 2.86 8 6.38Z" />
+                  <path d="M8.5 11.8h.01M12 11.8h.01M15.5 11.8h.01" />
+                </svg>
+              </span>
+              <h1 className="entry-q">今天想聊什么？</h1>
+              <p className="ask-hero-sub">问个问题、解读资料，或一起理清思路。</p>
+            </div>
+          ) : mode === "do" && !entryIntent ? (
+            <div className="task-hero">
+              <div className="task-hero-copy">
+                <h1 className="entry-q">今天想完成什么？</h1>
+                <div className="task-categories">
+                  {taskCategories.map(item => (
+                    <button type="button" key={item.label} className="task-category"
+                      onClick={() => fillPrompt(item.prompt)}>{item.label}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <h1 className="entry-q">
+              {entryIntent
+                ? `创建${entryIntent}：先说说你的需求`
+                : mode === "ask" ? "今天想聊什么？" : "这次要一起做什么？"}
+            </h1>
+          )}
           {inPageDraft && (
             <div className="draft-bar">
               <span>{isSkillDraft(inPageDraft.draft.id) ? "技能草稿" : "专家草稿"} · {inPageDraft.draft.name || "未命名"}</span>
@@ -4090,10 +4909,68 @@ function App({ account }: { account: ConnectorAccount }) {
               </button>
             </div>
           ))}
-          {taskComposer()}
+          {mode === "do" && !entryIntent ? (
+            <>
+              <div className="task-composer-stage">
+                <img className="task-hero-art" src="./task-hero.png" alt="" draggable={false} />
+                {taskComposer()}
+              </div>
+              <div className="task-examples">
+                <div className="entry-label">从一个例子开始</div>
+                {taskExamples.map(sample => (
+                  <button type="button" key={sample} className="task-example" title={sample}
+                    onClick={() => fillPrompt(sample)}>{sample}</button>
+                ))}
+              </div>
+            </>
+          ) : (
+            taskComposer()
+          )}
           {error && <InlineMessage tone="error" className="entry-error">{error}</InlineMessage>}
           {hint && <HelpText>{hint}</HelpText>}
-          {mode === "ask" ? (
+          {isNewChat ? (
+            <div className="ask-samples">
+              <div className="ask-sample-head">
+                <div className="entry-label">试试这样问</div>
+                {recentAsks.length > 0 && (
+                  <button type="button" className="recent-asks-trigger"
+                    aria-haspopup="dialog" aria-expanded={Boolean(recentAsksAnchor)}
+                    aria-label="最近问过" onClick={toggleRecentAsks}>
+                    最近问过<span className="recent-asks-count">{recentAsks.length}</span>
+                  </button>
+                )}
+              </div>
+              {samples.length > 0 && (
+                <div className="ask-cards" role="list" aria-label="试试这样问">
+                  {samples.slice(0, 3).map((sample, index) => {
+                    const title = isDefaultSamples
+                      ? defaultAskCardTitles[index] ?? `示例 ${index + 1}`
+                      : `示例 ${index + 1}`;
+                    return (
+                      <button
+                        type="button"
+                        role="listitem"
+                        key={title + ":" + sample}
+                        className="ask-card"
+                        title={sample}
+                        onClick={() => fillPrompt(sample)}
+                      >
+                        <span className="ask-card-copy">
+                          <b>{title}</b>
+                          <small>{sample}</small>
+                        </span>
+                        <span className="ask-card-star" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2.8c.7 4.7 3.7 7.7 8.4 8.4-4.7.7-7.7 3.7-8.4 8.4-.7-4.7-3.7-7.7-8.4-8.4 4.7-.7 7.7-3.7 8.4-8.4Z" />
+                          </svg>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : mode === "ask" ? (
             <>
               {samples.length > 0 && (
                 <div className="entry-list">
@@ -4103,10 +4980,7 @@ function App({ account }: { account: ConnectorAccount }) {
                       type="button"
                       key={sample}
                       className="askline"
-                      onClick={() => {
-                        setPrompt(sample);
-                        setComposerVersion((value) => value + 1);
-                      }}
+                      onClick={() => fillPrompt(sample)}
                     >
                       <span className="askline-ic">
                         <EntryIcon name={sampleIcons[index] ?? "chat"} />
@@ -4135,65 +5009,27 @@ function App({ account }: { account: ConnectorAccount }) {
                 </div>
               )}
             </>
-          ) : (
-            <div className="taskgrid">
-              {directExperts.map((expert) => (
-                <button
-                  type="button"
-                  key={expert.id}
-                  className="taskcard"
-                  onClick={() => {
-                    selectExpert(expert.id);
-                    const sample = expert.samples?.[0];
-                    if (sample) {
-                      setPrompt(sample);
-                      setComposerVersion((value) => value + 1);
-                    }
-                  }}
-                >
-                  <span className="tasktop">
-                    <span className="taskic">
-                      <EntryIcon name="file" />
-                    </span>
-                    <em className="tryhint">试一试</em>
-                  </span>
-                  <b>{expert.name}</b>
-                  <small>{expert.description || expert.domain}</small>
-                </button>
-              ))}
-              {Array.from({ length: taskCardCount - directExperts.length }, (_, index) => (
-                <div className="taskcard taskcard-placeholder" key={index} aria-hidden="true">
-                  <span className="tasktop">
-                    <span className="taskic">
-                      <EntryIcon name="file" />
-                    </span>
-                    <span className="tryhint" />
-                  </span>
-                  <span className="task-placeholder-line" />
-                  <span className="task-placeholder-line" />
-                  <span className="task-placeholder-line" />
-                </div>
-              ))}
-            </div>
-          )}
+          ) : null}
         </div>
         {inPageDraft && draftPanelOpen && inPageDraftPanel()}
-        {pickerContent()}
+        {pickerContent(entryScope ?? "legacy")}
+        {recentAsksPortal}
       </section>
     );
   }
   function settingsView() {
     const tabs = [
-      ["general", "通用", ["通用", "开机自启", "启动", "存储", "任务文件", "保存位置", "应用存储", "缓存", "清理", "数据目录", "文件夹"]],
-      ["connection", "连接", ["连接", "模型", "服务商", "模型名称", "API Key", "密钥", "连接器"]],
-      ["memory", "记忆", ["记忆", "长期记忆", "偏好"]],
-      ["security", "安全中心", ["安全中心", "AI 安全防护", "模型安全复核", "任务访问控制", "完全访问",
+      ["profile", "个人主页", "personal", ["个人主页", "个人信息", "我的画像", "头像", "昵称", "资料"]],
+      ["general", "通用", "desktop", ["通用", "开机自启", "启动", "存储", "任务文件", "保存位置", "应用存储", "缓存", "清理", "数据目录", "文件夹"]],
+      ["connection", "连接", "ai", ["连接", "模型", "服务商", "模型名称", "API Key", "密钥", "连接器"]],
+      ["memory", "记忆", "ai", ["记忆", "长期记忆", "偏好"]],
+      ["usage", "模型与用量", "ai", ["模型与用量", "用量", "Token", "token", "消费", "花费", "费用", "计费", "单价", "统计"]],
+      ["security", "安全中心", "ai", ["安全中心", "AI 安全防护", "模型安全复核", "任务访问控制", "完全访问",
         "执行前风险审查", "工具内容注入防护", "敏感信息外发保护", "禁止工具", "禁止站点", "命令规则", "网址路径规则",
         "文件安全", "受保护目录", "安全规则", "文件保护", "覆盖", "备份", "恢复", "批量删除", "审计"]],
-      ["archived", "已归档", ["已归档", "归档", "恢复", "已删除的分组", "历史分组"]],
-      ["usage", "用量", ["用量", "Token", "token", "消费", "花费", "费用", "计费", "单价", "统计"]],
-      ["about", "关于", ["关于", "版本", "更新", "软件"]],
+      ["archived", "已归档", "ai", ["已归档", "归档", "恢复", "已删除的分组", "历史分组"]],
     ] as const;
+    const groups = [["personal", "个人"], ["desktop", "桌面"], ["ai", "AI与数据"]] as const;
     const archiveTime = (at?: number) => {
       if (!at) return "";
       const date = new Date(at);
@@ -4219,16 +5055,28 @@ function App({ account }: { account: ConnectorAccount }) {
     ];
     const keyword = settingsQuery.trim().toLowerCase();
     const visibleTabs = keyword
-      ? tabs.filter(([, label, terms]) => (label + " " + terms.join(" ")).toLowerCase().includes(keyword))
+      ? tabs.filter(([, label, , terms]) => (label + " " + terms.join(" ")).toLowerCase().includes(keyword))
       : tabs;
+    const visibleGroups = groups
+      .map(([id, label]) => [label, visibleTabs.filter((tab) => tab[2] === id)] as const)
+      .filter(([, items]) => items.length > 0);
+    const activeLabel = settingsTab === "memory"
+      ? "长期记忆"
+      : tabs.find(([id]) => id === settingsTab)?.[1] ?? "";
+    const deletingMemoryItem = memory?.items.find((item) => item.id === deletingMemory);
     return (
-      <section className="settings-page" style={{ "--settings-menu-width": settingsMenuWidth + "px" } as React.CSSProperties}>
+      <div className="settings-layer">
+      <section className="settings-page" aria-label="设置">
         <nav className="settings-menu" aria-label="设置分类">
           <button type="button" className="settings-back" onClick={closeSettings}>
-            <span aria-hidden="true">←</span>返回应用
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+            <span>返回应用</span>
           </button>
           <label className="lib-search settings-search">
-            <span aria-hidden="true">⌕</span>
+            <MaskIcon icon="composer/picker-search" />
             <input
               type="text"
               value={settingsQuery}
@@ -4241,38 +5089,40 @@ function App({ account }: { account: ConnectorAccount }) {
               <button type="button" aria-label="清除搜索" onClick={() => setSettingsQuery("")}>×</button>
             )}
           </label>
-          {visibleTabs.map(([id, label]) => (
-            <button
-              type="button"
-              key={id}
-              className={settingsTab === id ? "on" : ""}
-              onClick={() => {
-                setSettingsTab(id);
-                setSettingsQuery("");
-                setError("");
-                notify("");
-              }}
-            >
-              <span>{label}</span>
-              {id === "memory" && memory?.items.length ? (
-                <small>{memory.items.length}</small>
-              ) : null}
-            </button>
-          ))}
+          <div className="settings-nav-groups">
+            {visibleGroups.map(([label, items]) => (
+              <div className="settings-nav-group" key={label}>
+                <p className="settings-nav-group-label">{label}</p>
+                {items.map(([id, itemLabel]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className={"settings-nav-item" + (settingsTab === id ? " on" : "")}
+                    aria-current={settingsTab === id ? "page" : undefined}
+                    onClick={() => {
+                      setSettingsTab(id);
+                      setSettingsQuery("");
+                      setError("");
+                      notify("");
+                    }}
+                  >
+                    <span className="settings-nav-icon"><SettingsNavIcon name={id} /></span>
+                    <span>{itemLabel}</span>
+                    {id === "memory" && memory?.items.length ? (
+                      <small>{memory.items.length}</small>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
           {keyword && !visibleTabs.length && <p className="settings-search-empty">没有找到相关设置</p>}
         </nav>
-        <div
-          className="settings-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖动调整设置菜单宽度"
-          title="拖动调整宽度，双击恢复默认"
-          tabIndex={0}
-          onPointerDown={beginSettingsMenuResize}
-          onDoubleClick={resetSettingsMenuWidth}
-          onKeyDown={resizeSettingsMenuKey}
-        />
         <div className="settings-main">
+          <header className="settings-head">
+            <h1 className="settings-title">{activeLabel}</h1>
+          </header>
+          <div className="settings-body">
           {error && (
             <div className="settings-message">
               <InlineMessage tone="error">{error}</InlineMessage>
@@ -4300,16 +5150,12 @@ function App({ account }: { account: ConnectorAccount }) {
                 >
                   <label>
                     模型服务商
-                    <select
+                    <SecuritySelect
+                      label="模型服务商"
                       value={modelProvider}
-                      onChange={(event) => updateProvider(event.target.value)}
-                    >
-                      {modelProviders.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
+                      options={modelProviders.map((item) => ({ value: item.id, label: item.name }))}
+                      onChange={updateProvider}
+                    />
                   </label>
                   <label>
                     模型名称
@@ -4438,14 +5284,12 @@ function App({ account }: { account: ConnectorAccount }) {
             </SettingsSection>
           )}
           {settingsTab === "memory" && (
-            <>
-            <SettingsSection title="长期记忆">
+            <div className="memory-page">
               <div className="memory-part">
                 <div className="memory-part-head">
                   <span>手动添加</span>
                   {memory && <em>{memory.items.length} 条</em>}
                 </div>
-                <p className="memory-part-desc">手动添加的偏好会在相关任务中优先使用。</p>
               {memory ? (
                 <>
                   <div className={"memory-compose" + (editingMemory ? " editing" : "")}>
@@ -4491,36 +5335,37 @@ function App({ account }: { account: ConnectorAccount }) {
                               <span className="memory-tag">{item.source}</span>
                             </small>
                           </div>
-                          {deletingMemory === item.id ? (
-                            <div className="memory-row-confirm">
-                              <span>删除这条偏好？</span>
-                              <button type="button" className="quiet" disabled={settingsBusy}
-                                onClick={() => setDeletingMemory("")}>取消</button>
-                              <button type="button" className="quiet memory-danger" disabled={settingsBusy}
-                                onClick={() => void removeMemoryEntry(item.id)}>确认删除</button>
-                            </div>
-                          ) : (
-                            <div className="memory-row-actions">
-                              <button type="button" className="quiet" disabled={settingsBusy}
-                                onClick={() => {
-                                  setDeletingMemory("");
-                                  setEditingMemory(item.id);
-                                  setMemoryText(item.text);
-                                }}>编辑</button>
-                              <button
-                                type="button"
-                                className="quiet"
-                                disabled={settingsBusy}
-                                onClick={() => setDeletingMemory(item.id)}
-                              >
-                                删除
-                              </button>
-                            </div>
-                          )}
+                          <div className="memory-row-actions">
+                            <button type="button" className="quiet" disabled={settingsBusy}
+                              onClick={() => {
+                                setDeletingMemory("");
+                                setEditingMemory(item.id);
+                                setMemoryText(item.text);
+                              }}>编辑</button>
+                            <button
+                              type="button"
+                              className="quiet"
+                              disabled={settingsBusy}
+                              onClick={() => setDeletingMemory(item.id)}
+                            >
+                              删除
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
+                  {deletingMemoryItem && <ConfirmDialog
+                    title="删除这条偏好？"
+                    description={<>
+                      <span>删除后这条偏好将不再用于任务，且无法恢复。</span>
+                      <span className="confirm-dialog-detail">{deletingMemoryItem.text}</span>
+                    </>}
+                    confirmLabel="确认删除"
+                    busy={settingsBusy}
+                    onCancel={() => { if (!settingsBusy) setDeletingMemory(""); }}
+                    onConfirm={() => void removeMemoryEntry(deletingMemoryItem.id)}
+                  />}
                 </>
               ) : (
                 <p className="memory-empty">正在读取记忆…</p>
@@ -4530,68 +5375,65 @@ function App({ account }: { account: ConnectorAccount }) {
                 onToggle={(enabled) => void toggleMemory(enabled)}
                 projects={data.projects ?? []}
                 account={JSON.stringify([connectorAccount?.endpoint, connectorAccount?.username])} />}
-            </SettingsSection>
-            </>
+            </div>
           )}
           {settingsTab === "archived" && (
-            <SettingsSection title="已归档">
-              {archivedItems.length ? archivedItems.map(item => (
-                <SettingsRow
-                  key={item.key}
-                  icon={item.session ? undefined : <WorkspaceGlyph icon={item.icon} color={item.color} />}
-                  title={item.name}
-                  description={item.description}
-                  control={<div className="archived-actions">
-                    {item.project && <button type="button" className="quiet"
-                      onClick={() => void act(() => api.projects.openProject(item.project!.id))}>打开目录</button>}
-                    {item.session && <button type="button" className="quiet"
-                      onClick={() => void act(() => api.projects.openTask(item.session!.id))}>打开目录</button>}
-                    <button type="button"
-                      onClick={() => void (item.group
-                        ? restoreGroup(item.group)
-                        : item.project ? restoreProject(item.project) : restoreTask(item.session!))}>恢复</button>
-                    <button type="button" className="quiet danger"
-                      onClick={() => item.group
-                        ? setGroupDialog({ group: item.group })
-                        : item.project
-                          ? setWorkspaceDialog({ kind: "deleteWorkspace", project: item.project })
-                          : setWorkspaceDialog({ kind: "deleteTask", task: item.session! })}>删除</button>
-                  </div>}
-                />
-              )) : (
-                <SettingsRow title="暂无已归档的内容" />
-              )}
-            </SettingsSection>
+            // 页面标题已经是「已归档」，这里不再套 SettingsSection 的标题，避免同一句话出现两次
+            <section className="settings-section">
+              <div className="settings-group">
+                {archivedItems.length ? archivedItems.map(item => (
+                  <SettingsRow
+                    key={item.key}
+                    icon={item.session ? undefined : <WorkspaceGlyph icon={item.icon} color={item.color} />}
+                    title={item.name}
+                    description={item.description}
+                    control={<div className="archived-actions">
+                      {item.project && <button type="button" className="quiet"
+                        onClick={() => void act(() => api.projects.openProject(item.project!.id))}>打开目录</button>}
+                      {item.session && <button type="button" className="quiet"
+                        onClick={() => void act(() => api.projects.openTask(item.session!.id))}>打开目录</button>}
+                      <button type="button"
+                        onClick={() => void (item.group
+                          ? restoreGroup(item.group)
+                          : item.project ? restoreProject(item.project) : restoreTask(item.session!))}>恢复</button>
+                      <button type="button" className="quiet danger"
+                        onClick={() => item.group
+                          ? setGroupDialog({ group: item.group })
+                          : item.project
+                            ? setWorkspaceDialog({ kind: "deleteWorkspace", project: item.project })
+                            : setWorkspaceDialog({ kind: "deleteTask", task: item.session! })}>删除</button>
+                    </div>}
+                  />
+                )) : (
+                  <SettingsRow title="暂无已归档的内容" />
+                )}
+              </div>
+            </section>
           )}
           {settingsTab === "security" && (
             <SecurityCenter key={JSON.stringify([connectorAccount?.endpoint, connectorAccount?.username])} />
           )}
           {settingsTab === "usage" && (
-            <UsageView key={JSON.stringify([connectorAccount?.endpoint, connectorAccount?.username])} />
+            <UsageView key={JSON.stringify([connectorAccount?.endpoint, connectorAccount?.username])}
+              sessionIds={new Set(data.sessions.map(item => item.id))}
+              onOpenSession={id => {
+                const item = data.sessions.find(session => session.id === id);
+                if (item) selectSession(item);
+              }} />
           )}
-          {settingsTab === "about" && (
-            <SettingsSection
-              title="软件更新"
-              description={
-                "当前版本 v" +
-                (update?.currentVersion ?? "—") +
-                "。安装版支持自动更新，便携版需重新下载安装包。"
-              }
-            >
-              <SettingsRow
-                title="更新状态"
-                description={updateLabel(update)}
-                control={
-                  <button type="button" onClick={openUpdate}>
-                    打开更新
-                  </button>
-                }
-              />
-            </SettingsSection>
+          {settingsTab === "profile" && (
+            <ProfileSettingsPanel
+              username={account.username}
+              nickname={profile.nickname}
+              avatar={profile.avatar}
+              onSave={saveProfile}
+            />
           )}
+          </div>
           </div>
         </div>
       </section>
+      </div>
     );
   }
 
@@ -4629,6 +5471,13 @@ function App({ account }: { account: ConnectorAccount }) {
             <b>{value.name || (skill ? "未命名技能" : "未命名专家")}</b>
             {value.description && <p>{value.description}</p>}
           </div>
+          {!enabled && (
+            <DraftCategoryField
+              value={value.category ?? ""}
+              disabled={panelBusy || categorySaving}
+              onCommit={(next) => void saveDraftCategory(next)}
+            />
+          )}
           {message && <div className="draft-message">{message.slice(-800)}</div>}
           {question.question && (
             <div className="draft-question">
@@ -4726,6 +5575,44 @@ function App({ account }: { account: ConnectorAccount }) {
     const optimistic = pendingTurn &&
       (starting || pendingTurn.session === session || pendingSessionRef.current === session) &&
       !turns.some((run) => run.id === pendingTurn.runId) ? pendingTurn : null;
+    const textSession = Boolean(sessionObj && !starting && !creating && !historyOnly &&
+      sessionObj.agentId !== "expert-builder" && !sessionObj.trial && !sessionObj.scheduled &&
+      !sessionObj.execution && !sessionObj.hostSessionId);
+    const boundExpert = textSession && sessionObj
+      ? caps?.experts.find(expert => expert.id === sessionObj.agentId)
+      : undefined;
+    const expertIdentity = boundExpert && boundExpert.name.trim() && turns.length === 1 &&
+      turns[0].session === session && !turns[0].trial
+      ? { name: boundExpert.name, tint: pickerTint(boundExpert.name), ink: pickerInk(boundExpert.name) }
+      : undefined;
+    const interactionDockItems = textSession ? turns.flatMap(run => {
+      if (run.trial || run.session !== session || !isLive(run.status) || run.status === "cancelling") return [];
+      const events = eventsByRun.get(run.id) ?? [];
+      const closedRefs = new Set(events.filter(event => event.type === "interaction.closed").map(event => event.ref));
+      return events.filter(event => dockableInteraction(event.type) && !closedRefs.has(event.ref)).map(event => ({
+        key: run.id + "/" + event.ref,
+        run: run.id,
+        interactionId: event.ref,
+      }));
+    }) : [];
+    const activeDockIndex = interactionDockItems.findIndex(item => item.key === activeInteractionKey);
+    const activeDock = activeDockIndex >= 0 ? interactionDockItems[activeDockIndex] : interactionDockItems[0];
+    const activeDockKey = activeDock?.key ?? "";
+    const dockPosition = activeDock ? interactionDockItems.indexOf(activeDock) : -1;
+    const interactionDockNav = activeDock && interactionDockItems.length > 1 ? {
+      index: dockPosition,
+      total: interactionDockItems.length,
+      onPrev: () => {
+        const next = interactionDockItems[(dockPosition - 1 + interactionDockItems.length) % interactionDockItems.length];
+        setActiveInteractionKey(next.key);
+        locateInteraction(next.run, next.interactionId);
+      },
+      onNext: () => {
+        const next = interactionDockItems[(dockPosition + 1) % interactionDockItems.length];
+        setActiveInteractionKey(next.key);
+        locateInteraction(next.run, next.interactionId);
+      },
+    } : undefined;
     if (!sessionObj && !currentDraft && !starting)
       return (
         <section className="session">
@@ -4757,7 +5644,8 @@ function App({ account }: { account: ConnectorAccount }) {
       </div>;
     }
     return (
-      <section className={"session conversation" + (inPageDraft && draftPanelOpen ? " with-draft-panel" : "")}>
+      <section className={"session conversation" + (inPageDraft && draftPanelOpen ? " with-draft-panel" : "")}
+        data-session-text={textSession ? "" : undefined}>
         <div className="session-bar">
           <b title={taskTitle}>{taskTitle}</b>
         </div>
@@ -4774,8 +5662,14 @@ function App({ account }: { account: ConnectorAccount }) {
               <p>描述任务，Steplume 会按本轮专家和能力执行。</p>
             </div>
           )}
-          {turns.map((run, index) => (
-            <div className="turn" key={run.id} data-run-id={run.id}>
+          {turns.map((run, index) => {
+            const textRun = textSession && run.session === session && !run.trial;
+            const textKind = textRun
+              ? run.mode === "ask" ? "ask" : run.mode === "do" && run.status === "running" ? "running-do" : undefined
+              : undefined;
+            const runMode = textRun ? run.mode : undefined;
+            return (
+            <div className="turn" key={run.id} data-run-id={run.id} data-text-kind={textKind} data-run-mode={runMode}>
               {!eventsByRun.get(run.id)?.some(event => event.type === "run.continued" && turns.some(item => item.id === event.ref)) &&
                 <PromptBubble text={run.prompt} at={eventsByRun.get(run.id)?.find(event => event.at)?.at}
                   copied={copiedMessage === run.id} onCopy={() => copyMessage(run.id, run.prompt)} />}
@@ -4798,7 +5692,13 @@ function App({ account }: { account: ConnectorAccount }) {
                       : ""}
                 {states[run.status]}
               </label>}
-              <TaskTurn run={run} events={eventsByRun.get(run.id) ?? []} drafts={answers.current} openMedia={setMediaPreview}
+              <TaskTurn run={run} events={displayEventsByRun.get(run.id) ?? []} drafts={answers.current} openMedia={setMediaPreview}
+                expertIdentity={expertIdentity && run.id === turns[0]?.id ? expertIdentity : undefined}
+                interactionDock={textRun ? {
+                  target: interactionDockElement,
+                  activeKey: activeDockKey,
+                  nav: interactionDockNav,
+                } : undefined}
                 referenceArtifact={!run.trial && !active && !pending && !creating && !historyOnly && !workspaceHistory && !sessionObj?.scheduled ? (id, title, at) => {
                   if (!sessionObj) return;
                   setPicker(null);
@@ -4807,6 +5707,8 @@ function App({ account }: { account: ConnectorAccount }) {
                   sessionInput.current?.focus();
                 } : undefined}
                 openArtifactPreview={(id, title) => setArtifactPreview({ id, title })}
+                exportMarkdown={(id, format) => void exportMarkdownArtifact(id, format)}
+                markdownExporting={markdownExporting}
                 openScheduleDraft={openConversationSchedule}
                 openSchedulePlan={(id, projectId) => openSchedules(projectId || "", id)}
                 revise={active || run.trial || historyOnly || workspaceHistory || enabled || followPrompt.trim() ? undefined : () => {
@@ -4840,7 +5742,8 @@ function App({ account }: { account: ConnectorAccount }) {
                     打开连接器草稿
                   </button> : index === turns.length - 1 ? draftConfirmation() : undefined} />
             </div>
-          ))}
+            );
+          })}
           {inPageRequests.filter((item) => item.session === session).map((item) => (
             <div className="turn in-page-request" key={item.id}>
               <div className="prompt">{item.message}</div>
@@ -4852,13 +5755,14 @@ function App({ account }: { account: ConnectorAccount }) {
               </div>
             </div>
           ))}
-          {optimistic && <div className="turn" data-pending-turn>
+          {optimistic && <div className="turn" data-pending-turn
+            data-starting-prompt={starting && (optimistic.mode === "ask" || optimistic.mode === "do") ? "" : undefined}>
             <PromptBubble text={optimistic.message}
               copied={copiedMessage === "pending"} onCopy={() => copyMessage("pending", optimistic.message)} />
             {!!optimistic.attachments?.length && (
               <AttachmentCards items={optimistic.attachments} />
             )}
-            <StatusText tone="muted" className="task-starting">{intentPending ? "正在判断这条消息的去向…" : "正在启动…"}</StatusText>
+            <PendingStatus intent={intentPending} at={optimistic.at} />
           </div>}
           {!turns.length && draftConfirmation()}
         </section>
@@ -4877,6 +5781,7 @@ function App({ account }: { account: ConnectorAccount }) {
             const first = sessionPending[0];
             if (first) {
               // 只在点击时定位，保留用户当前的滚动位置。
+              setActiveInteractionKey(first.run + "/" + first.id);
               locateInteraction(first.run, first.id);
               return;
             }
@@ -4948,12 +5853,14 @@ function App({ account }: { account: ConnectorAccount }) {
               </button>
             </div>
           )}
+          <div className="interaction-dock" ref={setInteractionDockElement} />
           {!workspaceHistory && !historyOnly && taskComposer(true, {
             creating,
             locked: Boolean(creating && (!currentDraft || enabled)),
+            sessionLayout: textSession,
           })}
         </footer>
-        {pickerContent()}
+        {pickerContent("session")}
         {inPageDraft && draftPanelOpen && inPageDraftPanel()}
       </section>
     );
@@ -5070,11 +5977,27 @@ function App({ account }: { account: ConnectorAccount }) {
   const modelProvider = config?.provider ?? defaultProvider,
     modelMeta = providerMeta(modelProvider),
     modelConnection = config?.providers?.[modelProvider];
+  function openTitlebarMenu(menu: "edit" | "help" | "about", event: React.MouseEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    void api.showTitlebarMenu?.(menu, {
+      x: Math.round(rect.left),
+      y: Math.round(rect.bottom + 4),
+    });
+  }
   return (
     <main>
-      <header className="app-titlebar" aria-label="Steplume" />
+      <header className="app-titlebar" aria-label="Steplume">
+        <nav className="app-titlebar-menus" aria-label="应用菜单">
+          <button type="button" onMouseDown={event => event.preventDefault()}
+            onClick={event => openTitlebarMenu("edit", event)}>编辑</button>
+          <button type="button" onMouseDown={event => event.preventDefault()}
+            onClick={event => openTitlebarMenu("help", event)}>帮助</button>
+          <button type="button" onMouseDown={event => event.preventDefault()}
+            onClick={event => openTitlebarMenu("about", event)}>关于</button>
+        </nav>
+      </header>
       <div
-        className={"app-body" + (sidebarCollapsed ? " sidebar-collapsed" : "") + (view === "settings" ? " settings-mode" : "") + (artifactPreview && (view === "home" || view === "session") ? " with-artifact-preview" : "")}
+        className={"app-body" + (sidebarCollapsed ? " sidebar-collapsed" : "") + (settingsOpen ? " settings-mode" : "") + (artifactPreview && (view === "home" || view === "session") ? " with-artifact-preview" : "")}
         style={{ "--sidebar-width": sidebarWidth + "px", ...(previewWidth ? { "--artifact-preview-width": previewWidth + "px" } : {}) } as React.CSSProperties}
       >
       <aside className="shell-sidebar" id="app-sidebar">
@@ -5091,32 +6014,6 @@ function App({ account }: { account: ConnectorAccount }) {
           <div className="sidebar-head-actions">
           <button
             type="button"
-            className={"pending-nav-head" + (pendingOpen ? " on" : "")}
-            aria-label={pendingWaiting.length ? "待处理 · " + pendingWaiting.length + " 项" : "待处理"}
-            aria-haspopup="dialog"
-            aria-expanded={pendingOpen}
-            title={pendingWaiting.length ? "待处理 · " + pendingWaiting.length + " 项" : "待处理"}
-            onClick={(event) => {
-              if (pendingOpen) { setPendingOpen(false); return; }
-              const rect = event.currentTarget.getBoundingClientRect();
-              const sidebar = document.getElementById("app-sidebar")?.getBoundingClientRect();
-              setPendingAnchor({
-                left: Math.max(12, Math.min((sidebar?.right ?? rect.right) + 8, window.innerWidth - 348)),
-                top: Math.max(56, Math.min(rect.top, window.innerHeight - 420)),
-              });
-              setPendingOpen(true);
-            }}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 3.5a6 6 0 0 1 6 6v3.2l1.6 2.8a.7.7 0 0 1-.6 1H5a.7.7 0 0 1-.6-1L6 12.7V9.5a6 6 0 0 1 6-6Z" />
-              <path d="M9.5 20a2.6 2.6 0 0 0 5 0" />
-            </svg>
-            {pendingWaiting.length > 0 && <span className="nav-count" aria-hidden="true">
-              {pendingWaiting.length > 99 ? "99+" : pendingWaiting.length}
-            </span>}
-          </button>
-          <button
-            type="button"
             className="sidebar-toggle"
             onClick={toggleSidebar}
             title={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
@@ -5124,71 +6021,14 @@ function App({ account }: { account: ConnectorAccount }) {
             aria-controls="app-sidebar"
             aria-expanded={!sidebarCollapsed}
           >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
-            {sidebarCollapsed ? (
-              <>
-                <rect
-                  x="15.9"
-                  y="5.9"
-                  width="3.1"
-                  height="12.2"
-                  rx="1.1"
-                  fill="currentColor"
-                  stroke="none"
-                  opacity="0.28"
-                />
-                <path d="M15 4.5v15" />
-              </>
-            ) : (
-              <>
-                <rect
-                  x="4.9"
-                  y="5.9"
-                  width="3.1"
-                  height="12.2"
-                  rx="1.1"
-                  fill="currentColor"
-                  stroke="none"
-                  opacity="0.28"
-                />
-                <path d="M9 4.5v15" />
-              </>
-            )}
-          </svg>
+            <MaskIcon
+              icon={sidebarCollapsed ? "sidebar/panel-right" : "sidebar/panel-left"}
+              className="sidebar-toggle-icon"
+            />
           </button>
           </div>
         </div>
         <nav className="primary-nav" aria-label="主导航">
-          <button
-            type="button"
-            className={view === "home" && mode === "ask" ? "on" : ""}
-            onClick={newChat}
-            data-label="新建聊天"
-            aria-label="新建聊天"
-          >
-            <span className="nav-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M20 11.8c0 3.52-3.58 6.38-8 6.38-1.02 0-2-.15-2.9-.43L4 20l1.28-3.2A5.92 5.92 0 0 1 4 11.8c0-3.52 3.58-6.38 8-6.38s8 2.86 8 6.38Z" />
-              </svg>
-            </span>
-            <span className="nav-label">新建聊天</span>
-          </button>
           <button
             type="button"
             className={view === "home" && mode === "do" ? "on" : ""}
@@ -5196,19 +6036,18 @@ function App({ account }: { account: ConnectorAccount }) {
             data-label="新建任务"
             aria-label="新建任务"
           >
-            <span className="nav-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 12h16M12 4v16" />
-              </svg>
-            </span>
+            <NavMaskIcon name="nav-new-task" />
             <span className="nav-label">新建任务</span>
+          </button>
+          <button
+            type="button"
+            className={view === "home" && mode === "ask" ? "on" : ""}
+            onClick={newChat}
+            data-label="新建聊天"
+            aria-label="新建聊天"
+          >
+            <NavMaskIcon name="nav-new-chat" />
+            <span className="nav-label">新建聊天</span>
           </button>
           <button
             type="button"
@@ -5218,70 +6057,66 @@ function App({ account }: { account: ConnectorAccount }) {
               setPicker(null);
               setDetail(null);
             }}
-            data-label="能力扩展"
-            aria-label="能力扩展"
+            data-label="专家 · 技能 · 连接器"
+            aria-label="专家 · 技能 · 连接器"
           >
-            <span className="nav-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" />
-                <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" />
-                <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" />
-                <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" />
-              </svg>
-            </span>
-            <span className="nav-label">能力扩展</span>
+            <NavMaskIcon name="nav-capabilities" />
+            <span className="nav-label">专家 · 技能 · 连接器</span>
           </button>
           <button className={view === "schedule" ? "on" : ""}
             type="button" data-label="定时工作" aria-label="定时工作" onClick={() => openSchedules()}>
-            <span className="nav-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="8.5" />
-                <path d="M12 7.5V12l3 2" />
-              </svg>
-            </span>
+            <NavMaskIcon name="nav-schedule" />
             <span className="nav-label">定时工作</span>
           </button>
           <button type="button" className={view === "library" ? "on" : ""} aria-label="资料库"
-            data-label="资料库" onClick={() => { setView("library"); setPicker(null); setDetail(null); }}>
-            <span className="nav-icon" aria-hidden="true"><LibraryGlyph /></span>
+            data-label="资料库" onClick={() => {
+              setView("library");
+              setLibraryVisit((value) => value + 1);
+              setPicker(null);
+              setDetail(null);
+            }}>
+            <NavMaskIcon name="nav-library" />
             <span className="nav-label">资料库</span>
           </button>
           <button type="button" className={view === "plaza" ? "on" : ""} aria-label="知识广场"
             data-label="知识广场" onClick={() => openPlaza()}>
-            <span className="nav-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M3 21h18" />
-                <path d="M5 21V9" />
-                <path d="M9.5 21V9" />
-                <path d="M14.5 21V9" />
-                <path d="M19 21V9" />
-                <path d="m12 3 8 5H4z" />
-              </svg>
-            </span><span className="nav-label">知识广场</span>
+            <NavMaskIcon name="nav-plaza" />
+            <span className="nav-label">知识广场</span>
           </button>
         </nav>
         <div className="sidebar-history">
+          <div className={"recent-head sidebar-group-title" + (batchMode && batchScope?.kind === "recent" ? " batch" : "")}>
+            {batchMode && batchScope?.kind === "recent" && (
+              <BatchSelectCheck checked={batchAllSelected} indeterminate={batchSomeSelected}
+                label="全选最近任务" onChange={toggleBatchAll} />
+            )}
+            <span>最近</span>
+          </div>
+          <nav className="recent-list" aria-label="最近">
+            {recentListSessions.map((item) => {
+              const indicator = taskIndicators.get(item.id);
+              return <SessionRow key={item.id} task={item}
+                selected={session === item.id && view === "session"} indicator={indicator}
+                updatedAt={latestTaskAt.get(item.id) ?? item.updatedAt} relativeTime
+                onSelect={() => selectSession(item)}
+                onPin={() => void toggleTaskPin(item)}
+                onRename={() => setWorkspaceDialog({ kind: "renameTask", task: item })}
+                onOpenFolder={() => void act(() => api.projects.openTask(item.id))}
+                onArchive={() => void archiveTask(item)}
+                onDelete={() => setWorkspaceDialog({ kind: "deleteTask", task: item })}
+                batchMode={batchMode && batchScope?.kind === "recent"}
+                batchSelected={batchSelected.has(item.id)}
+                onBatchEnter={() => enterBatchMode(item, { kind: "recent" })}
+                onBatchToggle={() => toggleBatchSelected(item.id)} />;
+            })}
+            {idleRecentSessions.length > recentShown && (
+              <button type="button" className="recent-more" aria-label="查看更多最近会话"
+                onClick={() => setRecentShown(value => value + 12)}>
+                <span>查看更多</span>
+                <span className="recent-more-count">{idleRecentSessions.length - recentShown}</span>
+              </button>
+            )}
+          </nav>
           <GroupTree groups={conversationGroups} projects={data.projects ?? []} sessions={normalSessions}
             open={groupsTree.groupsOpen}
             compact={sidebarCollapsed}
@@ -5321,29 +6156,13 @@ function App({ account }: { account: ConnectorAccount }) {
             archiveProject={project => setWorkspaceDialog({ kind: "archiveWorkspace", project })}
             removeProject={project => setWorkspaceDialog({ kind: "deleteWorkspace", project })}
             manageTask={(task, action) => setWorkspaceDialog({ kind: action === "rename" ? "renameTask" : "deleteTask", task })}
+            batchMode={batchMode}
+            batchScope={batchScope}
+            batchSelected={batchSelected}
+            onBatchEnter={enterBatchMode}
+            onBatchToggle={toggleBatchSelected}
+            onBatchToggleAll={toggleBatchAll}
           />
-          <div className="recent-head sidebar-group-title">最近</div>
-          <nav className="recent-list" aria-label="最近">
-            {[...pinnedRecentSessions, ...activeRecentSessions, ...idleRecentSessions.slice(0, recentShown)].map((item) => {
-              const indicator = taskIndicators.get(item.id);
-              return <SessionRow key={item.id} task={item}
-                selected={session === item.id && view === "session"} indicator={indicator}
-                updatedAt={latestTaskAt.get(item.id) ?? item.updatedAt} relativeTime
-                onSelect={() => selectSession(item)}
-                onPin={() => void toggleTaskPin(item)}
-                onRename={() => setWorkspaceDialog({ kind: "renameTask", task: item })}
-                onOpenFolder={() => void act(() => api.projects.openTask(item.id))}
-                onArchive={() => void archiveTask(item)}
-                onDelete={() => setWorkspaceDialog({ kind: "deleteTask", task: item })} />;
-            })}
-            {idleRecentSessions.length > recentShown && (
-              <button type="button" className="recent-more" aria-label="查看更多最近会话"
-                onClick={() => setRecentShown(value => value + 12)}>
-                <span>查看更多</span>
-                <span className="recent-more-count">{idleRecentSessions.length - recentShown}</span>
-              </button>
-            )}
-          </nav>
         </div>
         <button
           className={"update-entry " + (update?.phase ?? "")}
@@ -5353,7 +6172,33 @@ function App({ account }: { account: ConnectorAccount }) {
           <span className="dot" />
           <span className="update-label">{updateLabel(update)}</span>
         </button>
+        {batchMode && (
+          <div className="sidebar-batch-bar" role="toolbar" aria-label="批量操作">
+            <div className="batch-bar-head">
+              <label className="batch-select-all">
+                <BatchSelectCheck checked={batchAllSelected} indeterminate={batchSomeSelected}
+                  label="全选任务" onChange={toggleBatchAll} />
+                <span>全选（{batchSelectedCount}）</span>
+              </label>
+              <button type="button" className="batch-close" aria-label="退出批量操作" title="退出批量操作"
+                onClick={exitBatchMode}>×</button>
+            </div>
+            <div className="batch-actions">
+              <button type="button" className="batch-delete" disabled={!batchSelectedCount}
+                onClick={() => requestBatch("delete")}>
+                <MaskIcon icon="sidebar/delete" />
+                <span>删除</span>
+              </button>
+              <button type="button" className="batch-archive" disabled={!batchSelectedCount}
+                onClick={() => requestBatch("archive")}>
+                <MaskIcon icon="sidebar/archive" />
+                <span>归档</span>
+              </button>
+            </div>
+          </div>
+        )}
         <div className="account-area">
+        <div className="account-row">
         <button
           type="button"
           className={"account-card" + (accountOpen ? " on" : "")}
@@ -5362,13 +6207,28 @@ function App({ account }: { account: ConnectorAccount }) {
           onClick={() => setAccountOpen((value) => !value)}
         >
           <span className="account-avatar" aria-hidden="true">
-            {account.username.slice(0, 1)}
+            {profile.avatar
+              ? <img className="account-avatar-img" src={profile.avatar} alt="" draggable={false} />
+              : <MaskIcon icon="account/avatar" className="account-avatar-icon" />}
           </span>
           <span className="account-text">
-            <b>{account.username}</b>
-            <small>个人工作台</small>
+            <b title={`${profile.nickname || account.username} · ${accountOrgName || "个人工作台"}`}>
+              {profile.nickname || account.username} · {accountOrgName || "个人工作台"}
+            </b>
           </span>
         </button>
+        <button
+          type="button"
+          className={"pending-nav-head account-pending" + (view === "messages" ? " on" : "")}
+          aria-label={pendingUnreadCount ? "消息中心 · " + pendingUnreadCount + " 项待处理" : "消息中心"}
+          aria-current={view === "messages" ? "page" : undefined}
+          title={pendingUnreadCount ? "消息中心 · " + pendingUnreadCount + " 项待处理" : "消息中心"}
+          onClick={openMessages}
+        >
+          <MaskIcon icon="sidebar/message-notification" className="account-pending-icon" />
+          {pendingUnreadCount > 0 && <span className="account-unread-dot" aria-hidden="true" />}
+        </button>
+        </div>
         {accountOpen && (
           <>
             <div
@@ -5376,17 +6236,11 @@ function App({ account }: { account: ConnectorAccount }) {
               onClick={() => setAccountOpen(false)}
             />
             <div className="account-pop" role="menu" aria-label="用户菜单">
-              <button type="button" role="menuitem" className="account-pop-item" onClick={() => void leaveAccount(true)}>
-                切换账号
-              </button>
-              <button type="button" role="menuitem" className="account-pop-item" onClick={() => void leaveAccount()}>
-                退出登录
-              </button>
               <button
                 type="button"
                 role="menuitem"
                 className="account-pop-item"
-                onClick={() => void openSettings("general")}
+                onClick={() => void openSettings("profile")}
               >
                 <span className="account-pop-label">
                   <svg
@@ -5407,48 +6261,8 @@ function App({ account }: { account: ConnectorAccount }) {
                   ›
                 </span>
               </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={darkMode}
-                className="account-pop-item"
-                onClick={toggleDarkMode}
-              >
-                <span className="account-pop-label">
-                  {darkMode ? (
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <circle cx="12" cy="12" r="4.2" />
-                      <path d="M12 2.6v2.2M12 19.2v2.2M4.4 12H2.2M21.8 12h-2.2M6.3 6.3 4.8 4.8M19.2 19.2l-1.5-1.5M17.7 6.3l1.5-1.5M4.8 19.2l1.5-1.5" />
-                    </svg>
-                  ) : (
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.6 6.6 0 0 0 11 11z" />
-                    </svg>
-                  )}
-                  {darkMode ? "浅色模式" : "深色模式"}
-                </span>
-                <span
-                  className={"account-pop-switch" + (darkMode ? " on" : "")}
-                  aria-hidden="true"
-                >
-                  <span className="account-pop-switch-dot" />
-                </span>
+              <button type="button" role="menuitem" className="account-pop-item" onClick={() => void leaveAccount()}>
+                退出登录
               </button>
             </div>
           </>
@@ -5489,10 +6303,21 @@ function App({ account }: { account: ConnectorAccount }) {
           account={connectorAccount} onLogin={() => void api.desktopAuthRestore()} onQuote={quoteFromPlaza} />}
         {view === "library" && (
           <LibraryView
+            key={libraryVisit}
             accountKey={connectorAccount ? connectorAccount.endpoint + ":" + connectorAccount.username : ""}
             signedIn={Boolean(connectorAccount)}
             onLogin={() => void api.desktopAuthRestore()}
             onOpenTask={openResultSession}
+          />
+        )}
+        {view === "messages" && (
+          <MessagesView
+            items={pendingMessages}
+            isUnread={isPendingUnread}
+            onReadItem={readPendingItem}
+            onReadAll={markAllMessagesRead}
+            onOpenItem={gotoPending}
+            onClose={closeMessages}
           />
         )}
         {conversationSchedule && <ScheduleEditor key={conversationSchedule.id} seed={conversationSchedule.draft}
@@ -5565,7 +6390,7 @@ function App({ account }: { account: ConnectorAccount }) {
               onMarketDetail={openMarketDetail}
               onMarketShareInstall={installMarketShare}
               onMarketShare={shareMarketExpert}
-              onMarketPublish={publishExpert}
+              onExportExpert={(id) => exportExpertPackage(id)}
               onUseExpert={useRealExpert}
               onUseSkill={useSkill}
               onOpenDraft={(id) => void openDraft(id)}
@@ -5577,40 +6402,17 @@ function App({ account }: { account: ConnectorAccount }) {
           ) : (
             <EmptyState><b>正在读取能力目录…</b></EmptyState>
           ))}
-        {view === "settings" && settingsView()}
       </article>
+      {settingsOpen && settingsView()}
       {artifactPreview && (view === "home" || view === "session") &&
-        <ArtifactPreview key={artifactPreview.id} id={artifactPreview.id} title={artifactPreview.title} dark={darkMode}
-          width={previewWidth} onResize={setPreviewWidth}
+        <ArtifactPreview key={artifactPreview.id} id={artifactPreview.id} title={artifactPreview.title}
+          format={data.artifactStates?.[artifactPreview.id]?.format}
+          conversationPreview={view === "session"}
+          dark={darkMode} width={previewWidth} onResize={setPreviewWidth}
+          exportMarkdown={(id, format) => void exportMarkdownArtifact(id, format)}
+          markdownExporting={markdownExporting}
           close={() => setArtifactPreview(undefined)} />}
       </div>
-      {pendingOpen && pendingAnchor && <>
-        <div className="pending-backdrop" onClick={() => setPendingOpen(false)} />
-        <section className="pending-pop" role="dialog" aria-label="待处理事项"
-          style={{ left: pendingAnchor.left, top: pendingAnchor.top }}>
-          <header className="pending-pop-head">
-            <b>待处理事项</b>
-            <span>{pendingWaiting.length ? pendingWaiting.length + " 项等待处理" : "没有等待回复的事项"}</span>
-          </header>
-          {pendingItems.length === 0
-            ? <p className="pending-empty">任务需要审批、补充信息或人工操作时，会在这里和系统通知中出现。</p>
-            : <ul className="pending-list">
-              {[...pendingWaiting, ...pendingItems.filter(item => item.state !== "waiting")].map(item =>
-                <li key={item.id}>
-                  <button type="button" className="pending-row" onClick={() => gotoPending(item)}>
-                    <span className="pending-row-main">
-                      <strong>{item.title}</strong>
-                      <small>{pendingKindLabels[item.kind]} · 等待 {pendingElapsed(item)}</small>
-                    </span>
-                    <span className={"pending-row-state " + item.state}>{pendingStateLabel(item)}</span>
-                  </button>
-                </li>)}
-            </ul>}
-          <footer className="pending-pop-foot">
-            <button type="button" onClick={() => setPendingOpen(false)}>关闭</button>
-          </footer>
-        </section>
-      </>}
       {pendingNotice && <div className="pending-notice" role="status" aria-live="polite">
         <span className="pending-notice-main">
           <strong>{pendingNotice.title}</strong>
@@ -5620,7 +6422,10 @@ function App({ account }: { account: ConnectorAccount }) {
           const item = pendingById.get(pendingNotice.id);
           setPendingNotice(null);
           if (item) gotoPending(item);
-          else void revealInteraction(pendingNotice.session, pendingNotice.run, pendingNotice.id);
+          else {
+            persistPendingRead([pendingNotice.id]);
+            void revealInteraction(pendingNotice.session, pendingNotice.run, pendingNotice.id);
+          }
         }}>前往</button>
         <button type="button" className="pending-notice-close" aria-label="关闭提示"
           onClick={() => setPendingNotice(null)}>×</button>
@@ -5734,6 +6539,32 @@ function App({ account }: { account: ConnectorAccount }) {
             if (session === task.id) newTask();
           }
           setWorkspaceDialog(undefined);
+          await refresh();
+        }} />}
+      {batchDialog && <WorkspaceActionDialog
+        title={batchDialog.kind === "delete" ? `删除 ${batchDialog.ids.length} 个任务` : `归档 ${batchDialog.ids.length} 个任务`}
+        label={batchDialog.kind === "delete" ? "删除" : "归档"}
+        danger={batchDialog.kind === "delete"}
+        description={batchDialog.kind === "delete"
+          ? `将删除所选 ${batchDialog.ids.length} 个任务及其执行记录，源文件和已保存成果会保留在原位置。`
+          : `将归档所选 ${batchDialog.ids.length} 个任务，可在「设置 → 已归档」中查看和恢复。`}
+        close={() => setBatchDialog(null)}
+        action={async () => {
+          const ids = batchDialog.ids;
+          if (batchDialog.kind === "delete") {
+            for (const id of ids) {
+              await api.projects.deleteTask(id);
+              if (session === id) newTask();
+            }
+          } else {
+            for (const id of ids) {
+              await api.projects.archiveTask(id, true);
+              if (viewRef.current === "session" && scopeRef.current.session === id) newTask();
+            }
+            notify("已归档，可在「设置 → 已归档」中查看和恢复");
+          }
+          setBatchDialog(null);
+          exitBatchMode();
           await refresh();
         }} />}
       {discardConfirm && <WorkspaceActionDialog
@@ -5856,7 +6687,7 @@ function FullAccessDialog(props: { readOnly: boolean; close: () => void; confirm
       <header className="full-access-head">
         <span className="full-access-mark" aria-hidden="true">!</span>
         <div><h2>{props.readOnly ? "允许直接读取本地资料？" : "允许完全访问？"}</h2>
-          <p>{props.readOnly ? "本会话可直接读取你在消息中指定的文件和文件夹。" : "本会话可在当前设备上直接执行高权限操作。"}</p></div>
+          <p>{props.readOnly ? "本会话可直接读取你在消息中指定的文件和文件夹。" : "本会话可在当前设备上直接执行高权限操作"}</p></div>
       </header>
       {!props.readOnly && <>
       <ul className="full-access-scope">

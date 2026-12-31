@@ -648,6 +648,7 @@ export function createScheduleService(options: {
         const materialFiles = (d.files ?? []).map((file) => ({ id: "schedule-file:" + randomUUID(), name: file.name, path: file.path }));
         const id = await options.start({
           requestId: due.id, expertId: d.expertId, mode: "do", workspace: d.workspace, ...(d.projectId ? {projectId:d.projectId} : {}),
+          expertVersion: d.expertVersion,
           prompt: d.prompt, bases: [], skills: d.skills,
           connectorSelections: d.connectorSelections,
           ...(materialFiles.length ? { materialFiles } : {}),

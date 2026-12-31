@@ -1,0 +1,179 @@
+{
+  "after": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "title": {
+      "rect": {
+        "x": 310,
+        "y": 75.5,
+        "width": 72,
+        "height": 23
+      },
+      "style": {
+        "font-size": "18px",
+        "line-height": "23px",
+        "font-weight": "700",
+        "color": "rgb(51, 51, 51)"
+      }
+    },
+    "readAll": {
+      "rect": {
+        "x": 1266,
+        "y": 70,
+        "width": 110,
+        "height": 34
+      },
+      "style": {
+        "font-size": "13px",
+        "line-height": "16px",
+        "border-radius": "8px",
+        "border-color": "rgb(221, 221, 221)"
+      }
+    },
+    "closeIcon": {
+      "x": 1395,
+      "y": 82,
+      "width": 10,
+      "height": 10
+    },
+    "featured": {
+      "rect": {
+        "x": 310,
+        "y": 134,
+        "width": 1100,
+        "height": 123
+      },
+      "style": {
+        "background-color": "rgb(245, 245, 245)",
+        "border-radius": "20px"
+      }
+    },
+    "icon": {
+      "rect": {
+        "x": 330,
+        "y": 154,
+        "width": 36,
+        "height": 36
+      },
+      "style": {
+        "background-color": "rgb(230, 228, 255)",
+        "border-radius": "10px"
+      }
+    },
+    "iconImage": {
+      "x": 336,
+      "y": 160,
+      "width": 24,
+      "height": 24
+    },
+    "unreadDot": {
+      "rect": {
+        "x": 360,
+        "y": 152,
+        "width": 10,
+        "height": 10
+      },
+      "style": {
+        "background-color": "rgb(224, 49, 52)",
+        "border-radius": "50%"
+      }
+    },
+    "rowTitle": {
+      "rect": {
+        "x": 376,
+        "y": 154,
+        "width": 924,
+        "height": 21
+      },
+      "style": {
+        "font-size": "16px",
+        "line-height": "21px",
+        "font-weight": "700",
+        "color": "rgb(51, 51, 51)"
+      }
+    },
+    "desc": {
+      "rect": {
+        "x": 376,
+        "y": 185,
+        "width": 924,
+        "height": 24
+      },
+      "style": {
+        "font-size": "14px",
+        "line-height": "24px",
+        "color": "rgb(136, 136, 136)"
+      }
+    },
+    "date": {
+      "rect": {
+        "x": 376,
+        "y": 219,
+        "width": 77.8,
+        "height": 18
+      },
+      "style": {
+        "font-size": "14px",
+        "line-height": "18px",
+        "color": "rgb(102, 102, 102)"
+      }
+    },
+    "action": {
+      "rect": {
+        "x": 1310,
+        "y": 180.5,
+        "width": 80,
+        "height": 30
+      },
+      "style": {
+        "font-size": "13px",
+        "line-height": "16px",
+        "border-radius": "6px",
+        "background-color": "rgb(34, 34, 34)",
+        "color": "rgb(255, 255, 255)"
+      }
+    },
+    "secondRow": {
+      "x": 310,
+      "y": 287,
+      "width": 1100,
+      "height": 83
+    },
+    "secondRowIcon": {
+      "x": 330,
+      "y": 287,
+      "width": 36,
+      "height": 36
+    },
+    "secondRowAction": {
+      "x": 1310,
+      "y": 313.5,
+      "width": 80,
+      "height": 30
+    }
+  },
+  "narrow": {
+    "scrollWidth": 574,
+    "clientWidth": 574,
+    "actionWidth": 80
+  },
+  "readIds": [
+    "11111111-1111-1111-1111-111111111112",
+    "11111111-1111-1111-1111-111111111111"
+  ],
+  "lanhuTarget": {
+    "page": "1440x900，内容宽 1124，左右 30",
+    "title": "18/23 700 #333",
+    "readAll": "110x34 圆角 8 1px #ddd",
+    "featured": "1124x123 圆角 20 #f5f5f5 内边距 20",
+    "icon": "36x36 圆角 10 #e6e4ff，铃铛 24",
+    "unreadDot": "8x8 红点 + 1px 白边",
+    "titleRow": "16/21 700 #333",
+    "desc": "14/24 #888",
+    "date": "14/18 #666",
+    "action": "80x30 圆角 6 #222 白字 13/16",
+    "rowGap": "首卡下 30，其余行间距 50"
+  }
+}

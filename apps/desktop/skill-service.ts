@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type LocalSkills } from "../../packages/local-skills";
 import type { ExpertService } from "../../packages/custom-experts";
 import type { ExpertMarketRegistry } from "../../packages/expert-market";
+import { schoolMarketSlug } from "./school-market";
 import {
   dedupeSkills,
   parseSkillDirectory,
@@ -63,7 +64,7 @@ export function createSkillCatalog(options: {
     }
     return entries;
   }
-  function list(context: { workspace?: string } = {}): SkillEntry[] {
+  function list(context: { workspace?: string; skillKeys?: readonly string[] } = {}): SkillEntry[] {
     const entries: SkillEntry[] = [
       ...(context.workspace
         ? scan(join(context.workspace, ".enjiu", "skills"), "project")
@@ -124,9 +125,24 @@ export function createSkillCatalog(options: {
     const policy = options.policy?.() ?? {};
     const disabled = policy.disabled ?? new Set<string>();
     const approvalRules = policy.approvalRules ?? {};
-    return dedupeSkills(entries.filter((entry) =>
-      !entry.marketSlug || !disabled.has(entry.marketSlug),
-    )).map((entry) => ({
+    const unmanaged: SkillEntry[] = [];
+    const managed = new Map<string, SkillEntry>();
+    const pinned = new Map<string, SkillEntry>();
+    const requested = new Set(context.skillKeys);
+    for (const entry of entries) {
+      const slug = entry.marketSlug;
+      if (slug && disabled.has(slug)) continue;
+      if (!schoolMarketSlug(slug)) {
+        unmanaged.push(entry);
+        continue;
+      }
+      if (requested.has(entry.key)) pinned.set(entry.key, entry);
+      const previous = managed.get(slug);
+      if (!previous || entry.version.localeCompare(previous.version, "en", { numeric: true }) > 0)
+        managed.set(slug, entry);
+    }
+    for (const entry of managed.values()) pinned.set(entry.key, entry);
+    return [...dedupeSkills(unmanaged), ...pinned.values()].map((entry) => ({
       ...entry,
       requiresApproval: Boolean(entry.marketSlug && approvalRules[entry.marketSlug]),
     }));

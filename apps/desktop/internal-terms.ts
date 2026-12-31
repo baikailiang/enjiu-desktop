@@ -57,12 +57,110 @@ export function businessToolText(text: string) {
 }
 
 export function businessProseText(text: string) {
-  let next = businessToolText(text)
+  return replaceBusinessProse(text).replace(/ {2,}/g, " ");
+}
+
+function replaceBusinessProse(text: string) {
+  let next = replaceBusinessTerms(text)
     .replace(parenthesizedIdentifier, (_match, label: string, name: string) => label + name)
     .replace(adjacentIdentifier, (_match, label: string) => label)
     .replace(identifierBeforeAction, "");
   for (const [pattern, label] of recordIdentifiers) next = next.replace(pattern, label);
-  return next.replace(/ {2,}/g, " ");
+  return next;
+}
+
+function replaceBusinessTerms(text: string) {
+  return businessToolText(text);
+}
+
+function inlineProtectedRanges(line: string) {
+  const ranges: Array<[number, number]> = [];
+  let index = 0;
+  while (index < line.length) {
+    if (line[index] === "`") {
+      let count = 1;
+      while (line[index + count] === "`") count++;
+      const delimiter = line.slice(index, index + count);
+      const end = line.indexOf(delimiter, index + count);
+      if (end >= 0) {
+        ranges.push([index, end + count]);
+        index = end + count;
+        continue;
+      }
+      index += count;
+      continue;
+    }
+    if (line[index] === "]" && line[index + 1] === "(") {
+      let end = index + 2;
+      while (end < line.length && line[end] !== ")") end++;
+      if (end < line.length) {
+        ranges.push([index, end + 1]);
+        index = end + 1;
+        continue;
+      }
+    }
+    if (line.startsWith("http://", index) || line.startsWith("https://", index)) {
+      let end = index;
+      while (end < line.length && !/[\s<>)]/.test(line[end])) end++;
+      ranges.push([index, end]);
+      index = end;
+      continue;
+    }
+    if (line[index] === "<" && /^<https?:\/\//i.test(line.slice(index))) {
+      const end = line.indexOf(">", index + 1);
+      if (end >= 0) {
+        ranges.push([index, end + 1]);
+        index = end + 1;
+        continue;
+      }
+    }
+    index++;
+  }
+  return ranges;
+}
+
+function replaceMarkdownLine(line: string) {
+  if (/^[ \t]{0,3}\[[^\]]+\]:/.test(line)) return line;
+  const ranges = inlineProtectedRanges(line);
+  if (!ranges.length) {
+    return replaceBusinessProse(line);
+  }
+  let output = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start > cursor) output += replaceBusinessProse(line.slice(cursor, start));
+    output += line.slice(start, end);
+    cursor = end;
+  }
+  if (cursor < line.length) output += replaceBusinessProse(line.slice(cursor));
+  return output;
+}
+
+/** Markdown 版正文只替换业务术语，保留缩进、换行、连续空格以及代码/链接目标。 */
+export function businessMarkdownText(text: string) {
+  const parts = text.split(/(\r?\n)/);
+  const output: string[] = [];
+  let fence: string | undefined;
+  for (let index = 0; index < parts.length; index++) {
+    const line = parts[index];
+    if (index % 2 === 1) {
+      output.push(line);
+      continue;
+    }
+    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      output.push(line);
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      output.push(line);
+      continue;
+    }
+    output.push(replaceMarkdownLine(line));
+  }
+  return output.join("");
 }
 
 export function businessScopeText(text: string) {

@@ -8,6 +8,9 @@ export interface SkillMarketItem {
   latest_version: string;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   status: string;
   updated_at?: string;
 }
@@ -33,6 +36,7 @@ export interface SkillMarketList {
   total: number;
   page: number;
   page_size: number;
+  categories?: string[];
 }
 
 export interface SkillMarketConfig {

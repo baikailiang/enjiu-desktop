@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话产物预览 · 样式对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#222a34;font:14px/1.6 "Microsoft YaHei","PingFang SC",sans-serif}main{max-width:1320px;margin:0 auto;padding:26px 28px}header{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap}small{color:#626d79;font-size:13px}h1{font-size:24px;line-height:1.3;margin:0 0 6px}nav{display:flex;align-items:center;gap:4px;padding:4px;background:#e7eaee;border-radius:9px}button{font:inherit;font-size:13px;color:inherit;cursor:pointer;padding:5px 11px;border-radius:6px;border:0;background:none}button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #23374215;font-weight:600}button:hover{color:#1757a9}section{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0 10px}article{min-width:0}h2{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin:0 0 8px;gap:10px}h2 span{font-size:13px;font-weight:400;color:#596573}h2 em{color:#146856;font-style:normal}.shot{display:block;position:relative;overflow:hidden;background:white;box-shadow:0 0 0 1px #d8dee4;aspect-ratio:var(--ratio)}img{position:absolute;right:0;bottom:0;width:var(--img-width);max-width:none}p{margin:10px 0;color:#526075}footer{font-size:13px;color:#606b78}strong{color:#242d3c}a{color:#1757a9;text-decoration:none}.hint{margin:16px 0 12px;padding:10px 14px;background:#e5f2ed;border-left:3px solid #337761;color:#295848}#details{margin-top:8px}details summary{color:#285990;cursor:pointer}details div{height:auto}details img{display:block;position:static;width:100%;margin-top:10px}details img+img{margin-top:16px}@media(max-width:800px){section{grid-template-columns:1fr}main{padding:18px 14px}nav{flex-wrap:wrap}h2{font-size:14px}}
+select{font:inherit;color:inherit;background:#fff;border:1px solid #c7d0d7;border-radius:7px;padding:6px 9px}label{font-size:13px;color:#536272;display:inline-flex;align-items:center;gap:7px}#opts,.filters{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#opts{margin-top:15px}#opts[hidden],nav[hidden],label[hidden]{display:none}.hint{margin:12px 0 8px}h2{font-size:15px}section{margin:12px 0}
+</style>
+<main>
+<header><div><h1>右侧产物预览</h1><small>会话页实测 · 9 种产物格式 · 临时样稿</small></div>
+<div class="filters"><label>文件格式<select id="format" aria-label="文件格式"><option value="md">Markdown</option><option value="docx">Word</option><option value="pdf">PDF</option><option value="xlsx">Excel</option><option value="csv">CSV</option><option value="pptx">PowerPoint</option><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+<nav aria-label="切换预览环境"><button aria-pressed="true">标准窗口</button><button aria-pressed="false">窄窗口</button><button aria-pressed="false">深色模式</button></nav></div></header>
+<div id="opts"><label>左图<select id="baseline"><option value="prev">上一版样稿</option><option value="now">当前应用</option></select></label>
+<label>右图左侧间距<select id="inset"><option value="auto">建议值</option><option value="12">12 px</option><option value="20">20 px</option></select></label></div>
+<p class="hint" id="hint" aria-live="polite"></p>
+<section>
+<article><h2><b id="left"></b><span id="leftInfo"></span></h2><a class="shot" target="_blank" rel="noopener"><img alt="对照图，点击查看完整窗口"></a></article>
+<article><h2><em id="right"></em><span id="rightInfo"></span></h2><a class="shot" target="_blank" rel="noopener"><img alt="样稿，点击查看完整窗口"></a></article>
+</section>
+<footer>点击任一预览可查看完整会话。截图按比例显示，标注数值为实际界面测量值。样稿只用于评审，未修改应用及原文件。</footer>
+<details id="details"><summary>查看完整会话对照</summary><div><img alt="完整窗口对照"><img alt="临时样稿的完整窗口"></div></details>
+</main>
+<script>
+const configs=[
+ ['base','proposed','reading',1440,900,605,16],
+ ['narrow','proposed-narrow','reading-narrow',1024,760,408,12],
+ ['base-dark','proposed-dark','reading-dark',1440,900,605,16]
+];
+const imageText='图片舞台的 24 px 内边距已清零。查看器缩放计算仍预留空间，图片按比例居中。蓝色矩形是用于测量的纯色图片。';
+const notes={
+ docx:'去除 Word 查看器外部内边距和阴影，保留纸张自带页边距。左右适宽余量仍需单独处理。',pdf:'清除 PDF 外围内边距后，画布未同步变宽。适宽计算和文字选区还需单独验证。',pptx:'移除上下 24 px、左右 20 px 的外壳间距。样本幻灯片由约 564 px 拓宽到 604 px。',xlsx:'表格主体已贴边。保留工作表标签和单元格格式，仅统一顶部文件名。',csv:'CSV 使用同一表格预览器。保留表格布局，统一顶部文件名。',png:imageText,jpeg:imageText,webp:imageText
+};
+const $=id=>document.getElementById(id),buttons=[...document.querySelectorAll('button')];
+let index=0;
+function show() {
+ const fmt=$('format').value,md=fmt==='md', i=md?index:0;
+ const [base,prev,suggest,w,h,crop,defaultGap]=configs[i];
+ const old=$('baseline').value==='prev';
+ const gap=i||$('inset').value==='auto'?defaultGap:Number($('inset').value);
+ const before=md?(old?prev:base):'audit-'+fmt;
+ const after=md?(gap===defaultGap?suggest:'gap-'+gap):'mock-'+fmt;
+ $('opts').hidden=!md;document.querySelector('nav').hidden=!md;
+ $('inset').parentElement.hidden=i!==0;
+ buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+ $('left').textContent=md&&old?'上一版样稿':'当前应用';
+ $('leftInfo').textContent=md?(old?'独立拖动区 7 px，正文无内边距':'正文左距约 62 px'):fmt.toUpperCase();
+ $('right').textContent=md?(gap===defaultGap?'建议样式':'间距试排'):'外壳调整样稿';
+ $('rightInfo').textContent=md?'左侧 '+gap+' px · 正文 14 / 20 px':'保留原文件格式';
+ $('hint').textContent=md?w+' × '+h+' 窗口，文件名、标题和正文左对齐。左侧 '+gap+' px 已包含拖动区域，上、右、下不增加留白。':notes[fmt];
+ document.querySelectorAll('.shot').forEach((a,j)=>{
+   const src='images/'+(j===0?before:after)+'.png';
+   a.href=src;
+   a.style.setProperty('--img-width',(w/crop*100)+'%');
+   a.style.setProperty('--ratio',crop+' / '+(h-40));
+   a.firstElementChild.src=src;
+   document.querySelectorAll('details img')[j].src=src;
+ });
+}
+buttons.forEach((b,i)=>b.addEventListener('click',()=>{index=i;show()}));
+document.querySelectorAll('select').forEach(s=>s.addEventListener('change',show));
+show();
+</script>
+</html>

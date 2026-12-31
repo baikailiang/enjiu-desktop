@@ -105,23 +105,34 @@ export interface Entry {
   text: string;
   ref: string;
 }
-/** 用量统计：单位为 token，费用单位为元；单价按每百万 token 计。 */
+export type TaskLiveTextCommit = Entry & { type: "message.delta" | "message.progress" };
+export interface TaskLiveTextUpdate {
+  session: string;
+  runId: string;
+  text: string;
+  committed?: TaskLiveTextCommit;
+  /** 当前流式尝试的步次，用于忽略迟到的旧步通知。 */
+  turn?: number;
+  step?: number;
+}
+/** 用量统计：单位为 token。 */
 export interface UsageTotals {
   calls: number;
+  unknownCalls: number;
+  incompleteCalls: number;
   inputTokens: number;
   outputTokens: number;
   cacheRead: number;
   cacheWrite: number;
   totalTokens: number;
-  /** 已配置单价部分的费用（元），全部模型都未配置时为 0。 */
-  cost: number;
-  /** 是否所有token都已按单价计费；false 表示存在未配置单价的模型。 */
-  fullyPriced: boolean;
 }
+export const usageSources = ["task", "expert", "skill", "scheduled", "trial", "creation", "team", "subagent", "compaction", "memory", "intent", "schedule-recognition", "security-review"] as const;
+export type UsageSource = typeof usageSources[number];
+export const usageOutcomes = ["completed", "failed", "interrupted", "unknown"] as const;
+export type UsageOutcome = typeof usageOutcomes[number];
 export interface UsageByModel extends UsageTotals {
   provider: string;
   model: string;
-  priced: boolean;
 }
 export interface UsageEntry {
   seq: number;
@@ -130,12 +141,16 @@ export interface UsageEntry {
   at: number;
   provider: string;
   model: string;
+  title: string;
+  source: UsageSource;
+  outcome: UsageOutcome;
+  measured: boolean;
+  breakdown: boolean;
   inputTokens: number;
   outputTokens: number;
   cacheRead: number;
   cacheWrite: number;
   totalTokens: number;
-  cost: number | null;
 }
 export interface UsagePage {
   items: UsageEntry[];
@@ -145,25 +160,26 @@ export interface UsagePage {
 export interface UsageQuery {
   provider?: string;
   model?: string;
+  source?: UsageSource;
+  outcome?: UsageOutcome;
+  from?: number;
+  until?: number;
+  /** 固定总览、分页和导出共用的记录上界。 */
+  through?: number;
   before?: number;
   limit?: number;
 }
-export interface ModelPrice {
-  provider: string;
-  model: string;
-  /** 每百万 token 的单价（元）。 */
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-}
 export interface UsageSummary {
+  through: number;
   totals: UsageTotals;
   byModel: UsageByModel[];
-  pricedModels: ModelPrice[];
+  byDay: Array<{ day: string; calls: number; totalTokens: number }>;
+  bySource: Array<{ source: UsageSource; calls: number; totalTokens: number }>;
+  bySession: Array<{ session: string; title: string; calls: number; totalTokens: number }>;
+  models: Array<{ provider: string; model: string }>;
 }
 export interface Snapshot {
-  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review" | "trial" | "unsaved"; message: string; name?: string; title?: string}>;
+  artifactStates?: Record<string,{state: "saved" | "failed" | "pending" | "review" | "trial" | "unsaved"; message: string; name?: string; title?: string; format?: string}>;
   projects?: import('./projects').Project[];
   /** 当前账号可见、仍可从侧栏找到的待处理事项（等待中、超时、执行已中断）。 */
   pending?: PendingItem[];
@@ -177,6 +193,7 @@ export interface ConnectorToolBinding {
   name: string;
   host?: string;
   connectorSlug: string;
+  connectorName?: string;
   toolName: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
@@ -234,6 +251,10 @@ export interface Start {
   materialFiles?: MaterialGrant[];
   /** 已导入的通用附件 ID，由主进程绑定到本轮任务。 */
   attachments?: string[];
+  /** 用户点击发送的时间，用于计算任务总耗时（与 requestId 关联）。 */
+  clickedAt?: number;
+  /** 意图识别得到的本轮交付方式；缺失或 auto 时由正式执行模型结合上下文判断。 */
+  delivery?: DeliveryIntent;
 }
 export interface ExpertMarketAccess {
   bundle: string;
@@ -276,6 +297,9 @@ export interface ExpertMarketItem {
   version_count: number;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   created_at?: string;
   updated_at?: string;
 }
@@ -288,6 +312,7 @@ export interface ExpertMarketList {
   total: number;
   page: number;
   page_size: number;
+  categories?: string[];
 }
 export interface ExpertMarketRecommendation extends ExpertMarketItem {
   reason: string;
@@ -324,6 +349,9 @@ export interface SkillMarketItemInfo {
   latest_version: string;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   status: string;
   updated_at?: string;
 }
@@ -361,6 +389,7 @@ export interface ConnectorPluginInfo {
   mcpUrl: string;
   scheduledTools?: string[];
   status: string;
+  unavailableReason?: string;
 }
 export interface ConnectorDraftInput {
   displayName: string;
@@ -386,6 +415,9 @@ export interface ConnectorMarketItemInfo {
   latest_version: string;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   updated_at?: string;
 }
 export interface ConnectorMarketVersionInfo {
@@ -436,6 +468,7 @@ export interface ExpertInfo {
   bundle?: string;
   installed?: boolean;
   updateAvailable?: boolean;
+  unavailableReason?: string;
   skills: string[];
   packageSkills: { id: string; name: string; version: string; tools: string[] }[];
   skillRefs?: Array<SkillReference & { name: string }>;
@@ -475,6 +508,9 @@ export interface ExpertDraftSkill {
   instructions: string;
   tools: string[];
   actions?: SkillAction[];
+  resources?: ExpertResource[];
+  /** 随包技能自己的目录，运行时读取该技能资源/模板用。 */
+  dir?: string;
 }
 export interface ExpertResource {
   name: string;
@@ -561,6 +597,14 @@ export type CapabilityIntentAction =
   | "enable"
   | "clarify";
 export type CapabilityIntentKind = "expert" | "skill" | "connector";
+export type DeliveryMode = "chat" | "document" | "specialized" | "edit" | "auto";
+export type DeliveryFormat = "md" | "docx" | "pdf" | "xlsx" | "csv" | "pptx";
+export interface DeliveryIntent {
+  mode: DeliveryMode;
+  formats?: DeliveryFormat[];
+  explicitFormat?: boolean;
+  useTemplate?: boolean;
+}
 export interface CapabilityIntent {
   action: CapabilityIntentAction;
   kind?: CapabilityIntentKind;
@@ -568,6 +612,7 @@ export interface CapabilityIntent {
   question?: string;
   connectorName?: string;
   connectorPurpose?: string;
+  delivery?: DeliveryIntent;
 }
 export type CapabilityClarificationRequest = Pick<Start, "requestId" | "prompt" | "mode" | "workspace" | "session" | "groupId" | "projectId"> & {
   question?: string;
@@ -590,6 +635,7 @@ export interface SkillInfo {
   connectors?: string[];
   installed: boolean;
   disabled?: boolean;
+  unavailableReason?: string;
   source?: "user" | "expert" | "market" | "project" | "bundled";
   packageId?: string;
   version?: string;
@@ -620,9 +666,13 @@ export interface ConnectorAccount {
   username: string;
 }
 export interface DesktopAuthState {
-  status: "checking" | "signed-out" | "waiting" | "exchanging" | "signed-in";
+  status: "checking" | "opening" | "signed-out" | "waiting" | "exchanging" | "signed-in";
   account?: ConnectorAccount;
   message?: string;
+  schoolName?: string;
+  schoolHost?: string;
+  configError?: string;
+  canRecheck?: boolean;
 }
 export interface CapabilityCatalog {
   experts: ExpertInfo[];
@@ -640,6 +690,8 @@ export interface ProviderSettings {
 export interface Settings {
   provider?: string;
   model: string;
+  /** 可选的轻量意图分类模型；留空沿用当前模型。 */
+  intentModel?: string;
   apiKey: string;
   baseURL?: string;
   providers?: Record<string, ProviderSettings>;
@@ -660,9 +712,11 @@ export interface MemoryState {
 export interface LearnedMemoryState {
   status: "off" | "starting" | "ready" | "unavailable" | "model";
   items: MemoryEntry[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
   persona?: string;
   scenes?: Array<{ path: string; summary?: string }>;
-  summariesPaused?: boolean;
 }
 export interface Base {
   id: string;
@@ -719,6 +773,12 @@ export interface StartupSettings {
   enabled: boolean;
   supported: boolean;
 }
+export type MarkdownExportFormat = "docx" | "pdf";
+export interface MarkdownExportResult {
+  status: "success" | "cancelled" | "failed";
+  fileName?: string;
+  message?: string;
+}
 export interface Api {
   collab: CollabApi;
   groups: GroupApi;
@@ -726,8 +786,13 @@ export interface Api {
   library: LibraryApi;
   /** 同步 Windows 标题栏（最小化/最大化/关闭）的底色与图标色，随深浅色主题切换。 */
   setWindowTheme?(theme: "dark" | "light"): Promise<void>;
+  /** 主窗口标题栏左上角菜单：在按钮位置弹出系统编辑/帮助菜单。 */
+  showTitlebarMenu?(menu: "edit" | "help" | "about", position: { x: number; y: number }): Promise<void>;
+  onWindowMenuAction?(fn: (action: "check-update") => void): () => void;
   /** 直接读取任务产物的字节（用于右侧预览，不依赖磁盘文件）。 */
   artifactBytes?(id: string): Promise<{ name: string; buffer: Uint8Array }>;
+  /** 将已登记的 Markdown 产物本地导出为 Word 或 PDF 副本，不新增任务产物。 */
+  exportMarkdownArtifact(artifactId: string, format: MarkdownExportFormat): Promise<MarkdownExportResult>;
   agents(): Promise<AgentSummary[]>;
   waitForStartup(): Promise<void>;
   /** 统一判断这条自由输入该走普通任务、创建、继续草稿、试运行还是启用。 */
@@ -735,7 +800,11 @@ export interface Api {
     message: string;
     session?: string;
     draftId?: string;
+    requestId?: string;
+    clickedAt?: number;
   }): Promise<CapabilityIntent>;
+  cancelCapabilityIntent(requestId: string): Promise<void>;
+  onTaskLiveText(fn: (update: TaskLiveTextUpdate) => void): () => void;
   clarifyCapabilityCreation(input: CapabilityClarificationRequest): Promise<{ runId: string; sessionId: string }>;
   state(cursor?: { session: string; draftId?: string; after: number }): Promise<Snapshot>;
   workspace(): Promise<string | undefined>;
@@ -794,18 +863,16 @@ export interface Api {
   revealWebPrompt(): Promise<boolean>;
   settings(): Promise<Settings>;
   configure(values: Settings): Promise<void>;
-  usageSummary(): Promise<UsageSummary>;
+  usageSummary(query?: UsageQuery): Promise<UsageSummary>;
   usagePage(query?: UsageQuery): Promise<UsagePage>;
-  usageExport(query?: UsageQuery): Promise<boolean>;
-  setModelPrice(value: ModelPrice): Promise<void>;
-  removeModelPrice(provider: string, model: string): Promise<void>;
+  usageExport(query?: UsageQuery, format?: "csv" | "jsonl"): Promise<boolean>;
   clearUsage(): Promise<number>;
   memory(): Promise<MemoryState>;
   setMemoryEnabled(enabled: boolean): Promise<MemoryState>;
   addMemory(text: string): Promise<MemoryState>;
   editMemory(id: string, text: string): Promise<MemoryState>;
   removeMemory(id: string): Promise<MemoryState>;
-  learnedMemory(projectId?: string): Promise<LearnedMemoryState>;
+  learnedMemory(projectId?: string, page?: number): Promise<LearnedMemoryState>;
   learnedMemorySources(projectId?: string): Promise<MemoryEntry[]>;
   editLearnedMemory(projectId: string | undefined, id: string, text: string): Promise<void>;
   removeLearnedMemory(projectId: string | undefined, id: string): Promise<void>;
@@ -837,6 +904,7 @@ export interface Api {
   desktopAuthCancel(): Promise<void>;
   desktopAuthRestore(): Promise<void>;
   desktopAuthLogout(): Promise<void>;
+  desktopAuthReloadConfig(): Promise<DesktopAuthState>;
   onDesktopAuthChanged(fn: (state: DesktopAuthState) => void): () => void;
   connectorPlugins(): Promise<ConnectorPluginInfo[]>;
   connectorMarket(params?: {
@@ -886,12 +954,6 @@ export interface Api {
   expertMarketResolveShare(code: string): Promise<ExpertShareResolve>;
   expertMarketPendingShare(): Promise<string>;
   onExpertShareCode(fn: (code: string) => void): () => void;
-  expertMarketPublish(id: string, version?: string, changelog?: string): Promise<{
-    bundle: string;
-    version: string;
-    status: string;
-    repeated: boolean;
-  }>;
   skillMarket(params?: {
     q?: string;
     category?: string;
@@ -914,6 +976,7 @@ export interface Api {
   expertDraftForSession(session: string): Promise<ExpertDraft | undefined>;
   createSkillDraft(): Promise<ExpertDraft>;
   skillPackage(action: "import" | "import-directory" | "export" | "export-market" | "install" | "disable" | "enable" | "uninstall", id?: string): Promise<CapabilityCatalog | null>;
+  expertPackage(id: string): Promise<boolean>;
   skillDependents(id: string): Promise<{ experts: string[]; schedules: string[] }>;
   expertDraft(id: string): Promise<ExpertDraft>;
   saveExpertDraft(input: {
@@ -935,6 +998,8 @@ export interface Api {
   onUpdate(fn: (state: UpdateState) => void): () => void;
   uiState(): Promise<UiSelection>;
   rememberUi(value: UiSelection): Promise<void>;
+  pendingReadState(): Promise<string[]>;
+  markPendingRead(ids: string[]): Promise<string[]>;
   startup(): Promise<StartupSettings>;
   setStartup(enabled: boolean): Promise<StartupSettings>;
   setActiveSession(session: string): Promise<void>;

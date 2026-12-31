@@ -1,0 +1,37 @@
+/* 仅修改浅色左侧栏已有元素的前景色和背景色。
+   参考文件，不在应用中直接导入。 */
+html:not([data-theme="dark"]) .app-body > aside.shell-sidebar {
+  background-color: #f5f5f5;
+
+  /* 原图标遮罩用 currentColor，选中与未选中都只改前景色。 */
+  & > .primary-nav .nav-icon {
+    color: #333333;
+  }
+
+  /* 仅普通状态。已打开、悬停、按下和键盘焦点沿用原规则。 */
+  & > .sidebar-head .sidebar-head-actions
+    :is(.sidebar-toggle, .pending-nav-head):not(.on, :hover, :active, :focus-visible, :disabled) {
+    color: #333333;
+    background-color: transparent;
+  }
+
+  & > .sidebar-history {
+    /* 仅默认图标。保留用户指定的行内颜色。 */
+    & .group-label > svg:first-child {
+      color: #333333;
+    }
+    & .groups-create:not(:hover, :active, :focus-visible, :disabled) {
+      color: #888888;
+    }
+    & .sidebar-session-more:not(:hover, :active, :focus-visible, :disabled, [aria-expanded="true"]) {
+      color: #666666;
+    }
+
+    /* 建议悬停色。选中项继续使用原有的 #E5E5E5。 */
+    & .sidebar-task:not(.current):hover,
+    & .group-label:hover,
+    & .recent-more:hover {
+      background-color: #ededed;
+    }
+  }
+}

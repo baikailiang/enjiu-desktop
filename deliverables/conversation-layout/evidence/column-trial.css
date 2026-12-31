@@ -1,0 +1,27 @@
+/* 只在隔离测试会话中注入验证过。请按 IMPLEMENT.md 处理底部其他节点、断点与拖拽上限。 */
+.session.conversation[data-session-text] {
+  container-type: inline-size;
+  --session-col: min(778px, 100cqi - 64px, 100%);
+}
+.session.conversation[data-session-text] :is(.history-wrap, .history, .conversation-footer, .turn, .reply-wrap, .turn-result, .task-progress, .task-composer) {
+  min-inline-size: 0;
+}
+.session.conversation[data-session-text] :is(.history, .conversation-footer) {
+  padding-inline: 0;
+}
+.session.conversation[data-session-text] .history > .turn,
+.session.conversation[data-session-text] .conversation-footer > .task-composer {
+  box-sizing: border-box;
+  inline-size: var(--session-col);
+  margin-inline: auto;
+}
+@media (width > 920px) {
+  .app-body.with-artifact-preview:has(.session.conversation[data-session-text]) {
+    --occupied-side: min(var(--sidebar-width, 252px), 28vw);
+    grid-template-columns: var(--occupied-side) minmax(0, 1fr)
+      clamp(300px, var(--artifact-preview-width, clamp(300px, 42vw, 760px)), 100% - var(--occupied-side) - 360px);
+  }
+  .app-body.sidebar-collapsed.with-artifact-preview:has(.session.conversation[data-session-text]) {
+    --occupied-side: 64px;
+  }
+}

@@ -105,12 +105,14 @@ export function createLocalSkills(root: string) {
         ?.replace(/^\[|\]$/g, "")
         .split(/[\s,]+/)
         .filter(Boolean);
+      const category = (field("category") || "").trim().slice(0, 40);
       configuration = {
         name: field("name") || "导入的技能",
         description: field("description") || "本地导入的工作方法",
         instructions: parts?.[2] ?? raw,
         actions: directory ? readSkillActions(directory) : undefined,
         ...(allowed?.length ? { tools: allowed } : {}),
+        ...(category ? { category } : {}),
       };
       if (directory) {
         const resourceDir = join(directory, "resources");
@@ -194,6 +196,7 @@ export function createLocalSkills(root: string) {
     return {
       key: skillKey(id, version),
       name: manifest.name,
+      category: manifest.category ?? "",
       description: manifest.description,
       source: "user",
       version,
@@ -214,6 +217,7 @@ export function createLocalSkills(root: string) {
     return {
       key: skillKey(draft.id, version),
       name: draft.name,
+      category: draft.category ?? "",
       description: draft.description,
       source: "user",
       version,

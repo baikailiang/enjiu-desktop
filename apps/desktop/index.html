@@ -11,18 +11,99 @@
     <script src="startup.js"></script>
     <link rel="stylesheet" href="app.css" />
     <style>
-      .startup-screen { min-height: 100vh; display: grid; place-content: center; text-align: center; gap: 12px; color: #454b55; font: 14px system-ui, sans-serif; }
-      .startup-screen img { width: 44px; height: 44px; margin: 0 auto; }
-      .startup-screen p { margin: 0; }
-      html[data-theme="dark"] body { background: #16171a; }
-      html[data-theme="dark"] .startup-screen { color: #9fa3a9; }
+      /* 启动屏背景与应用登录页一致：纯白底 + 三团柔光 + 浅色细点阵。
+         这些样式必须内联在 index.html 里：启动屏要在 app.css 解析完成前就能绘制，
+         否则进程刚打开的那一瞬会是一片纯白的窗口。 */
+      body { margin: 0; background: #ffffff; }
+      .startup-screen {
+        position: relative;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background: #ffffff;
+        color: #6b6d73;
+        font: 14px/22px "Microsoft YaHei", "微软雅黑", system-ui, sans-serif;
+      }
+      /* 柔光层：与 style.css 中 .desktop-login-aurora 同坐标、同色值（暖色 / 浅紫 / 浅蓝） */
+      .startup-aurora {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .startup-aurora span {
+        position: absolute;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+      }
+      .startup-aurora .aurora-warm {
+        left: 34.7%;
+        top: 44.9%;
+        width: 583px;
+        height: 583px;
+        background: linear-gradient(180deg, rgba(255, 176, 124, .30) 0%, rgba(237, 111, 196, .30) 50%, rgba(85, 119, 255, .30) 100%);
+        filter: blur(120px);
+      }
+      .startup-aurora .aurora-violet {
+        left: 74.4%;
+        top: 31.8%;
+        width: 490px;
+        height: 490px;
+        background: rgba(177, 156, 255, .30);
+        filter: blur(120px);
+      }
+      .startup-aurora .aurora-blue {
+        left: 66.9%;
+        top: 78.8%;
+        width: 533px;
+        height: 533px;
+        background: rgba(156, 202, 255, .66);
+        filter: blur(110px);
+      }
+      /* 点阵：10px 网格、0.8px 点半径，比登录页更细一档，远看是雾面颗粒、近看每颗点清晰不糊 */
+      .startup-aurora::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(circle, rgba(255, 255, 255, .30) 0 .8px, rgba(255, 255, 255, .10) 1.2px, rgba(255, 255, 255, 0) 1.6px);
+        background-size: 10px 10px;
+      }
+      .startup-brand {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+      }
+      .startup-brand img { width: 56px; height: 56px; object-fit: contain; }
+      .startup-brand p { margin: 0; letter-spacing: .01em; }
+      html[data-theme="dark"] body { background: #0d0f14; }
+      html[data-theme="dark"] .startup-screen { background: #0d0f14; color: #96a2b7; }
+      html[data-theme="dark"] .startup-aurora .aurora-warm {
+        background: linear-gradient(180deg, rgba(255, 176, 124, .10) 0%, rgba(237, 111, 196, .12) 50%, rgba(85, 119, 255, .16) 100%);
+      }
+      html[data-theme="dark"] .startup-aurora .aurora-violet { background: rgba(139, 127, 255, .13); }
+      html[data-theme="dark"] .startup-aurora .aurora-blue { background: rgba(70, 130, 220, .22); }
+      html[data-theme="dark"] .startup-aurora::after {
+        background-image: radial-gradient(circle, rgba(255, 255, 255, .055) 0 .8px, rgba(255, 255, 255, .018) 1.2px, rgba(255, 255, 255, 0) 1.6px);
+        background-size: 10px 10px;
+      }
     </style>
   </head>
   <body>
     <div id="root">
       <main class="startup-screen">
-        <img src="brand.png" alt="" />
-        <p id="startup-status" role="status">正在启动 Steplume…</p>
+        <div class="startup-aurora" aria-hidden="true">
+          <span class="aurora-warm"></span>
+          <span class="aurora-violet"></span>
+          <span class="aurora-blue"></span>
+        </div>
+        <div class="startup-brand">
+          <img src="brand.png" alt="Steplume" />
+          <p id="startup-status" role="status">正在启动 Steplume…</p>
+        </div>
       </main>
     </div>
   </body>

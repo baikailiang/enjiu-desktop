@@ -11,6 +11,9 @@ export interface ConnectorMarketItem {
   latest_version: string;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   updated_at?: string;
 }
 

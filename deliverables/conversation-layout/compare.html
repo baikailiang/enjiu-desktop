@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>桌面端会话 · 最终优化方案</title>
+<style>
+:root{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#1d2631;background:#f5f6f8;font-size:14px;--brand:#4338ca}
+*{box-sizing:border-box}
+body{max-width:1960px;margin:auto;padding:26px clamp(16px,3vw,52px) 48px}
+a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}
+button,input{font:inherit;cursor:pointer;accent-color:var(--brand)}
+button{background:transparent;border:0;color:#566075;padding:8px 13px;border-radius:7px;white-space:nowrap}
+button[aria-pressed=true]{color:white;background:#212735}
+button:hover:not([aria-pressed=true]){background:#e8e9f6;color:var(--brand)}
+:focus-visible{outline:3px solid #7476fe;outline-offset:3px}
+small,.note{font-size:13px;color:#596777;line-height:1.7}
+h1,h2,p,figure{margin:0}h1{font-size:24px;letter-spacing:.25px}h2{font-size:18px;margin-bottom:7px;line-height:1.5}
+header,.row,.tools,figcaption,nav,.metrics,.readout,.links{display:flex;align-items:center}
+header,.row,figcaption,.readout{justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{margin:0 0 20px}nav,.tools,.links{gap:4px;flex-wrap:wrap}
+nav{border:1px solid #dfe3e9;background:#fff;border-radius:11px;padding:4px}
+.tools{font-size:13px}.tools label{margin-left:10px;display:flex;align-items:center;gap:3px}
+.readout{margin:15px 0 12px;padding:17px 20px;background:#fff;border-radius:12px;border:1px solid #e1e4ec}
+.copy{max-width:900px;flex:1 1 510px}
+.copy p{line-height:1.7;color:#4d586c}
+.metrics{gap:25px;flex-wrap:wrap}
+.metrics div{display:grid;gap:3px;min-width:84px}.metrics strong{color:var(--brand);font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.shots.single{grid-template-columns:minmax(0,1fr)}
+figure{min-width:0;background:#fff;box-shadow:0 3px 14px #22344d06;border:1px solid #dfe3e9;border-radius:12px;overflow:hidden}
+figcaption{padding:12px 15px;background:#fbfcfe;border-bottom:1px solid #e7e8ee;font-size:13px}
+figcaption b{font-size:14px}
+.frame{width:100%;overflow:auto}
+.stage{position:relative;max-width:1440px;margin:auto}
+img{display:block;width:100%;height:auto}
+.note{margin:12px 0 22px}
+.links{gap:10px 24px;line-height:1.8}
+.links a{font-size:13px}footer{padding-top:14px;border-top:1px solid #dfe3e9}
+@media(max-width:1000px){.shots{grid-template-columns:1fr}.metrics{gap:16px}body{padding-top:18px}}
+@media(min-width:1001px) and (max-width:1280px){.tools{width:100%}}
+</style></head>
+<body>
+<header><h1>聊天与任务 · 最终优化方案</h1><small>实测对照　/　同一套 Electron 组件　/　单位 px</small></header>
+<div class="row"><nav id="states" aria-label="场景"></nav>
+<div class="tools"><button data-view="both">并排对照</button><button data-view="actual">当前版本</button><button data-view="target">临时预览</button></div></div>
+<section class="readout" aria-live="polite"><div class="copy"><h2 id="title"></h2><p id="info"></p></div><div class="metrics" id="metrics"></div></section>
+<div id="shots" class="shots"></div>
+<p class="note">点图查看原尺寸。试验图来自隔离窗口中的临时样式，仅验证排版、列宽、输入框外观和滚动位置。未改动应用源代码，Markdown 解析与真实交互仍待实施。窄窗图采用额外的长文本、长链接、表格和代码块进行测试。</p>
+<footer><h2>核对资料</h2><div class="links">
+<a href="reference/ask.png">蓝湖聊天稿</a><a href="reference/task.png">蓝湖任务稿</a><a href="evidence/review-markdown-final.png">Markdown 异常复现</a><a href="tested-widths.json">实测宽度</a><a href="IMPLEMENT.md">AI Coding 实施单</a>
+</div></footer>
+<script>
+const cases=[{"label":"聊天","k":"short-final","w":1440,"h":900,"title":"聊天正文与原有输入框共用一列","info":"用户气泡保留蓝色并对齐右边界。聊天输入框改成上方编辑、下方操作，仍使用现有功能。这里尚未修复 Markdown 硬换行，段落实际换行请按实施单验收。","a":"宽 778","b":"高 124","files":["review-short-final","r3-short-final"]},{"label":"任务","k":"task","w":1440,"h":900,"title":"任务结果和聊天共用基础排版","info":"任务报告标题用 18/23，正文用 14/20，单行结论用 14/17，清单用 14/24。产物卡沿用现有样式与菜单，只跟随内容列宽度。","a":"14 / 24","b":"高 124","files":["review-task","r3-task"]},{"label":"小窗聊天","k":"smallAsk","w":800,"h":560,"title":"窗口缩到最小时，两边仍留出空间","info":"在 800 × 560 的测试窗口中，会话区实际可用宽度为 576。正文和输入框同为 512，距会话区左右边界各 32。滚动条包含在留白中。","a":"宽 512","b":"边距 32","files":["resp-ask-800","resp-newAsk-800"]},{"label":"小窗任务","k":"smallDo","w":800,"h":650,"title":"清单和长文本按可用宽度换行","info":"进度、结果和输入区采用相同边界，宽表格及代码块只允许在各自容器内横向滚动。回到最新进度按钮为原有控件。","a":"宽 512","b":"边距 32","files":["resp-task-800","resp-newTask-800"]},{"label":"分屏","k":"split","w":921,"h":720,"title":"右侧文件预览要给左侧会话留空间","info":"当前会话区宽约 278。试验限制预览区的实际宽度，把会话区至少保留到 360。窄栏工具和附件还需做实际交互回归。","a":"会话 360","b":"宽 296","files":["resp-split-921","resp-newSplit-921"]},{"label":"拖宽后缩窗","k":"drag","w":1100,"h":800,"title":"复现窗口缩小后正文消失","info":"先在 1440 窗口打开预览，再把分隔线向左拖 335px，随后把窗口缩至 1100。原版会话区变为 0，试验版为 360。右侧文件内容样式保持现状。","a":"会话 360","b":"宽 296","files":["resp-dragged-1100","resp-trial-drag-1100"]},{"label":"长回答生成中","k":"long-live","w":1440,"h":900,"title":"同一条 38 段追加文本，生成中的最后一段","info":"请在同一列切换到“长回答完成”，观察最后一段的纵坐标。当前位置会随输入框高度和列宽变化，只比较同一列的两个阶段。","a":"原版 y721","b":"试验 y630","files":["review-long-live","r3-long-live"]},{"label":"长回答完成","k":"long-final","w":1440,"h":900,"title":"生成结束后，最后一段保持原位","info":"原版最后一段从 y721 移至 y753。试验版在两个阶段均为 y630。状态文字与原有悬停操作共用稳定的尾部空间，未增加新操作。","a":"位移 32","b":"位移 0","files":["review-long-final","r3-long-final"]}];
+const byId=id=>document.getElementById(id);
+let selected=1,view='both';
+const el=(tag,txt)=>{const n=document.createElement(tag);n.textContent=txt;return n};
+function frame(data,isActual){
+ const file='evidence/'+data.files[isActual?0:1]+'.png';
+ const panel=el('figure',''),cap=el('figcaption',''),title=(isActual?'当前版本':'临时样式预览')+' · '+data.label;
+ cap.append(el('b',title),el('small',data.w+' × '+data.h));
+ const viewport=el('div','');viewport.className='frame';
+ const stage=el('div','');stage.className='stage';stage.style.maxWidth=data.w+'px';
+ const a=el('a','');a.href=file;a.target='_blank';
+ const img=new Image();img.src=file;img.alt=title;img.width=data.w;img.height=data.h;a.append(img);stage.append(a);viewport.append(stage);panel.append(cap,viewport);return panel;
+}
+function draw(){
+ const d=cases[selected];byId('title').textContent=d.title;byId('info').textContent=d.info;
+ byId('metrics').replaceChildren(...[d.a,d.b].map(num=>{const metric=el('div','');metric.append(el('strong',num));return metric}));
+ [...byId('states').children].forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===selected)));
+ document.querySelectorAll('[data-view]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.view===view)));
+ const pair=byId('shots');pair.classList.toggle('single',view!=='both');pair.replaceChildren();
+ if(view!=='target')pair.append(frame(d,true));if(view!=='actual')pair.append(frame(d,false));
+}
+cases.forEach((d,i)=>{const btn=el('button',d.label);btn.onclick=()=>{selected=i;draw()};byId('states').append(btn)});
+document.querySelectorAll('[data-view]').forEach(btn=>btn.onclick=()=>{view=btn.dataset.view;draw()});draw();
+</script></body></html>

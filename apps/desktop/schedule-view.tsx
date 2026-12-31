@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CapabilityCatalog, ConnectorPluginInfo, Snapshot } from "../../packages/contracts";
 import type { ScheduleDraft, ScheduleOptions, SchedulePlan, ScheduleRun, ScheduleRunCursor, ScheduleRunFilter, ScheduleView } from "../../packages/contracts/schedule";
 import { emptySchedule, nextScheduleAt, scheduleFrequency } from "../../packages/agent-engine/schedule-time";
 import { beijingTime, RunOptions, ScheduleDialog, ScheduleEditor } from "./schedule-editor";
-import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
+import { SecuritySelect } from "./security-select";
 import "./schedule.css";
 
 const api = window.desk;
@@ -16,8 +19,13 @@ const triggers: Record<ScheduleRun["trigger"], string> = {
 };
 const isPending = (row: ScheduleRun) => row.status === "queued" || row.status === "running";
 const isFailed = (row: ScheduleRun) => row.status === "failed" || row.status === "authorization" || row.status === "interrupted";
-const mark = (name: string) => name.replace(/^每周|^本周|^每月/, "").slice(0, 1);
 const clock = (at?: number) => at ? beijingTime.format(at) : "—";
+function recordClock(at?: number) {
+  if (!at) return "—";
+  const parts = beijingTime.formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("month")}月${part("day")}日 ${part("hour")}:${part("minute")}`;
+}
 function duration(row: ScheduleRun) {
   if (!row.startedAt || !row.finishedAt) return "—";
   const seconds = Math.max(0, Math.round((row.finishedAt - row.startedAt) / 1000));
@@ -60,6 +68,17 @@ function resumeBlock(plan: SchedulePlan) {
 const pageSize = 50;
 const recordFilter = (value: string): ScheduleRunFilter =>
   value === "成功" ? "completed" : value === "待确认" ? "review" : value === "失败" ? "failed" : value === "未读" ? "unread" : "all";
+const recordResultOptions = [
+  { value: "全部", label: "全部结果" }, { value: "成功", label: "成功" }, { value: "待确认", label: "待确认" },
+  { value: "失败", label: "失败" }, { value: "未读", label: "未读" },
+] as const;
+const recordRangeOptions = [
+  { value: "7", label: "近 7 天" }, { value: "30", label: "近 30 天" }, { value: "0", label: "全部时间" },
+] as const;
+const planStatusOptions = [
+  { value: "全部", label: "全部状态" }, { value: "运行中", label: "运行中" }, { value: "待确认", label: "待确认" },
+  { value: "已暂停", label: "已暂停" }, { value: "失败", label: "失败" },
+] as const;
 
 type Tab = "我的计划" | "执行记录";
 type Editor = { draft: ScheduleDraft; title: string; target?: SchedulePlan; paused?: boolean; focusLimit?: boolean; recognitionNotes?: string[] };
@@ -84,7 +103,7 @@ export function SchedulePage(props: {
   const [recognizing, setRecognizing] = useState(false);
   const [recognitionError, setRecognitionError] = useState("");
   const [editor, setEditor] = useState<Editor>();
-  const [detail, setDetail] = useState<{ kind: "plan" | "run"; id: string } | undefined>(() =>
+  const [detail, setDetail] = useState<{ kind: "plan" | "run"; id: string; fromPlan?: string } | undefined>(() =>
     props.initialPlanId ? { kind: "plan", id: props.initialPlanId } : undefined);
   const [more, setMore] = useState<string>();
   const [deleting, setDeleting] = useState<SchedulePlan>();
@@ -97,6 +116,9 @@ export function SchedulePage(props: {
   const [pendingLoading, setPendingLoading] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [settings, setSettings] = useState<ScheduleOptions>();
+  const [resultTip, setResultTip] = useState<{ text: string; left: number; top: number; bottom: number }>();
+  const resultTipRef = useRef<HTMLDivElement>(null);
+  const resultTipTimer = useRef<number | undefined>(undefined);
   const { notify } = useFeedback();
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
@@ -125,6 +147,43 @@ export function SchedulePage(props: {
     return () => { unsub(); window.clearTimeout(timer); };
   }, [refresh]);
   // “更多”菜单：点页面其他位置即收起（点菜单自身或“更多”按钮除外）
+  useEffect(() => {
+    if (!resultTip) return;
+    const hide = (event?: Event) => {
+      if (event?.type === "scroll" && resultTipRef.current?.contains(event.target as Node)) return;
+      window.clearTimeout(resultTipTimer.current);
+      resultTipTimer.current = undefined;
+      setResultTip(undefined);
+    };
+    window.addEventListener("resize", hide);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [resultTip]);
+  useEffect(() => () => window.clearTimeout(resultTipTimer.current), []);
+  useLayoutEffect(() => {
+    if (!resultTip || !resultTipRef.current) return;
+    const node = resultTipRef.current;
+    const margin = 12;
+    const titlebarBottom = document.querySelector<HTMLElement>(".app-titlebar")?.getBoundingClientRect().bottom ?? 40;
+    const safeTop = titlebarBottom + 8;
+    const safeBottom = window.innerHeight - margin;
+    node.style.maxHeight = Math.max(120, safeBottom - safeTop) + "px";
+    const width = node.offsetWidth;
+    const height = node.offsetHeight;
+    const left = Math.min(Math.max(margin, resultTip.left), window.innerWidth - width - margin);
+    let top = resultTip.bottom + 8;
+    if (top + height > safeBottom) {
+      const above = resultTip.top - height - 8;
+      top = above >= safeTop ? above : Math.max(safeTop, safeBottom - height);
+    }
+    top = Math.min(Math.max(safeTop, top), Math.max(safeTop, safeBottom - height));
+    node.style.left = left + "px";
+    node.style.top = top + "px";
+    node.style.visibility = "visible";
+  }, [resultTip]);
   useEffect(() => {
     if (!more) return;
     const close = (event: PointerEvent) => {
@@ -211,10 +270,31 @@ export function SchedulePage(props: {
       startsOn, validity: expired ? "long" : plan.draft.validity, endsOn: expired ? undefined : plan.draft.endsOn },
       title: paused ? "复制为新计划" : "另存为新计划", paused });
   }
-  function openRun(row: ScheduleRun) {
+  function cancelTipHide() {
+    window.clearTimeout(resultTipTimer.current);
+    resultTipTimer.current = undefined;
+  }
+  function leaveResultTip() {
+    cancelTipHide();
+    resultTipTimer.current = window.setTimeout(() => {
+      resultTipTimer.current = undefined;
+      setResultTip(undefined);
+    }, 180);
+  }
+  function showResultTip(target: HTMLElement, text: string) {
+    if (target.scrollWidth <= target.clientWidth) return;
+    cancelTipHide();
+    const rect = target.getBoundingClientRect();
+    setResultTip({ text, left: rect.left, top: rect.top, bottom: rect.bottom });
+  }
+  function openRun(row: ScheduleRun, fromPlan?: string) {
     setMore(undefined);
-    setDetail({ kind: "run", id: row.id });
+    setDetail({ kind: "run", id: row.id, ...(fromPlan ? { fromPlan } : {}) });
     if (row.unread) void api.readScheduleRun(row.id).catch(reportError);
+  }
+  function closeRunDetail() {
+    setDetail((current) => current?.kind === "run" && current.fromPlan
+      ? { kind: "plan", id: current.fromPlan } : undefined);
   }
   function openPending(plan: SchedulePlan) {
     setMore(undefined);
@@ -249,15 +329,13 @@ export function SchedulePage(props: {
     setDetail(undefined);
     setEditor({ draft: { ...plan.draft, limit: plan.count + 1 }, title: "编辑定时工作", target: plan, focusLimit: true });
   };
-  function bindings(draft: ScheduleDraft) {
-    return <div className="schedule-bindings">
-      {draft.projectId && <span>工作区 · {props.state.projects?.find(p=>p.id===draft.projectId)?.name ?? "已移除"}</span>}
-      {draft.expertId && <span>专家 · {expertName(draft.expertId)}</span>}
-      {draft.skills.length > 0 && <span>技能 · {draft.skills.length} 项</span>}
-      {draft.workspace && <span>资料 · {props.state.workspaces.find((item) => item.id === draft.workspace)?.root.split(/[\\/]/).at(-1) ?? "本地文件夹"}</span>}
-      {draft.connectorSelections?.map(selection => <span key={selection.slug}>连接器 · {props.connectorPlugins?.find(item => item.slug === selection.slug)?.displayName ?? selection.slug}</span>)}
-      <span>通知 · {(draft.options ?? defaults)?.notify ? "开启" : "关闭"}</span>
-    </div>;
+  function cardSummary(draft: ScheduleDraft) {
+    const parts: string[] = [draft.expertId ? expertName(draft.expertId) : "通用任务"];
+    if (draft.workspace) parts.push("本地文件 · 需要此设备在线");
+    else if (draft.projectId) parts.push("工作区 · " + (props.state.projects?.find((item) => item.id === draft.projectId)?.name ?? "已移除"));
+    if (draft.skills.length) parts.push("技能 · " + draft.skills.length + " 项");
+    if (draft.connectorSelections?.length) parts.push("连接器 · " + draft.connectorSelections.length + " 个");
+    return parts.join(" · ");
   }
   function facts(draft: ScheduleDraft) {
     const rows: [string, string][] = draft.expertId ? [["专家", expertName(draft.expertId)]] : [];
@@ -272,63 +350,100 @@ export function SchedulePage(props: {
   }
   function card(plan: SchedulePlan) {
     const latest = last(plan), status = planStatus(plan), open = more === plan.id;
-    return <article className="schedule-card" key={plan.id}
+    const blocked = plan.state !== "ended" ? resumeBlock(plan) : undefined;
+    const canRun = plan.state === "active" && !(latest && isPending(latest));
+    const openPlanDetail = () => {
+      setMore(undefined);
+      setDetail({ kind: "plan", id: plan.id });
+    };
+    return <article className={"schedule-card state-" + status.kind} key={plan.id}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        openPlanDetail();
+      }}
       onClick={(event) => {
         const target = event.target as HTMLElement;
         if (target.closest("button, .schedule-more")) return;
-        setMore(undefined);
-        setDetail({ kind: "plan", id: plan.id });
+        openPlanDetail();
       }}>
-      <header><span className="schedule-avatar">{mark(plan.draft.name)}</span>
-        <div><h3>{plan.draft.name}</h3><small>{scheduleFrequency(plan.draft)} {plan.draft.clock} · 北京时间</small></div>
-        <span className={"schedule-state " + status.kind}>{status.label}</span></header>
-      <p>{plan.draft.prompt}</p>
-      {bindings(plan.draft)}
-      {plan.reason && <p className="schedule-reason">{plan.reason}</p>}
-      <footer><small>{plan.nextAt ? "下次 " + clock(plan.nextAt) : "无触发时间"} · {latest ? "上次 " + statuses[latest.status] : "尚未执行"}</small>
+      <div className="schedule-card-main">
+        <div className="schedule-card-title">
+          <h3>{plan.draft.name}</h3>
+          {(status.kind === "paused" || pendingFor(plan) > 0 || (latest && isFailed(latest))) && (
+            <span className="schedule-card-status">
+              {status.kind === "paused" && <span className={"schedule-state " + status.kind}>{status.label}</span>}
+              {pendingFor(plan) > 0 && <button type="button" className="schedule-card-badge schedule-card-confirm" onClick={() => openPending(plan)}>去确认</button>}
+              {latest && isFailed(latest) && <button type="button" className="schedule-card-badge schedule-card-fail" onClick={() => openRun(latest)}>查看原因</button>}
+            </span>
+          )}
+        </div>
+        <p className="schedule-card-summary">{cardSummary(plan.draft)}</p>
+      </div>
+      {plan.reason && plan.reason.trim() !== "已暂停" && <p className="schedule-reason">{plan.reason}</p>}
+      <div className="schedule-card-divider" />
+      <footer className="schedule-card-foot">
+        <span className="schedule-card-when" title={plan.nextAt ? "下次 " + clock(plan.nextAt) : "无触发时间"}>
+          <MaskIcon icon="schedule/time" className="schedule-card-when-icon" />
+          {scheduleFrequency(plan.draft)} {plan.draft.clock}
+        </span>
         <div className="schedule-card-actions">
-          {pendingFor(plan) > 0 && <button type="button" onClick={() => openPending(plan)}>去确认</button>}
-          {latest && isFailed(latest) && <button type="button" onClick={() => openRun(latest)}>查看原因</button>}
-          <button type="button" onClick={() => setDetail({ kind: "plan", id: plan.id })}>查看</button>
-          {plan.state !== "ended" && (() => {
-            const blocked = resumeBlock(plan);
-            if (blocked) return <button type="button" onClick={() => blocked.kind === "count" ? increase(plan) : edit(plan)}>
-              {blocked.kind === "count" ? "提高次数" : "编辑计划"}</button>;
-            return <button type="button" disabled={working} onClick={() => pause(plan)}>{plan.state === "paused" ? "启用" : "暂停"}</button>;
-          })()}
-          <div className="schedule-more">
-            <button type="button" className="schedule-more-toggle" aria-haspopup="menu" aria-expanded={open}
-              onClick={() => setMore(open ? undefined : plan.id)}>更多</button>
-            {open && <div className="schedule-more-menu" role="menu" onClick={(event) => {
-              if ((event.target as HTMLElement).closest("button")) setMore(undefined);
-            }}>
-              {plan.state !== "ended" && <button type="button" role="menuitem" onClick={() => edit(plan)}>编辑计划</button>}
-              {plan.state === "active" && <button type="button" role="menuitem" disabled={working || !!latest && isPending(latest)} onClick={() => requestManual(plan)}>立即执行一次</button>}
-              <button type="button" role="menuitem" onClick={() => clone(plan, plan.state !== "ended")}>{plan.state === "ended" ? "另存为新计划" : "复制为新计划"}</button>
-              {plan.state !== "ended" && <button type="button" role="menuitem" disabled={working}
-                onClick={() => { setMore(undefined); setEnding(plan); }}>结束计划</button>}
-              <button type="button" role="menuitem" className="schedule-danger" onClick={() => { setDeleting(plan); setDiscard(false); }}>删除计划</button>
-            </div>}
+          <div className="schedule-card-controls">
+            {plan.state === "active" && (
+              <button type="button" className="schedule-icon-button" title={canRun ? "立即执行一次" : "任务执行中"}
+                aria-label="立即执行一次" disabled={working || !canRun} onClick={() => requestManual(plan)}>
+                <MaskIcon icon="schedule/run" className="schedule-action-icon" />
+              </button>
+            )}
+            {plan.state !== "ended" && (blocked ? (
+              <button type="button" className="schedule-card-link" onClick={() => blocked.kind === "count" ? increase(plan) : edit(plan)}>
+                {blocked.kind === "count" ? "提高次数" : "编辑计划"}
+              </button>
+            ) : (
+              <button type="button" className="schedule-icon-button" title="编辑计划" aria-label="编辑计划"
+                onClick={() => edit(plan)}>
+                <MaskIcon icon="sidebar/rename" className="schedule-action-icon" />
+              </button>
+            ))}
+            <div className="schedule-more">
+              <button type="button" className="schedule-more-toggle schedule-icon-button" aria-haspopup="menu" aria-expanded={open}
+                aria-label="更多" title="更多" onClick={() => setMore(open ? undefined : plan.id)}>
+                <MaskIcon icon="sidebar/more" className="schedule-action-icon" />
+              </button>
+              {open && <div className="schedule-more-menu" role="menu" onClick={(event) => {
+                if ((event.target as HTMLElement).closest("button")) setMore(undefined);
+              }}>
+                <button type="button" role="menuitem" onClick={() => clone(plan, plan.state !== "ended")}>
+                  <MaskIcon icon="message/copy" className="schedule-menu-icon" />
+                  <span>{plan.state === "ended" ? "另存为新计划" : "复制为新计划"}</span>
+                </button>
+                {plan.state !== "ended" && <button type="button" role="menuitem" disabled={working}
+                  onClick={() => { setMore(undefined); setEnding(plan); }}>
+                  <MaskIcon icon="schedule/end" className="schedule-menu-icon" />
+                  <span>结束计划</span>
+                </button>}
+                <button type="button" role="menuitem" className="schedule-danger" onClick={() => { setDeleting(plan); setDiscard(false); }}>
+                  <MaskIcon icon="sidebar/delete" className="schedule-menu-icon" />
+                  <span>删除计划</span>
+                </button>
+              </div>}
+            </div>
+            {plan.state !== "ended" && !blocked && (
+              <button type="button" className="schedule-toggle" role="switch"
+                aria-checked={plan.state === "active"} aria-label={plan.state === "paused" ? "启用" : "暂停"}
+                disabled={working} onClick={() => pause(plan)} />
+            )}
           </div>
-        </div></footer>
+        </div>
+      </footer>
     </article>;
   }
 
   const now = Date.now();
-  const weekly = stats?.weekTotal ?? 0;
-  const weeklyCompleted = stats?.weekCompleted ?? 0;
-  const weeklyFinished = stats?.weekFinished ?? 0;
-  const pending = stats?.pending ?? 0;
   const unread = stats?.unread ?? 0;
   const active = plans.filter((plan) => plan.state !== "ended" || planStatus(plan).kind === "running" || planStatus(plan).kind === "review");
-  const next = active.filter((plan) => !!plan.nextAt).sort((a, b) => a.nextAt! - b.nextAt!)[0];
   const ended = plans.filter((item) => !active.includes(item));
-  const planCounts: Record<string, number> = { 全部: active.length };
-  for (const plan of active) {
-    const kind = planStatus(plan).kind;
-    const label = kind === "running" ? "运行中" : kind === "review" ? "待确认" : kind === "paused" ? "已暂停" : kind === "failed" ? "失败" : "";
-    if (label) planCounts[label] = (planCounts[label] ?? 0) + 1;
-  }
   const displayPlans = active.filter((plan) => filter === "全部" || planStatus(plan).label === filter ||
     (filter === "待确认" && planStatus(plan).kind === "review") ||
     (filter === "已暂停" && planStatus(plan).kind === "paused") ||
@@ -338,58 +453,71 @@ export function SchedulePage(props: {
   const deletingPending = deleting ? stats?.reviewByPlan[deleting.id] ?? 0 : 0;
 
   return <section className="schedule-page" aria-label="定时工作">
-    {props.projectId && <p className="schedule-workspace">
-      <span className="schedule-workspace-label">工作区</span>
-      <strong>{props.state.projects?.find(p=>p.id===props.projectId)?.name ?? "已移除"}</strong>
-    </p>}
-    <div className="schedule-head"><nav aria-label="定时工作页签" role="tablist">
-      {(["我的计划", "执行记录"] as const).map((item) => <button type="button" key={item} role="tab"
-        aria-selected={tab === item} onClick={() => switchTab(item)}>{item}{item === "执行记录" && unread > 0 ? " " + unread : ""}</button>)}
-      </nav><div>
-      {tab === "执行记录" ? <button type="button" disabled={!total || working}
-        onClick={() => void act(() => api.exportScheduleLog({ projectId: props.projectId, filter: recordFilter(filter), rangeDays: range }))}>导出记录</button> :
-        <button type="button" disabled={!defaults} onClick={() => defaults && setSettings(defaults)}>运行设置</button>}
-      <button className="schedule-primary" type="button" disabled={!snapshot} onClick={() => setChoice("new")}>＋ 新建定时工作</button>
-    </div></div>
-    <p className="schedule-sub">{tab === "我的计划" ? "创建和管理定时计划，让重复工作按设定的时间执行。" : "查看每次执行的触发时间、运行结果和产出去向。"}</p>
+    <div className="schedule-title-row">
+      <h1>定时工作</h1>
+      {props.projectId && <p className="schedule-workspace">
+        <span className="schedule-workspace-label">工作区</span>
+        <strong>{props.state.projects?.find(p=>p.id===props.projectId)?.name ?? "已移除"}</strong>
+      </p>}
+    </div>
+    <div className="schedule-head">
+      <nav aria-label="定时工作页签" role="tablist">
+        {(["我的计划", "执行记录"] as const).map((item) => <button type="button" key={item} role="tab"
+          aria-selected={tab === item} onClick={() => switchTab(item)}>{item}{item === "执行记录" && unread > 0 ? " " + unread : ""}</button>)}
+      </nav>
+      <div className="schedule-toolbar">
+        {tab === "执行记录" ? <>
+          <SecuritySelect className="schedule-filter-select" label="记录结果" value={filter} options={recordResultOptions}
+            onChange={setFilter} />
+          <SecuritySelect className="schedule-filter-select" label="记录范围" value={String(range)} options={recordRangeOptions}
+            onChange={(value) => setRange(Number(value))} />
+          <button type="button" className="schedule-toolbar-button" disabled={!total || working}
+            onClick={() => void act(() => api.exportScheduleLog({ projectId: props.projectId, filter: recordFilter(filter), rangeDays: range }))}>导出记录</button>
+        </> : <>
+          <button type="button" className="schedule-toolbar-button" disabled={!defaults}
+            onClick={() => defaults && setSettings(defaults)}>运行设置</button>
+          <SecuritySelect className="schedule-filter-select" label="计划状态" value={filter} options={planStatusOptions}
+            onChange={setFilter} />
+        </>}
+        {tab !== "执行记录" && <button className="schedule-primary schedule-new-btn" type="button" disabled={!snapshot} onClick={() => setChoice("new")}>
+          <MaskIcon icon="composer/composer-add" className="schedule-toolbar-icon" />
+          新建定时工作
+        </button>}
+      </div>
+    </div>
     {error && <InlineMessage tone="error" action={{ label: "重试", onClick: () => void refresh() }}>{error}</InlineMessage>}
-    {!snapshot && !error && <p>正在读取计划…</p>}
+    {!snapshot && !error && <p className="schedule-loading">正在读取计划…</p>}
 
     {snapshot && tab === "我的计划" && <>
-      <div className="schedule-summary"><b className="schedule-summary-count">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1" /><path d="M8 4.6V8l2.5 1.6" /></svg>
-        {active.filter((plan) => plan.state === "active").length} 个计划已启用</b>
-        <span>{next ? <>下次 {clock(next.nextAt)} · <b className="schedule-next-name">{next.draft.name}</b>
-          <em className="schedule-next-eta">· {until(next.nextAt!, now)}</em></> : "暂无即将执行的计划"}</span>
-        <button type="button" className="schedule-link" onClick={() => switchTab("执行记录")}>本周 {weekly} 次 · 待确认 {pending}</button></div>
-      <div className="schedule-filters">{["全部", "运行中", "待确认", "已暂停", "失败"].map((item) => <button key={item} type="button"
-        aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}
-        {planCounts[item] ? <span className="schedule-filter-count">{planCounts[item]}</span> : null}</button>)}</div>
       {displayPlans.length ? <div className="schedule-plan-grid">{displayPlans.map(card)}</div> :
-        <EmptyState className="schedule-empty"><strong>{plans.length ? "当前筛选下没有计划" : "还没有定时工作"}</strong>
-        {!plans.length && <button type="button" className="schedule-primary" onClick={() => setChoice("new")}>新建一个定时工作</button>}</EmptyState>}
+        <div className="schedule-empty">
+          {!plans.length && <MaskIcon icon="nav/nav-schedule" className="schedule-empty-icon" />}
+          <strong>{plans.length ? "当前筛选下没有计划" : "还没有创建计划"}</strong>
+        </div>}
       {ended.length > 0 && <div className="schedule-ended"><button type="button" aria-expanded={endedOpen} onClick={() => setEndedOpen(!endedOpen)}>
         已结束的计划 · {ended.length} 份 <span>{endedOpen ? "收起" : "展开"}</span></button>
         {endedOpen && <div className="schedule-plan-grid">{ended.map(card)}</div>}</div>}
-      <p className="schedule-note">关闭窗口后应用在后台运行（无启用计划时会退出）。完全退出、关机或睡眠期间不会执行；重新打开后，每个计划对错过的最近一次触发最多补跑一次，已过有效期的计划不再补跑。</p>
     </>}
 
     {snapshot && tab === "执行记录" && <>
-      <div className="schedule-stats"><div><b>{weekly} 次</b><span>本周执行</span></div>
-        <div><b>{weeklyFinished ? Math.round(weeklyCompleted / weeklyFinished * 100) + "%" : "—"}</b><span>本周完成率</span></div>
-        <div><b>{pending} 份</b><span>待确认产出</span></div></div>
-      <div className="schedule-filters">{["全部", "成功", "待确认", "失败", "未读"].map((item) => <button key={item} type="button"
-        aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}</button>)}
-        <select aria-label="记录范围" value={range} onChange={(event) => setRange(Number(event.target.value))}>
-          <option value={7}>近 7 天</option><option value={30}>近 30 天</option><option value={0}>全部时间</option></select></div>
       <div className="schedule-table-wrap"><table className="schedule-table"><thead><tr>
-        <th>执行时间</th><th>计划与触发</th><th>状态</th><th>耗时</th><th>产出</th><th>操作</th>
-      </tr></thead><tbody>{records.map((row) => <tr key={row.id}>
-        <td>{clock(row.startedAt ?? row.plannedAt)}</td><td><b>{row.unread ? "• " : ""}{row.name}</b><small>{triggers[row.trigger]} · {expertName(row.expertId)}{row.deletedPlan ? " · 计划已删除" : ""}</small></td>
-        <td><span className={"schedule-state " + row.status}>{statuses[row.status]}</span></td><td>{duration(row)}</td>
-        <td className="schedule-result-cell">{row.result || (row.session ? "查看结果会话" : "—")}</td>
-        <td><button type="button" className="schedule-link" onClick={() => openRun(row)}>{row.status === "review" ? "去确认" : "查看"}</button></td>
-      </tr>)}{!records.length && <tr><td colSpan={6}>当前筛选下没有执行记录。</td></tr>}</tbody></table></div>
+        <th>计划名称</th><th>计划触发时间</th><th>结果</th><th>操作</th>
+      </tr></thead><tbody>{records.map((row) => {
+        const resultText = row.result || (row.session ? "查看结果会话" : "—");
+        return <tr key={row.id}>
+          <td className="schedule-plan-cell">
+            <b title={row.name}>{row.unread && <span className="schedule-unread-dot" aria-label="未读" />}{row.name}</b>
+          </td>
+          <td className="schedule-time-cell">{recordClock(row.startedAt ?? row.plannedAt)}</td>
+          <td className="schedule-result-cell"><span className="schedule-result-wrap">
+            <span className={"schedule-state " + row.status}>{statuses[row.status]}</span>
+            <span className="schedule-result-text" onMouseEnter={(event) => showResultTip(event.currentTarget, resultText)}
+              onMouseLeave={leaveResultTip}>{resultText}</span>
+          </span></td>
+          <td className="schedule-action-cell"><button type="button" className="schedule-link" onClick={() => openRun(row)}>{row.status === "review" ? "去确认" : "查看任务"}</button></td>
+        </tr>;
+      })}</tbody></table>
+      {!records.length && <p className="schedule-table-empty">当前筛选下没有执行记录。</p>}</div>
       {total > records.length && <div className="schedule-more-records">
         <small>已显示 {records.length} / 共 {total} 条</small>
         <button type="button" disabled={loadingRecords || !cursor} onClick={() => void moreRecords()}>
@@ -405,7 +533,7 @@ export function SchedulePage(props: {
           </span>
           <span className="schedule-choice-text">
             <b>手动创建</b>
-            <small>自己填写名称、指令与执行计划，适合已经想清楚要做什么、多久做一次。</small>
+            <small>自己填写计划名称、工作内容和执行时间，适合已有明确安排的任务。</small>
           </span>
         </button>
         <button type="button" className="recommended" onClick={() => { setDescription(""); setRecognitionError(""); setChoice("describe"); }}>
@@ -417,7 +545,7 @@ export function SchedulePage(props: {
           </span>
           <span className="schedule-choice-text">
             <b>通过对话创建</b>
-            <small>用一句话描述工作，模型识别执行时间并推荐可用能力，确认后启用。</small>
+            <small>用一句话描述要做的事，自动识别执行时间并匹配可用能力，确认后启用。</small>
           </span>
           <span className="schedule-choice-badge">推荐</span>
         </button></div>
@@ -431,7 +559,7 @@ export function SchedulePage(props: {
           placeholder="例如：每周一 08:30 汇总教研动态，生成一页简报" /></label>
         <p className="schedule-note" role={recognizing ? "status" : undefined}>{recognizing
           ? "正在识别执行安排并匹配可用能力…"
-          : "识别后可以检查并修改执行安排、专家、技能和连接器。"}</p>
+          : "识别后可以继续检查并修改执行时间、专家、技能和连接器。"}</p>
         {recognitionError && <InlineMessage tone="error">{recognitionError}</InlineMessage>}
         <footer className="schedule-actions"><button type="button" disabled={recognizing} onClick={() => setChoice("new")}>返回</button>
           {recognitionError && <button type="button" onClick={() => {
@@ -453,7 +581,7 @@ export function SchedulePage(props: {
     {selectedPlan && (() => {
       const status = planStatus(selectedPlan), blocked = resumeBlock(selectedPlan);
       const history = planRuns.runs;
-      return <ScheduleDialog title="计划详情" hideTitle close={() => setDetail(undefined)} wide side>
+      return <ScheduleDialog title="计划详情" close={() => setDetail(undefined)} wide>
         <div className="schedule-drawer-content schedule-plan-detail">
           <div className={"schedule-detail-hero " + status.kind}>
             <div className="schedule-detail-top">
@@ -467,7 +595,7 @@ export function SchedulePage(props: {
               <span>{selectedPlan.nextAt ? "下次 " + clock(selectedPlan.nextAt) : "暂无下次触发"}</span>
             </p>
           </div>
-          {selectedPlan.reason && <p className={"schedule-detail-reason " + status.kind}>{selectedPlan.reason}</p>}
+          {selectedPlan.reason && selectedPlan.reason.trim() !== "已暂停" && <p className={"schedule-detail-reason " + status.kind}>{selectedPlan.reason}</p>}
           {facts(selectedPlan.draft)}
           <section className="schedule-detail-section">
             <h4><span className="schedule-detail-mark" />它做什么</h4>
@@ -482,7 +610,7 @@ export function SchedulePage(props: {
                 <span className="schedule-run-time">{clock(row.plannedAt)}</span>
                 <span className={"schedule-state " + row.status}>{statuses[row.status]}</span>
                 <span className="schedule-run-duration">{duration(row)}</span>
-                <button type="button" className="schedule-link" onClick={() => openRun(row)}>查看</button>
+                <button type="button" className="schedule-link" onClick={() => openRun(row, selectedPlan.id)}>查看</button>
               </li>)}</ul> : <p className="schedule-detail-empty">还没有执行记录，到点后会自动运行。</p>}
           </section>
           <footer className="schedule-actions">
@@ -498,7 +626,7 @@ export function SchedulePage(props: {
         </div>
       </ScheduleDialog>;
     })()}
-    {selectedRun && <ScheduleDialog title="执行详情" close={() => setDetail(undefined)} wide side>
+    {selectedRun && <ScheduleDialog title="执行详情" close={closeRunDetail} wide>
       <div className="schedule-drawer-content schedule-run-detail">
         <div className={"schedule-detail-hero " + selectedRun.status}>
           <div className="schedule-detail-top">
@@ -604,14 +732,25 @@ export function SchedulePage(props: {
           }, "计划已结束")}>结束计划</button></footer></div>
     </ScheduleDialog>}
     {settings && <ScheduleDialog title="默认运行设置" close={() => setSettings(undefined)} blocked={working}>
-      <div className="schedule-drawer-content"><p className="schedule-note">以下为默认设置，应用于未自定义的计划。</p>
+      <div className="schedule-drawer-content schedule-settings-content">
+        <p className="schedule-note">以下设置应用于未单独设置的计划。</p>
         <RunOptions value={settings} change={setSettings} />
-        <p className="schedule-note">同一计划有三份待确认产出或连续失败三次后自动暂停。</p>
+        <div className="schedule-settings-tip">
+          <p>待确认产出达到 3 份或连续失败 3 次时自动暂停。</p>
+          <p>关闭窗口后仍在后台运行；完全退出、关机或睡眠期间不会执行，重新打开后每个计划最多补跑最近一次错过的触发。</p>
+        </div>
         {error && <InlineMessage tone="error">{error}</InlineMessage>}
         <footer className="schedule-actions"><button type="button" onClick={() => setSettings(undefined)}>取消</button>
           <button type="button" className="schedule-primary" disabled={working} onClick={() => void act(async () => {
             await api.scheduleDefaults(settings); setSettings(undefined);
           }, "运行设置已保存")}>保存设置</button></footer></div>
     </ScheduleDialog>}
+    {resultTip && createPortal(
+      <div ref={resultTipRef} className="schedule-result-tooltip" role="tooltip" style={{ visibility: "hidden" }}
+        onMouseEnter={cancelTipHide} onMouseLeave={leaveResultTip}>
+        {resultTip.text}
+      </div>,
+      document.body,
+    )}
   </section>;
 }

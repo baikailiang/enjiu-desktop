@@ -1,5 +1,7 @@
 import { BrowserWindow } from "electron";
 import type { PdfReport } from "../../packages/agent-engine/report-spec";
+import type { MarkdownDocument, ResolvedMarkdownImage } from "../../packages/agent-engine/markdown-document";
+import { renderMarkdownPdfHtml } from "../../packages/agent-engine/markdown-to-pdf";
 
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -18,7 +20,7 @@ function reportMarkup(report: PdfReport) {
   return heading + sections + (report.sources.length ? `<section class="sources"><h2>来源说明</h2>${list(report.sources)}</section>` : "");
 }
 
-export async function printPdfReport(template: string, report: PdfReport): Promise<Buffer> {
+async function printHtml(template: string, title: string, html: string): Promise<Buffer> {
   const window = new BrowserWindow({
     show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
@@ -33,11 +35,16 @@ export async function printPdfReport(template: string, report: PdfReport): Promi
   async function render() {
     await window.loadFile(template);
     const fontReady: boolean = await contents.executeJavaScript(`(async () => {
-      document.title = ${JSON.stringify(report.title)};
+      document.title = ${JSON.stringify(title)};
       const report = document.getElementById('report');
-      report.innerHTML = ${JSON.stringify(reportMarkup(report))};
+      report.innerHTML = ${JSON.stringify(html)};
       report.getBoundingClientRect();
       await document.fonts.ready;
+      const images = Array.from(document.images);
+      await Promise.all(images.map(img => img.complete ? Promise.resolve() : new Promise(resolve => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+      })));
       const faces = Array.from(document.fonts);
       return faces.some(face => face.status === 'loaded') && !faces.some(face => face.status === 'error');
     })()`);
@@ -55,4 +62,17 @@ export async function printPdfReport(template: string, report: PdfReport): Promi
     clearTimeout(timer);
     if (!window.isDestroyed()) window.destroy();
   }
+}
+
+export async function printPdfReport(template: string, report: PdfReport): Promise<Buffer> {
+  return printHtml(template, report.title, reportMarkup(report));
+}
+
+export async function printMarkdownPdf(
+  template: string,
+  document: MarkdownDocument,
+  options: { title?: string; images?: Map<string, ResolvedMarkdownImage> } = {},
+): Promise<Buffer> {
+  const html = renderMarkdownPdfHtml(document, { images: options.images });
+  return printHtml(template, options.title || document.title || "文档", html);
 }

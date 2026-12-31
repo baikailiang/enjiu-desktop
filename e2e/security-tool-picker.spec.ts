@@ -81,7 +81,7 @@ test("安全中心搜索与多选，真实任务拦截及解除，按审计预�
       providers: { custom: { apiKey: "fixture", baseURL: "http://127.0.0.1:" + port + "/v1" } },
     }), address.port);
     async function settings() {
-      await page.getByRole("button", { name: "测试用户 个人工作台" }).click();
+      await page.getByRole("button", { name: "测试用户 · 个人工作台" }).click();
       await page.getByRole("menuitem", { name: "设置", exact: true }).click();
       await page.getByRole("button", { name: "安全中心", exact: true }).click();
     }

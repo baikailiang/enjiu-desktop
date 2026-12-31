@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { open } from "node:fs/promises";
-import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
+import { parseMarkdownDocument } from "./markdown-document";
+import { markdownToDocx, type MarkdownWordOptions } from "./markdown-to-word";
 import { openMaterial, type MaterialRead } from "./files";
 import { WordTemplateError, wordTemplateReadError } from "./word-template-status";
 export async function readWorkbook(root: string, path: string, beforeRead?: MaterialRead) {
@@ -123,24 +124,6 @@ export function composeWordTemplate(template: string, content: string) {
   return hasContent ? composed : composed + "\n\n" + content;
 }
 
-export function wordReport(content: string) {
-  let inCode = false;
-  const paragraphs = content.split(/\r?\n/).flatMap(line => {
-    if ((!inCode && /^\s*```/.test(line)) || (inCode && /^\s*```\s*$/.test(line))) {
-      inCode = !inCode;
-      return [];
-    }
-    const heading = inCode ? null : /^(#{1,3})\s+(.+)/.exec(line);
-    const bullet = inCode ? null : /^\s*[-*+]\s+(.+)/.exec(line);
-    return new Paragraph({
-      heading: heading ? [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3][heading[1].length - 1] : undefined,
-      bullet: bullet ? { level: 0 } : undefined,
-      children: [new TextRun({ text: heading?.[2] ?? bullet?.[1] ?? line, font: inCode ? "Consolas" : undefined })],
-    });
-  });
-  return Packer.toBuffer(
-    new Document({
-      sections: [{ children: paragraphs }],
-    }),
-  );
+export async function wordReport(content: string, options?: MarkdownWordOptions) {
+  return markdownToDocx(parseMarkdownDocument(content), options);
 }

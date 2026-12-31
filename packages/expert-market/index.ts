@@ -30,6 +30,7 @@ const AGENT_FILE_RE = /^agents\/([a-z][a-z0-9-]{1,47})\.md$/;
 const SKILL_FILE_RE = /^skills\/([a-z][a-z0-9-]{1,47})\/SKILL\.md$/;
 const ACTION_FILE_RE = /^skills\/([a-z][a-z0-9-]{1,47})\/actions\.json$/;
 const RESOURCE_RE = /^resources\/[^\\/:*?"<>|\x00-\x1f]{1,100}\.(md|txt|docx)$/;
+const SKILL_RESOURCE_RE = /^skills\/([a-z][a-z0-9-]{1,47})\/resources\/[^\\/:*?"<>|\x00-\x1f]{1,100}\.(md|txt|docx)$/;
 
 export interface MarketPluginSkill {
   id: string;
@@ -38,6 +39,7 @@ export interface MarketPluginSkill {
   tools: string[];
   instructions: string;
   actions?: SkillAction[];
+  resources: MarketPluginResource[];
 }
 
 export interface MarketPluginResource {
@@ -229,7 +231,7 @@ function normalizePlugin(raw: unknown): MarketPlugin {
 
 function allowedPath(name: string) {
   return name === "plugin.json" || AGENT_FILE_RE.test(name) || SKILL_FILE_RE.test(name) ||
-    ACTION_FILE_RE.test(name) || RESOURCE_RE.test(name);
+    ACTION_FILE_RE.test(name) || RESOURCE_RE.test(name) || SKILL_RESOURCE_RE.test(name);
 }
 
 function walk(root: string) {
@@ -269,10 +271,31 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
   const agentMd = readFileSync(agentPath, "utf8");
   let promptChars = agentMd.length;
   const skills: MarketPluginSkill[] = plugin.skills.map((skill) => {
-    const file = join(root, "skills", skill.id, "SKILL.md");
+    const skillDir = join(root, "skills", skill.id);
+    const file = join(skillDir, "SKILL.md");
     if (!existsSync(file)) fail("缺少 skills/" + skill.id + "/SKILL.md");
     const instructions = readFileSync(file, "utf8");
-    const actions = readSkillActions(join(root, "skills", skill.id));
+    const actions = readSkillActions(skillDir);
+    const skillResources: MarketPluginResource[] = [];
+    const skillResourceDir = join(skillDir, "resources");
+    if (existsSync(skillResourceDir)) {
+      for (const entry of readdirSync(skillResourceDir, { withFileTypes: true })) {
+        if (!entry.isFile()) fail("技能资源只允许文件");
+        const path = "resources/" + entry.name;
+        if (!/^resources\/[^\\/:*?"<>|\x00-\x1f]{1,100}\.(md|txt|docx)$/.test(path))
+          fail("技能资源文件类型不允许：" + entry.name);
+        const info = statSync(join(skillResourceDir, entry.name));
+        if (info.size > MAX_FILE) fail("单个技能资源不能超过 10 MiB");
+        skillResources.push({
+          name: entry.name,
+          path,
+          size: info.size,
+          kind: /\.docx$/i.test(entry.name) ? "docx" : "text",
+          required: false,
+        });
+      }
+      if (skillResources.length > MAX_RESOURCES) fail("单个技能资源不能超过 " + MAX_RESOURCES + " 项");
+    }
     promptChars += instructions.length;
     return {
       id: skill.id,
@@ -281,6 +304,7 @@ function readExpert(root: string, state?: StoreState["installed"][string]): Inst
       tools: skill.tools ?? [],
       instructions,
       ...(actions ? { actions } : {}),
+      resources: skillResources,
     };
   });
   if (promptChars > MAX_PROMPT) fail("专家提示词与技能合计不能超过 " + MAX_PROMPT + " 字符");
@@ -464,6 +488,12 @@ export function createExpertMarketRegistry(pluginsRoot: string) {
       const actionFiles = new Set(expert.skills.map((skill) => "skills/" + skill.id + "/" + skillActionsFile));
       if (files.some((file) => ACTION_FILE_RE.test(file) && !actionFiles.has(file)))
         fail("存在未在专家包中声明技能的脚本动作");
+      const declaredSkills = new Set(expert.skills.map((skill) => skill.id));
+      if (files.some((file) => {
+        const match = SKILL_RESOURCE_RE.exec(file);
+        return Boolean(match && !declaredSkills.has(match[1]));
+      }))
+        fail("存在未在专家包中声明技能的资源文件");
       if (expert.version !== meta.version) fail("专家包版本与市场记录不一致");
       const fingerprint = fingerprintFiles(tempDir);
       if (fingerprint !== meta.fingerprint) fail("专家包内容指纹不一致，已拒绝安装");

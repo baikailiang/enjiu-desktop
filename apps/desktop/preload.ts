@@ -1,10 +1,19 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { Api, UiSelection, UpdateState } from "../../packages/contracts";
+import type { Api, TaskLiveTextUpdate, UiSelection, UpdateState } from "../../packages/contracts";
 import type { CollabFileUploadProgress, CollabWatchEvent } from "../../packages/contracts/collab";
 import type { LibraryTeamUploadProgress } from "../../packages/contracts/library";
 const api: Api = {
   setWindowTheme: (theme) => ipcRenderer.invoke("window:theme", theme),
+  showTitlebarMenu: (menu, position) => ipcRenderer.invoke("window:showMenu", menu, position),
+  onWindowMenuAction: fn => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { action?: "check-update" }) => {
+      if (payload?.action === "check-update") fn("check-update");
+    };
+    ipcRenderer.on("window:menuAction", listener);
+    return () => ipcRenderer.off("window:menuAction", listener);
+  },
   artifactBytes: (id: string) => ipcRenderer.invoke("artifact:bytes", id),
+  exportMarkdownArtifact: (id, format) => ipcRenderer.invoke("artifact:exportMarkdown", id, format),
   groups: {
     create: (...args) => ipcRenderer.invoke("group:create", ...args),
     rename: (id, name) => ipcRenderer.invoke("group:rename", id, name),
@@ -121,6 +130,13 @@ const api: Api = {
     teamOpen: (teamId, fileId, name) => ipcRenderer.invoke("library:teamOpen", teamId, fileId, name),
     teamDownload: (teamId, fileId, name) =>
       ipcRenderer.invoke("library:teamDownload", teamId, fileId, name),
+    orgLibraries: () => ipcRenderer.invoke("library:orgLibraries"),
+    orgMaterials: (orgId, query) =>
+      ipcRenderer.invoke("library:orgMaterials", orgId, query),
+    orgBytes: (orgId, materialId, name) =>
+      ipcRenderer.invoke("library:orgBytes", orgId, materialId, name),
+    orgDownload: (orgId, materialId, name) =>
+      ipcRenderer.invoke("library:orgDownload", orgId, materialId, name),
     onTeamUploadProgress: (fn) => {
       const listener = (_event: Electron.IpcRendererEvent, progress: LibraryTeamUploadProgress) => fn(progress);
       ipcRenderer.on("libraryTeamUploadProgress", listener);
@@ -179,11 +195,9 @@ const api: Api = {
   waitForStartup: () => ipcRenderer.invoke("startup:wait"),
   settings: () => ipcRenderer.invoke("settings"),
   configure: (v) => ipcRenderer.invoke("configure", v),
-  usageSummary: () => ipcRenderer.invoke("usage:summary"),
+  usageSummary: query => ipcRenderer.invoke("usage:summary", query),
   usagePage: (query) => ipcRenderer.invoke("usage:page", query),
-  usageExport: (query) => ipcRenderer.invoke("usage:export", query),
-  setModelPrice: (value) => ipcRenderer.invoke("usage:price:set", value),
-  removeModelPrice: (provider, model) => ipcRenderer.invoke("usage:price:remove", provider, model),
+  usageExport: (query, format) => ipcRenderer.invoke("usage:export", query, format),
   clearUsage: () => ipcRenderer.invoke("usage:clear"),
   memory: () => ipcRenderer.invoke("memory"),
   setMemoryEnabled: (enabled) =>
@@ -191,7 +205,7 @@ const api: Api = {
   addMemory: (text) => ipcRenderer.invoke("addMemory", text),
   editMemory: (id, text) => ipcRenderer.invoke("editMemory", id, text),
   removeMemory: (id) => ipcRenderer.invoke("removeMemory", id),
-  learnedMemory: (projectId) => ipcRenderer.invoke("learnedMemory", projectId),
+  learnedMemory: (projectId, page) => ipcRenderer.invoke("learnedMemory", projectId, page),
   learnedMemorySources: (projectId) => ipcRenderer.invoke("learnedMemorySources", projectId),
   editLearnedMemory: (projectId, id, text) => ipcRenderer.invoke("editLearnedMemory", projectId, id, text),
   removeLearnedMemory: (projectId, id) => ipcRenderer.invoke("removeLearnedMemory", projectId, id),
@@ -240,6 +254,7 @@ const api: Api = {
   desktopAuthCancel: () => ipcRenderer.invoke("auth:cancel"),
   desktopAuthRestore: () => ipcRenderer.invoke("auth:restore"),
   desktopAuthLogout: () => ipcRenderer.invoke("auth:logout"),
+  desktopAuthReloadConfig: () => ipcRenderer.invoke("auth:reloadConfig"),
   onDesktopAuthChanged: (fn) => {
     const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof fn>[0]) => fn(state);
     ipcRenderer.on("auth:changed", listener);
@@ -276,8 +291,6 @@ const api: Api = {
     ipcRenderer.on("expertShareCode", listener);
     return () => ipcRenderer.removeListener("expertShareCode", listener);
   },
-  expertMarketPublish: (id, version, changelog) =>
-    ipcRenderer.invoke("expertMarketPublish", id, version, changelog),
   skillMarket: (params) => ipcRenderer.invoke("skillMarketList", params),
   skillMarketDetail: (slug) => ipcRenderer.invoke("skillMarketDetail", slug),
   skillMarketConfig: () => ipcRenderer.invoke("skillMarketConfig"),
@@ -287,12 +300,19 @@ const api: Api = {
   startExpertCreation: (message, hostSession) => ipcRenderer.invoke("startExpertCreation", message, hostSession),
   startSkillCreation: (message, hostSession) => ipcRenderer.invoke("startSkillCreation", message, hostSession),
   classifyCapabilityIntent: (input) => ipcRenderer.invoke("classifyCapabilityIntent", input),
+  cancelCapabilityIntent: (requestId) => ipcRenderer.invoke("cancelCapabilityIntent", requestId),
+  onTaskLiveText: (fn) => {
+    const listener = (_event: unknown, update: TaskLiveTextUpdate) => fn(update);
+    ipcRenderer.on("task:live-text", listener);
+    return () => ipcRenderer.off("task:live-text", listener);
+  },
   clarifyCapabilityCreation: (input) => ipcRenderer.invoke("clarifyCapabilityCreation", input),
   discardExpertCreation: (value) => ipcRenderer.invoke("discardExpertCreation", value),
   sessionDraft: (id, session) => ipcRenderer.invoke("sessionDraft", id, session),
   expertDraftForSession: (session) => ipcRenderer.invoke("expertDraftForSession", session),
   createSkillDraft: () => ipcRenderer.invoke("createSkillDraft"),
   skillPackage: (action, id) => ipcRenderer.invoke("skillPackage", action, id),
+  expertPackage: (id) => ipcRenderer.invoke("expertPackage", id),
   skillDependents: (id) => ipcRenderer.invoke("skillDependents", id),
   expertDraft: (id) => ipcRenderer.invoke("expertDraft", id),
   saveExpertDraft: (value) => ipcRenderer.invoke("saveExpertDraft", value),
@@ -316,6 +336,8 @@ const api: Api = {
   },
   uiState: () => ipcRenderer.invoke("uiState"),
   rememberUi: (value: UiSelection) => ipcRenderer.invoke("rememberUi", value),
+  pendingReadState: () => ipcRenderer.invoke("pendingReadState"),
+  markPendingRead: (ids: string[]) => ipcRenderer.invoke("markPendingRead", ids),
   startup: () => ipcRenderer.invoke("startup:get"),
   setStartup: (enabled: boolean) => ipcRenderer.invoke("startup:set", enabled),
   setActiveSession: (session) => ipcRenderer.invoke("setActiveSession", session),

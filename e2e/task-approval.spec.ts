@@ -23,7 +23,7 @@ test("审批档位按会话保留，切换会话和重启后按各自的选择�
     await page.setViewportSize({ width: 800, height: 560 });
     const entry = page.locator(".entry");
     const button = entry.getByRole("button", { name: /^操作审批/ });
-    await expect(button).toHaveCount(0);
+    await expect(button).toHaveText("每次询问");
     await page.getByRole("button", { name: "新建任务", exact: true }).click();
     await expect(button).toHaveText("每次询问");
     await button.click();

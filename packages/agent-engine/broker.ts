@@ -1,17 +1,27 @@
 import { createServer, type Socket } from "node:net";
 import { randomBytes, randomUUID } from "node:crypto";
+export type ToolExecutor = (
+  id: string,
+  name: string,
+  args: Record<string, unknown>,
+  session?: string,
+) => Promise<string>;
+
+export type ToolBridge = {
+  pipe: string;
+  key: string;
+  rebind: (execute: ToolExecutor) => void;
+  close: () => Promise<void>;
+};
+
 export async function listenTools(
-  execute: (
-    id: string,
-    name: string,
-    args: Record<string, unknown>,
-    session?: string,
-  ) => Promise<string>,
+  initialExecute: ToolExecutor,
   options: {
     /** 工具在等待用户回复时的最长空闲时间；超时后丢弃该通道。 */
     idleTimeoutMs?: number;
   } = {},
-) {
+): Promise<ToolBridge> {
+  let execute = initialExecute;
   const key = randomBytes(32).toString("hex"),
     pipe = "\\\\.\\pipe\\steplume-" + randomUUID(),
     idleTimeoutMs = Math.max(125_000, options.idleTimeoutMs ?? 0);
@@ -79,6 +89,9 @@ export async function listenTools(
   return {
     pipe,
     key,
+    rebind(next: ToolExecutor) {
+      execute = next;
+    },
     async close() {
       const closing = new Promise<void>((ok) => server.close(() => ok()));
       for (const s of sockets) s.destroy();

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FileOverwriteEntry } from "../../packages/contracts/file-protection";
 import { EmptyState, InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 import { SettingsRow, SettingsSection } from "./settings-ui";
 import { SecurityRuleSettings } from "./security-policy-view";
 
@@ -79,7 +80,7 @@ export function SecurityCenter() {
         description="记录 Steplume 文件工具的覆盖与删除，以及受限终端的文件写回。完全访问下的直接终端命令以操作审计为限。"
         detail={
           <label className="lib-search">
-            <span aria-hidden="true">⌕</span>
+            <MaskIcon icon="composer/picker-search" />
             <input aria-label="搜索文件名或任务" placeholder="搜索文件名或任务" value={query}
               maxLength={200} onChange={event => {
                 setEntries(undefined);

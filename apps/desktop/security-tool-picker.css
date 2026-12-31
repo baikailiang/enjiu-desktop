@@ -1,17 +1,22 @@
+/* 安全工具选择 / 高级编辑弹窗：对齐项目统一弹窗风格（15 圆角、白底、轻阴影、#ddd 按钮） */
 .security-tool-dialog {
-  color: var(--fg, inherit);
-  background: var(--panel, Canvas);
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-radius: 16px;
   width: min(640px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
-  padding: 20px 22px;
   box-sizing: border-box;
+  padding: 24px 26px 22px;
+  border: 1px solid #e5e5e5;
+  border-radius: 15px;
+  background: #fff;
+  color: #333;
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
 }
-.security-tool-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
-.security-tool-dialog::backdrop { background: rgb(19 27 25 / 42%); }
+.security-tool-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+.security-tool-dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
 .security-tool-dialog :is(h2, h3, h4, p) { margin: 0; }
-.security-tool-dialog h2 { font-size: var(--fs-title, 18px); }
+.security-tool-dialog h2 { color: #333; font-size: 16px; font-weight: 700; line-height: 20px; }
 .security-tool-search { width: 100%; }
 .security-tool-options {
   flex: 1 1 auto;
@@ -19,41 +24,57 @@
   max-height: min(48vh, 420px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-radius: 10px;
-  padding: 8px 12px;
+  padding: 6px 12px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
 }
-.security-tool-options h3 { padding-block: 8px 4px; font-size: var(--fs-ui); }
-.security-tool-options h4 { padding-block: 6px 2px; font-size: var(--fs-note); }
+.security-tool-options h3 { padding-block: 8px 4px; color: #333; font-size: 14px; font-weight: 600; line-height: 20px; }
+.security-tool-options h4 { padding-block: 6px 2px; color: #666; font-size: 13px; font-weight: 600; line-height: 20px; }
 .security-tool-choice, .security-tool-row {
   display: flex;
-  align-items: start;
+  align-items: flex-start;
   gap: 10px;
-  padding: 7px 0;
+  padding: 8px 0;
 }
 .security-tool-choice + .security-tool-choice, .security-tool-row + .security-tool-row {
-  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-top: 1px solid #f0f0f0;
 }
 .security-tool-choice input { margin-top: 3px; }
 .security-tool-info { flex: 1; min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
 .security-tool-status { flex: none; }
-.security-tool-info code, .security-tool-info small, .security-tool-validation code { font-size: var(--fs-note); }
+.security-tool-info code, .security-tool-info small, .security-tool-validation code { color: #666; font-size: 13px; }
 .security-tool-summary ul { max-height: 84px; overflow: auto; margin: 4px 0; padding-inline-start: 20px; }
-.security-tool-validation { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.security-tool-validation { margin: 0; padding-inline-start: 20px; color: #666; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .security-tool-validation li { padding-block: 4px; }
 .security-tool-validation code { margin-inline-end: 10px; }
-.security-tool-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.security-tool-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid #f0f0f0;
+}
 .security-tool-actions button, .security-tool-row button {
-  min-height: 32px;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  padding: 4px 11px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
   cursor: pointer;
 }
-.security-tool-actions button.primary { color: white; background: #285742; border-color: #285742; }
-.security-tool-actions button:disabled { opacity: .55; cursor: default; }
-.security-tool-advanced-label { display: grid; gap: 6px; }
+.security-tool-actions button { min-width: 88px; padding: 0 16px; }
+.security-tool-actions button:hover:not(:disabled), .security-tool-row button:hover:not(:disabled) { background: #f5f5f5; }
+.security-tool-actions button.primary { border-color: #4338ca; background: #4338ca; color: #fff; }
+.security-tool-actions button.primary:hover:not(:disabled) { border-color: #3730a3; background: #3730a3; }
+.security-tool-actions button:disabled, .security-tool-row button:disabled { opacity: 0.45; cursor: default; }
+.security-tool-advanced-label { display: grid; gap: 6px; color: #666; font-size: 14px; line-height: 22px; }
 .security-tool-list { max-height: 280px; overflow: auto; }

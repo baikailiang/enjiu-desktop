@@ -111,9 +111,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.outline-row:hover,
 .outline-row.active {
   background: #f2f4f5;
+  color: var(--ink);
+}
+.outline-row:hover {
+  background: var(--hover-highlight);
   color: var(--ink);
 }
 .turn.outline-hit .prompt {

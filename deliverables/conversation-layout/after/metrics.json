@@ -1,0 +1,213 @@
+{
+  "ask": {
+    "title": [
+      "18px",
+      "20px",
+      "700",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "heading": [
+      "18px",
+      "23px",
+      "700",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "paragraph": [
+      "14px",
+      "20px",
+      "400",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "headingGap": 20,
+    "paragraphGap": 20,
+    "paragraphHeights": [
+      40,
+      40
+    ],
+    "breaks": 2,
+    "softBreakParagraphs": 2,
+    "prompt": {
+      "font": [
+        "15px",
+        "26px",
+        "400",
+        "normal",
+        "rgb(31, 45, 58)"
+      ],
+      "background": "rgb(232, 241, 251)",
+      "box": [
+        813,
+        110,
+        424,
+        50
+      ],
+      "radius": "14px"
+    },
+    "replyWrap": [
+      459,
+      186,
+      778,
+      175
+    ],
+    "metaOpacity": "0",
+    "composer": {
+      "box": [
+        459,
+        736,
+        778,
+        124
+      ],
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none"
+    },
+    "metaHoverOpacity": "1"
+  },
+  "task": {
+    "title": [
+      "18px",
+      "20px",
+      "700",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "heading": [
+      "18px",
+      "23px",
+      "700",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "lead": [
+      "14px",
+      "17px",
+      "400",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "list": [
+      "14px",
+      "24px",
+      "400",
+      "normal",
+      "rgb(102, 102, 102)"
+    ],
+    "items": [
+      24,
+      24,
+      24
+    ],
+    "listBlock": 72,
+    "headingLead": 20,
+    "leadList": 10,
+    "resultOutput": 20
+  },
+  "expert": {
+    "identity": {
+      "avatar": [
+        20,
+        20
+      ],
+      "gap": 8,
+      "below": 12,
+      "nameFont": [
+        "14px",
+        "17px",
+        "700"
+      ],
+      "color": "rgb(51, 51, 51)",
+      "avatarText": "课"
+    },
+    "body": {
+      "family": "\"Microsoft YaHei\", \"PingFang SC\", \"Noto Sans CJK SC\", sans-serif",
+      "size": "14px",
+      "lineHeight": "20px",
+      "weight": "400",
+      "spacing": "normal",
+      "color": "rgb(51, 51, 51)",
+      "background": "rgba(0, 0, 0, 0)"
+    }
+  },
+  "stream": {
+    "prose": [
+      "14px",
+      "20px",
+      "400",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "heading": [
+      "18px",
+      "23px",
+      "700",
+      "normal",
+      "rgb(51, 51, 51)"
+    ],
+    "status": [
+      "13px",
+      "16px",
+      "400",
+      "normal",
+      "rgb(102, 102, 102)"
+    ]
+  },
+  "live": {
+    "progress": {
+      "progress": [
+        "14px",
+        "20px",
+        "400",
+        "rgb(51, 51, 51)"
+      ],
+      "status": [
+        "13px",
+        "16px",
+        "400",
+        "rgb(102, 102, 102)"
+      ]
+    },
+    "answer": {
+      "family": "\"Microsoft YaHei\", \"PingFang SC\", \"Noto Sans CJK SC\", sans-serif",
+      "size": "14px",
+      "lineHeight": "20px",
+      "weight": "400",
+      "spacing": "normal",
+      "color": "rgb(51, 51, 51)",
+      "background": "rgba(0, 0, 0, 0)"
+    }
+  },
+  "wait": {
+    "panel": {
+      "radius": "16px",
+      "background": "rgb(246, 246, 248)",
+      "border": "rgb(230, 230, 232)",
+      "padding": [
+        "20px",
+        "20px"
+      ],
+      "heading": [
+        "16px",
+        "22px",
+        "700",
+        "rgb(51, 51, 51)"
+      ]
+    },
+    "title": {
+      "family": "\"Microsoft YaHei\", \"PingFang SC\", \"Noto Sans CJK SC\", sans-serif",
+      "size": "18px",
+      "lineHeight": "20px",
+      "weight": "700",
+      "spacing": "normal",
+      "color": "rgb(51, 51, 51)",
+      "background": "rgba(0, 0, 0, 0)"
+    }
+  },
+  "narrow": {
+    "overflowX": 0,
+    "footerWidth": 770.28125,
+    "contentWidth": 770.28125
+  }
+}

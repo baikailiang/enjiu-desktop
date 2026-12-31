@@ -249,6 +249,13 @@ for (const withProject of [false,true]) test(
         "completed",
       );
       assert.equal(restoredContext, true, "重启 DSH 后应恢复原上下文");
+      const followEvents = engine.store.snapshot().events.filter((event) => event.run === followup);
+      const followMetrics = followEvents.find((event) => event.type === "runtime.metrics");
+      assert.ok(followMetrics, "后续会话应记录性能指标");
+      assert.equal(JSON.parse(String(followMetrics!.detail || "{}")).mode, "reuse", "相同会话连续执行应复用执行环境");
+      const followStages = followEvents.filter((event) => event.type === "runtime.timing").map((event) => event.text);
+      assert.ok(followStages.includes("task_total"));
+      assert.ok(followStages.includes("runtime_initialize"));
       wantReport = true;
       const denied = engine.start({
         workspace,

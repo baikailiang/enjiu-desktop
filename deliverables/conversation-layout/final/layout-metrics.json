@@ -1,0 +1,427 @@
+{
+  "ask1440": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "area": [
+      256,
+      1440,
+      1184
+    ],
+    "turn": [
+      459,
+      1237,
+      778
+    ],
+    "composer": [
+      459,
+      736,
+      1237,
+      860,
+      778,
+      124
+    ],
+    "promptRight": 1237,
+    "history": [
+      1154,
+      1154
+    ],
+    "turnScroll": [
+      778,
+      778
+    ],
+    "prose": [
+      [
+        778,
+        778
+      ]
+    ],
+    "composerStyle": {
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none",
+      "background": "rgb(255, 255, 255)"
+    },
+    "token": [
+      "14px",
+      "20px",
+      "rgb(51, 51, 51)"
+    ],
+    "placeholder": [
+      "14px",
+      "17px",
+      "rgb(153, 153, 153)"
+    ],
+    "send": [
+      32,
+      32,
+      "10px"
+    ]
+  },
+  "task1440": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "area": [
+      256,
+      1440,
+      1184
+    ],
+    "turn": [
+      459,
+      1237,
+      778
+    ],
+    "composer": [
+      459,
+      736,
+      1237,
+      860,
+      778,
+      124
+    ],
+    "promptRight": 1237,
+    "history": [
+      1154,
+      1154
+    ],
+    "turnScroll": [
+      778,
+      778
+    ],
+    "prose": [
+      [
+        778,
+        778
+      ]
+    ],
+    "composerStyle": {
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none",
+      "background": "rgb(255, 255, 255)"
+    },
+    "token": [
+      "14px",
+      "20px",
+      "rgb(51, 51, 51)"
+    ],
+    "placeholder": [
+      "14px",
+      "17px",
+      "rgb(153, 153, 153)"
+    ],
+    "send": [
+      32,
+      32,
+      "10px"
+    ]
+  },
+  "viewports": [
+    {
+      "viewport": [
+        1440,
+        900
+      ],
+      "areaWidth": 1184,
+      "columnWidth": 778,
+      "turnWidth": 778,
+      "composerWidth": 778,
+      "composerHeight": 124,
+      "gutterLeft": 203,
+      "gutterRight": 203,
+      "bottomGap": 40
+    },
+    {
+      "viewport": [
+        1280,
+        800
+      ],
+      "areaWidth": 1024,
+      "columnWidth": 778,
+      "turnWidth": 778,
+      "composerWidth": 778,
+      "composerHeight": 124,
+      "gutterLeft": 123,
+      "gutterRight": 123,
+      "bottomGap": 30
+    },
+    {
+      "viewport": [
+        1101,
+        800
+      ],
+      "areaWidth": 845,
+      "columnWidth": 778,
+      "turnWidth": 778,
+      "composerWidth": 778,
+      "composerHeight": 124,
+      "gutterLeft": 33.5,
+      "gutterRight": 33.5,
+      "bottomGap": 30
+    },
+    {
+      "viewport": [
+        1100,
+        800
+      ],
+      "areaWidth": 876,
+      "columnWidth": 778,
+      "turnWidth": 778,
+      "composerWidth": 778,
+      "composerHeight": 124,
+      "gutterLeft": 49,
+      "gutterRight": 49,
+      "bottomGap": 30
+    },
+    {
+      "viewport": [
+        1024,
+        800
+      ],
+      "areaWidth": 800,
+      "columnWidth": 736,
+      "turnWidth": 736,
+      "composerWidth": 736,
+      "composerHeight": 124,
+      "gutterLeft": 32,
+      "gutterRight": 32,
+      "bottomGap": 30
+    },
+    {
+      "viewport": [
+        900,
+        800
+      ],
+      "areaWidth": 676,
+      "columnWidth": 612,
+      "turnWidth": 612,
+      "composerWidth": 612,
+      "composerHeight": 124,
+      "gutterLeft": 32,
+      "gutterRight": 32,
+      "bottomGap": 30
+    },
+    {
+      "viewport": [
+        800,
+        560
+      ],
+      "areaWidth": 576,
+      "columnWidth": 512,
+      "turnWidth": 512,
+      "composerWidth": 512,
+      "composerHeight": 124,
+      "gutterLeft": 32,
+      "gutterRight": 32,
+      "bottomGap": 14
+    }
+  ],
+  "long": {
+    "pageOverflow": 0,
+    "turn": [
+      256,
+      768,
+      512
+    ],
+    "composer": [
+      256,
+      768,
+      512
+    ],
+    "area": [
+      224,
+      800,
+      576
+    ],
+    "historyOverflow": 0,
+    "canScroll": true,
+    "prose": [
+      0
+    ],
+    "table": 2031,
+    "code": 1636
+  },
+  "dragged": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "area": [
+      256,
+      616,
+      360
+    ],
+    "turn": [
+      288,
+      584,
+      296
+    ],
+    "composer": [
+      288,
+      736,
+      584,
+      860,
+      296,
+      124
+    ],
+    "promptRight": 584,
+    "history": [
+      330,
+      330
+    ],
+    "turnScroll": [
+      296,
+      296
+    ],
+    "prose": [
+      [
+        296,
+        296
+      ]
+    ],
+    "composerStyle": {
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none",
+      "background": "rgb(255, 255, 255)"
+    },
+    "token": [
+      "14px",
+      "20px",
+      "rgb(51, 51, 51)"
+    ],
+    "placeholder": [
+      "14px",
+      "17px",
+      "rgb(153, 153, 153)"
+    ],
+    "send": [
+      32,
+      32,
+      "10px"
+    ]
+  },
+  "draggedBack": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "area": [
+      256,
+      951,
+      695
+    ],
+    "turn": [
+      288,
+      919,
+      631
+    ],
+    "composer": [
+      288,
+      736,
+      919,
+      860,
+      631,
+      124
+    ],
+    "promptRight": 919,
+    "history": [
+      665,
+      665
+    ],
+    "turnScroll": [
+      631,
+      631
+    ],
+    "prose": [
+      [
+        631,
+        631
+      ]
+    ],
+    "composerStyle": {
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none",
+      "background": "rgb(255, 255, 255)"
+    },
+    "token": [
+      "14px",
+      "20px",
+      "rgb(51, 51, 51)"
+    ],
+    "placeholder": [
+      "14px",
+      "17px",
+      "rgb(153, 153, 153)"
+    ],
+    "send": [
+      32,
+      32,
+      "10px"
+    ]
+  },
+  "restored": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "area": [
+      256,
+      1440,
+      1184
+    ],
+    "turn": [
+      459,
+      1237,
+      778
+    ],
+    "composer": [
+      459,
+      736,
+      1237,
+      860,
+      778,
+      124
+    ],
+    "promptRight": 1237,
+    "history": [
+      1154,
+      1154
+    ],
+    "turnScroll": [
+      778,
+      778
+    ],
+    "prose": [
+      [
+        778,
+        778
+      ]
+    ],
+    "composerStyle": {
+      "radius": "18px",
+      "border": "rgb(221, 221, 221)",
+      "shadow": "none",
+      "background": "rgb(255, 255, 255)"
+    },
+    "token": [
+      "14px",
+      "20px",
+      "rgb(51, 51, 51)"
+    ],
+    "placeholder": [
+      "14px",
+      "17px",
+      "rgb(153, 153, 153)"
+    ],
+    "send": [
+      32,
+      32,
+      "10px"
+    ]
+  }
+}

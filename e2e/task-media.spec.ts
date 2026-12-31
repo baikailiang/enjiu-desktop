@@ -58,20 +58,22 @@ test("媒体附件位于输入框下方，历史引用可播放并定位原文�
     await page.getByRole("button", { name: "新建任务", exact: true }).click();
     const composer = page.locator(".entry .task-composer");
     await composer.getByRole("textbox").fill("对照会议和其他文件");
-    await composer.getByRole("button", { name: "添加文件、工作区、专家、技能或连接器" }).click();
+    await composer.getByRole("button", { name: /^添加文件、/ }).click();
     await page.getByRole("button", { name: "本地文件", exact: true }).click();
-    await composer.locator(".entry-selection").getByRole("button", { name: "预览媒体 会议.wav" }).click();
+    const localCard = composer.locator(".attachment-card").filter({ hasText: "会议.wav" });
+    await localCard.getByRole("button", { name: "预览", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "媒体预览" });
     await expect(preview.locator("audio")).toHaveCount(1);
     await expect(composer.getByRole("textbox")).toHaveText("对照会议和其他文件");
     await preview.getByRole("button", { name: "关闭媒体预览" }).click();
-    const localChip = composer.locator(".selection-tag").filter({ hasText: "会议.wav" });
-    await localChip.hover();
-    await localChip.getByRole("button", { name: "移除文件 会议.wav" }).click();
+    await localCard.hover();
+    await localCard.getByRole("button", { name: "移除附件 会议.wav" }).click();
+    await expect(localCard).toHaveCount(0);
 
     const imported = await page.evaluate(() => window.desk.library.import());
     expect(imported.imported).toHaveLength(1);
-    await composer.getByRole("button", { name: "添加文件、工作区、专家、技能或连接器" }).click();
+    await composer.getByRole("button", { name: /^添加文件、/ }).click();
+    await page.getByRole("button", { name: "引用资料", exact: true }).click();
     await page.locator(".picksub").getByRole("button", { name: "资料库", exact: true }).click();
     const library = page.getByRole("dialog", { name: "从资料库选择" });
     await library.getByRole('tab', { name: '我的文档' }).click();

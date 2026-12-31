@@ -58,7 +58,7 @@ export function createCapabilityState(
         ...custom.map(({ manifest, version }) => ({
           id: manifest.id,
           name: manifest.name,
-          domain: "本地专家",
+          domain: manifest.category || "",
           description: manifest.description,
           version: "v" + version,
           kind: "custom" as const,
@@ -85,7 +85,7 @@ export function createCapabilityState(
         ...market().map((item) => ({
           id: item.id,
           name: item.name,
-          domain: item.profession || "市场专家",
+          domain: item.category || item.profession || "",
           description: item.description,
           version: "v" + item.version,
           kind: "market" as const,
@@ -119,7 +119,7 @@ export function createCapabilityState(
         ...standalone.map(({ manifest, version }) => ({
           id: skillKey(manifest.id, version), packageId: manifest.id, version,
           versions: localSkills!.versions(manifest.id),
-          source: "user" as const, name: manifest.name, category: manifest.category || "本地技能",
+          source: "user" as const, name: manifest.name, category: manifest.category || "",
           description: manifest.description, tools: manifest.tools, connectors: manifest.connectors,
           applicableTo: [
             ...custom.map(({ manifest: item }) => item.id),
@@ -138,7 +138,7 @@ export function createCapabilityState(
         ...extra.map((entry) => ({
           id: entry.key,
           name: entry.name,
-          category: entry.source === "project" ? "项目技能" : entry.source === "bundled" ? "内置技能" : "技能市场",
+          category: entry.category ?? "",
           description: entry.description,
           tools: entry.allowedTools,
           applicableTo: [...custom.map(({ manifest }) => manifest.id), ...market().map((item) => item.id)],

@@ -41,6 +41,9 @@ export interface ExpertMarketItemInfo {
   version_count: number;
   install_count: number;
   publisher_name: string;
+  source?: string;
+  source_school_code?: string;
+  source_school_name?: string;
   created_at?: string;
   updated_at?: string;
 }
@@ -50,6 +53,7 @@ export interface ExpertMarketListInfo {
   total: number;
   page: number;
   page_size: number;
+  categories?: string[];
 }
 
 export interface ExpertMarketRecommendation extends ExpertMarketItemInfo {
@@ -153,29 +157,6 @@ export function createExpertMarketService(options: { request: Request; binary: B
       const clean = String(code || "").trim().toUpperCase().slice(0, 32);
       if (!/^[A-Z0-9]{4,32}$/.test(clean)) throw Error("分享码格式无效");
       return options.request<ExpertShareResolveInfo>(base + "/share-codes/" + clean);
-    },
-    async publish(value: {
-      bundle: string;
-      version: string;
-      changelog: string;
-      bytes: Uint8Array;
-      visibility?: string;
-      accessKind?: string;
-    }) {
-      if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(value.version)) throw Error("发布版本必须是 x.y.z");
-      const form = new FormData();
-      form.set("package", new Blob([value.bytes as BlobPart], { type: "application/gzip" }), value.bundle + ".tar.gz");
-      form.set("changelog", value.changelog.slice(0, 2000));
-      form.set("visibility", value.visibility === "public" ? "public" : "tenant");
-      form.set("access_kind", ["free", "tenant", "subscription", "paid"].includes(value.accessKind ?? "")
-        ? value.accessKind!
-        : "free");
-      return options.request<{
-        item: ExpertMarketItemInfo;
-        version: ExpertMarketVersionInfo & { status: string };
-        created: boolean;
-        repeated: boolean;
-      }>(base + "/publish", { method: "POST", body: form });
     },
   };
 }

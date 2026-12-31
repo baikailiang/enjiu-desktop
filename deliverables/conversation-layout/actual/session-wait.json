@@ -1,0 +1,346 @@
+{
+  "pre": {
+    ".session-bar": {
+      "box": [
+        256,
+        49,
+        1184,
+        46
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgb(255, 255, 255)",
+      "opacity": "1"
+    },
+    ".session-bar b": {
+      "box": [
+        274,
+        61,
+        90,
+        22
+      ],
+      "font": [
+        "15px",
+        "22px",
+        "600",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".turn": {
+      "box": [
+        503,
+        119,
+        690,
+        457
+      ],
+      "font": [
+        "14px",
+        "24.5px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".prompt": {
+      "box": [
+        769,
+        119,
+        424,
+        50
+      ],
+      "font": [
+        "15px",
+        "26px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 45, 58)",
+      "bg": "rgb(232, 241, 251)",
+      "opacity": "1"
+    },
+    ".attachment-card": {
+      "box": [
+        933,
+        195,
+        260,
+        47
+      ],
+      "font": [
+        "12px",
+        "18px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(47, 50, 55)",
+      "bg": "rgb(250, 251, 252)",
+      "opacity": "1"
+    },
+    ".task-progress:not([data-live-answer]) > .task-prose": {
+      "box": [
+        503,
+        258,
+        690,
+        26
+      ],
+      "font": [
+        "15px",
+        "26px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card": {
+      "box": [
+        503,
+        300,
+        690,
+        276
+      ],
+      "font": [
+        "14px",
+        "24.5px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(41, 51, 55)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card h3": {
+      "box": [
+        522,
+        352,
+        652,
+        26
+      ],
+      "font": [
+        "16px",
+        "26px",
+        "600",
+        "normal"
+      ],
+      "ink": "rgb(34, 54, 46)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card button.primary": {
+      "box": [
+        522,
+        525,
+        82,
+        34
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "600",
+        "normal"
+      ],
+      "ink": "rgb(255, 255, 255)",
+      "bg": "rgb(40, 87, 66)",
+      "opacity": "0.48"
+    },
+    ".conversation-footer .docard": {
+      "box": [
+        488,
+        727,
+        720,
+        159
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgb(255, 255, 255)",
+      "opacity": "1"
+    }
+  },
+  "post": {
+    ".session-bar": {
+      "box": [
+        256,
+        49,
+        1184,
+        46
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgb(255, 255, 255)",
+      "opacity": "1"
+    },
+    ".session-bar b": {
+      "box": [
+        274,
+        62,
+        108,
+        20
+      ],
+      "font": [
+        "18px",
+        "20px",
+        "700",
+        "normal"
+      ],
+      "ink": "rgb(51, 51, 51)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".turn": {
+      "box": [
+        503,
+        119,
+        690,
+        457
+      ],
+      "font": [
+        "14px",
+        "24.5px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".prompt": {
+      "box": [
+        769,
+        119,
+        424,
+        50
+      ],
+      "font": [
+        "15px",
+        "26px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 45, 58)",
+      "bg": "rgb(232, 241, 251)",
+      "opacity": "1"
+    },
+    ".attachment-card": {
+      "box": [
+        933,
+        195,
+        260,
+        47
+      ],
+      "font": [
+        "12px",
+        "18px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(47, 50, 55)",
+      "bg": "rgb(250, 251, 252)",
+      "opacity": "1"
+    },
+    ".task-progress:not([data-live-answer]) > .task-prose": {
+      "box": [
+        503,
+        258,
+        690,
+        26
+      ],
+      "font": [
+        "15px",
+        "26px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card": {
+      "box": [
+        503,
+        300,
+        690,
+        276
+      ],
+      "font": [
+        "14px",
+        "24.5px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(41, 51, 55)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card h3": {
+      "box": [
+        522,
+        352,
+        652,
+        26
+      ],
+      "font": [
+        "16px",
+        "26px",
+        "600",
+        "normal"
+      ],
+      "ink": "rgb(34, 54, 46)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "opacity": "1"
+    },
+    ".task-card button.primary": {
+      "box": [
+        522,
+        525,
+        82,
+        34
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "600",
+        "normal"
+      ],
+      "ink": "rgb(255, 255, 255)",
+      "bg": "rgb(40, 87, 66)",
+      "opacity": "0.48"
+    },
+    ".conversation-footer .docard": {
+      "box": [
+        488,
+        727,
+        720,
+        159
+      ],
+      "font": [
+        "14px",
+        "22px",
+        "400",
+        "normal"
+      ],
+      "ink": "rgb(31, 33, 36)",
+      "bg": "rgb(255, 255, 255)",
+      "opacity": "1"
+    }
+  }
+}

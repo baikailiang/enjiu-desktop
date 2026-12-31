@@ -40,7 +40,8 @@ function forwardAssistantText(ctx: Context) {
     } else if (attempt?.id === frame.attemptId) {
       if (frame.type === "end") {
         clearTimeout(timer);
-        if (attempt.text) send("");
+        const handedOff = frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/message";
+        if (attempt.text && !handedOff) send("");
         timer = undefined;
         attempt = undefined;
       } else if (frame.chunk.type === "text-delta" && frame.chunk.text && attempt.text.length < 64000) {

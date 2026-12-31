@@ -9,15 +9,18 @@ import { prepareMemoryCore } from "./prepare-memorycore.mjs";
 
 const text = (value, max = 2000) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
-function requireLoginUrl(name, path) {
-  const url = URL.parse(text(process.env[name]));
+function validateOptionalLoginUrl(name, path) {
+  const value = text(process.env[name]);
+  if (!value) return;
+  const url = URL.parse(value);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
       !url.pathname.replace(/\/$/, "").endsWith(path)) {
-    throw Error(`生成发行包前请把 ${name} 设为以 ${path} 结尾的 HTTPS 地址`);
+    throw Error(`${name} 必须是以 ${path} 结尾的 HTTPS 地址`);
   }
 }
-requireLoginUrl("STEPLUME_LOGIN_WEB_URL", "/desktop/login");
-if (text(process.env.STEPLUME_LOGIN_API_URL)) requireLoginUrl("STEPLUME_LOGIN_API_URL", "/api/v1");
+/* 学校配置在运行时由签名配置提供；构建时登录地址仅作为可选兜底。 */
+validateOptionalLoginUrl("STEPLUME_LOGIN_WEB_URL", "/desktop/login");
+validateOptionalLoginUrl("STEPLUME_LOGIN_API_URL", "/api/v1");
 
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 const brand = JSON.parse(await readFile("brand.config.json", "utf8"));
@@ -71,6 +74,20 @@ const electronSource = resolve("node_modules/electron/dist");
 if (!existsSync(rcedit) || !existsSync(brandIcon) || !existsSync(join(electronSource, "electron.exe")))
   throw Error("打包缺少 rcedit、品牌图标或 Electron 运行时");
 const memoryCore = await prepareMemoryCore();
+
+// 依赖目录里不该随包发布的内容：V8 编译缓存（单个依赖就能产生上万个碎文件）、
+// 源码映射、测试与示例目录。安装慢的根因就是碎文件数量，这里尽量压掉。
+const junkFilter = [
+  "**/*",
+  "!**/.v8-cache{,/**}",
+  "!**/*.map",
+  "!**/{test,tests,__tests__,__mocks__,spec,example,examples,docs}/**",
+  "!**/{.github,.git,.vscode,coverage}/**",
+  // epsg-index 的 s/ 目录是「每个 EPSG 编码一个 JSON」的碎文件（8000+ 个），
+  // 但 @file-viewer 只静态引用了 epsg-index/all.json，全仓库没有任何地方引用 s/ 下的文件，
+  // 且这一整块只有地理 3D（LAS 点云/CityJSON）会用到。排除后正常文档/图片/Office 预览不受影响。
+  "!**/epsg-index/s{,/**}",
+];
 const temporaryRoot = await realpath(tmpdir());
 const electronDist = await mkdtemp(join(temporaryRoot, "steplume-electron-dist-"));
 
@@ -96,13 +113,15 @@ try {
       asar: false,
       protocols: [{ name: brand.protocolName, schemes: [brand.protocol] }],
       npmRebuild: false,
+      // 语言包只保留中英文，去掉其余 50 多个 locale（约 44MB）
+      electronLanguages: ["zh-CN", "en-US"],
       electronDist,
       directories: { output: outDir },
-      files: ["build/**/*", "package.json"],
+      files: ["build/**/*", "package.json", ...junkFilter.slice(1)],
       extraResources: [
-        { from: memoryCore, to: "memorycore", filter: ["**/*", "!package-lock.json", "!node_modules{,/**}"] },
+        { from: memoryCore, to: "memorycore", filter: [...junkFilter, "!package-lock.json", "!node_modules{,/**}"] },
         // Electron Builder skips each source directory's root node_modules.
-        { from: join(memoryCore, "node_modules"), to: "memorycore/node_modules" },
+        { from: join(memoryCore, "node_modules"), to: "memorycore/node_modules", filter: junkFilter },
       ],
       afterPack: async ({ appOutDir }) => {
         const probe = await readFile(new URL("./check-packaged-runtime.mjs", import.meta.url));
@@ -121,8 +140,8 @@ try {
         oneClick: false,
         installerIcon: "apps/desktop/assets/brand.ico",
         uninstallerIcon: "apps/desktop/assets/brand.ico",
-        perMachine: false,
-        allowToChangeInstallationDirectory: true,
+        perMachine: true,
+        allowToChangeInstallationDirectory: false,
         shortcutName: brand.appName,
         uninstallDisplayName: brand.productName,
         artifactName: brand.installerName.replace(".exe", ".${ext}"),

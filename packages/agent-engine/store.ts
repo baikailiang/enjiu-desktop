@@ -9,14 +9,8 @@ import type {
   Session,
   Workspace,
   Entry,
-  UsageTotals,
-  UsageByModel,
-  UsageEntry,
-  UsagePage,
-  UsageQuery,
-  ModelPrice,
-  UsageSummary,
 } from "../contracts";
+import { UsageStore, type ModelUsage } from "./usage-store";
 function groupRow(row: Record<string, unknown>): ConversationGroup {
   return {
     id: String(row.id),
@@ -39,11 +33,14 @@ import type { TaskAttachment } from "../contracts/attachments";
 
 export class Store {
   readonly db: DatabaseSync;
+  readonly usage: UsageStore;
+  private usageWriteWarning = false;
   constructor(
     file: string,
     private changed: () => void = () => {},
   ) {
     this.db = new DatabaseSync(file);
+    this.usage = new UsageStore(this.db);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
    CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,root TEXT UNIQUE NOT NULL,kind TEXT NOT NULL DEFAULT 'files');
    CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,workspace TEXT REFERENCES workspaces(id),title TEXT NOT NULL, restored INTEGER DEFAULT 0);
@@ -64,16 +61,6 @@ export class Store {
    CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,run TEXT REFERENCES runs(id),content TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS task_runtime_cleanup(id TEXT PRIMARY KEY,workspace TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS conversation_groups(id TEXT PRIMARY KEY,name TEXT NOT NULL,createdAt INTEGER NOT NULL,pinnedAt INTEGER NOT NULL DEFAULT 0);
-   CREATE TABLE IF NOT EXISTS token_usage(
-     event_seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), session TEXT NOT NULL REFERENCES sessions(id),
-     provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0,
-     output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
-     total_tokens INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
-   CREATE INDEX IF NOT EXISTS token_usage_session ON token_usage(session,at);
-   CREATE INDEX IF NOT EXISTS token_usage_model ON token_usage(provider,model);
-   CREATE TABLE IF NOT EXISTS model_prices(
-     provider TEXT NOT NULL, model TEXT NOT NULL, input REAL NOT NULL DEFAULT 0, output REAL NOT NULL DEFAULT 0,
-     cache_read REAL NOT NULL DEFAULT 0, cache_write REAL NOT NULL DEFAULT 0, PRIMARY KEY(provider,model));
    `);
     this.tx(() => {
       const column = (table: string, name: string) =>
@@ -124,7 +111,8 @@ export class Store {
       this.db.exec("CREATE INDEX IF NOT EXISTS events_run_seq ON events(run,seq)");
       this.db.exec("CREATE INDEX IF NOT EXISTS run_attachments_run ON run_attachments(run)");
       this.db.exec("CREATE INDEX IF NOT EXISTS run_attachments_id ON run_attachments(id)");
-      this.db.exec("PRAGMA user_version=8");
+      this.usage.migrate();
+      this.db.exec("PRAGMA user_version=9");
     });
     for (const row of this.db
       .prepare(
@@ -488,47 +476,44 @@ export class Store {
     this.changed();
     return { id, session };
   }
-  log(run: string, type: string, text: string, ref = "", callId = "", detail = "") {
+  log(run: string, type: string, text: string, ref = "", callId = "", detail = ""): Entry {
     const at = Date.now();
     const info = this.db
       .prepare("INSERT INTO events(run,type,text,ref,at,callId,detail) VALUES (?,?,?,?,?,?,?)")
       .run(run, type, text, ref, at, callId, detail);
-    if (type === "usage.updated") this.recordUsage(Number(info.lastInsertRowid), run, text, detail, at);
+    const entry: Entry = {
+      seq: Number(info.lastInsertRowid),
+      run,
+      type,
+      text,
+      ref,
+      at,
+      callId,
+      detail,
+    };
+    if (type === "usage.updated") this.recordUsage(entry.seq, run, text, detail, at);
+    return entry;
   }
   private recordUsage(eventSeq: number, run: string, text: string, detail: string, at: number) {
-    let usage: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(text);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      usage = parsed as Record<string, unknown>;
-    } catch { return; }
-    const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
-    const input = number(usage.inputTokens);
-    const output = number(usage.outputTokens);
-    const cacheRead = number(usage.cacheReadTokens);
-    const cacheWrite = number(usage.cacheWriteTokens);
-    if (!input && !output && !cacheRead && !cacheWrite) return;
-    const session = this.db.prepare("SELECT session FROM runs WHERE id=?").get(run) as { session?: string } | undefined;
-    if (!session?.session) return;
-    let provider = "";
-    let model = "";
-    try {
-      const attribution: unknown = JSON.parse(detail);
-      if (attribution && typeof attribution === "object") {
-        const attr = attribution as Record<string, unknown>;
-        provider = typeof attr.provider === "string" ? attr.provider : "";
-        model = typeof attr.model === "string" ? attr.model : "";
-      }
-    } catch { /* 旧事件没有归属信息，保留为空 */ }
-    const total = number(usage.totalTokens) || input + output + cacheRead + cacheWrite;
-    this.db.prepare(`INSERT OR IGNORE INTO token_usage
-      (event_seq,run,session,provider,model,input_tokens,output_tokens,cache_read,cache_write,total_tokens,at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(eventSeq, run, session.session, provider, model, input, output, cacheRead, cacheWrite, total, at);
+      const usage = JSON.parse(text);
+      const attribution = detail ? JSON.parse(detail) : {};
+      this.recordModelUsage({ key: "legacy:" + eventSeq, run, usage, at, source: "task", outcome: "completed",
+        provider: typeof attribution?.provider === "string" ? attribution.provider : "",
+        model: typeof attribution?.model === "string" ? attribution.model : "" });
+    } catch { /* 无法读取的旧事件没有可恢复的用量。 */ }
   }
-  emit(run: string, type: string, text: string, ref = "", callId = "", detail = "") {
-    this.log(run, type, text, ref, callId, detail);
+  recordModelUsage(entry: ModelUsage) {
+    try { this.usage.record(entry); }
+    catch {
+      if (!this.usageWriteWarning) console.warn("用量记录未能保存，请检查本地数据库和可用磁盘空间。");
+      this.usageWriteWarning = true;
+    }
+  }
+  emit(run: string, type: string, text: string, ref = "", callId = "", detail = ""): Entry {
+    const entry = this.log(run, type, text, ref, callId, detail);
     this.changed();
+    return entry;
   }
   status(id: string, value: string, event?: [string, string]) {
     this.tx(() => {
@@ -748,133 +733,5 @@ export class Store {
         .prepare("SELECT e.* FROM events e JOIN runs r ON r.id=e.run JOIN sessions s ON s.id=r.session WHERE s.teamThread IS NULL ORDER BY e.seq")
         .all() as unknown as Entry[] : [],
     };
-  }
-
-  // ---------- 用量统计 ----------
-  private priceFor(provider: string, model: string, prices: Map<string, ModelPrice>): ModelPrice | undefined {
-    return prices.get(provider + "\u0000" + model) ?? prices.get("\u0000" + model);
-  }
-  private costOf(row: {
-    provider: string; model: string; input_tokens: number; output_tokens: number;
-    cache_read: number; cache_write: number;
-  }, prices: Map<string, ModelPrice>): number | null {
-    const price = this.priceFor(row.provider, row.model, prices);
-    if (!price) return null;
-    // 计费输入 = 未缓存输入 + 缓存读 + 缓存写；各项互不重叠。
-    return ((row.input_tokens * price.input) + (row.output_tokens * price.output) +
-      (row.cache_read * price.cacheRead) + (row.cache_write * price.cacheWrite)) / 1_000_000;
-  }
-  private usageScope(owner: string) {
-    // 与 mayReadSession 一致：无归属的本地任务对所有账号可见；有归属的仅本账号可见；排除团队线程。
-    return `FROM token_usage u
-      JOIN sessions s ON s.id=u.session
-      LEFT JOIN connector_session_owners o ON o.session=s.id
-      WHERE s.teamThread IS NULL AND (o.owner IS NULL OR o.owner=?)`;
-  }
-  /** 用量总览与按模型分组；owner 用于账号隔离。 */
-  usageSummary(owner: string): UsageSummary {
-    const prices = new Map<string, ModelPrice>();
-    for (const row of this.db.prepare("SELECT provider,model,input,output,cache_read AS cacheRead,cache_write AS cacheWrite FROM model_prices").all() as unknown as ModelPrice[])
-      prices.set(row.provider + "\u0000" + row.model, row);
-    const scope = this.usageScope(owner);
-    const rows = this.db.prepare(`SELECT u.provider,u.model,u.input_tokens,u.output_tokens,u.cache_read,u.cache_write,u.total_tokens ${scope}`)
-      .all(owner) as {
-      provider: string; model: string; input_tokens: number; output_tokens: number;
-      cache_read: number; cache_write: number; total_tokens: number;
-    }[];
-    const byModel = new Map<string, UsageByModel>();
-    let cost = 0;
-    let fullyPriced = true;
-    for (const row of rows) {
-      const key = row.provider + "\u0000" + row.model;
-      let group = byModel.get(key);
-      if (!group) {
-        group = {
-          provider: row.provider, model: row.model, calls: 0,
-          inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-          cost: 0, priced: !!this.priceFor(row.provider, row.model, prices), fullyPriced: true,
-        };
-        byModel.set(key, group);
-      }
-      const current: UsageByModel = group;
-      current.calls += 1;
-      current.inputTokens += row.input_tokens;
-      current.outputTokens += row.output_tokens;
-      current.cacheRead += row.cache_read;
-      current.cacheWrite += row.cache_write;
-      current.totalTokens += row.total_tokens;
-      const charged = this.costOf(row, prices);
-      if (charged === null) { fullyPriced = false; current.fullyPriced = false; }
-      else { current.cost += charged; cost += charged; }
-    }
-    const totals: UsageTotals = {
-      calls: rows.length,
-      inputTokens: rows.reduce((sum, r) => sum + r.input_tokens, 0),
-      outputTokens: rows.reduce((sum, r) => sum + r.output_tokens, 0),
-      cacheRead: rows.reduce((sum, r) => sum + r.cache_read, 0),
-      cacheWrite: rows.reduce((sum, r) => sum + r.cache_write, 0),
-      totalTokens: rows.reduce((sum, r) => sum + r.total_tokens, 0),
-      cost, fullyPriced,
-    };
-    return {
-      totals,
-      byModel: [...byModel.values()].sort((a, b) => b.totalTokens - a.totalTokens),
-      pricedModels: [...prices.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model)),
-    };
-  }
-  /** 消费明细分页（按时间倒序）。 */
-  usagePage(owner: string, query: UsageQuery = {}): UsagePage {
-    const prices = new Map<string, ModelPrice>();
-    for (const row of this.db.prepare("SELECT provider,model,input,output,cache_read AS cacheRead,cache_write AS cacheWrite FROM model_prices").all() as unknown as ModelPrice[])
-      prices.set(row.provider + "\u0000" + row.model, row);
-    const limit = Math.max(1, Math.min(200, Math.trunc(query.limit ?? 0) || 50));
-    const conditions: string[] = [];
-    const args: Array<string | number> = [owner];
-    if (query.provider) { conditions.push("u.provider=?"); args.push(query.provider); }
-    if (query.model) { conditions.push("u.model=?"); args.push(query.model); }
-    const filterWhere = conditions.length ? " AND " + conditions.join(" AND ") : "";
-    const filterArgs = [...args];
-    const hasBefore = typeof query.before === "number" && Number.isFinite(query.before);
-    if (hasBefore) { conditions.push("u.event_seq<?"); args.push(query.before as number); }
-    const where = conditions.length ? " AND " + conditions.join(" AND ") : "";
-    const scope = this.usageScope(owner);
-    // total 表示筛选条件下的记录总数，翻页游标 before 不改变总数。
-    const count = (this.db.prepare(`SELECT COUNT(*) AS n ${scope}${filterWhere}`).get(...filterArgs) as { n: number }).n;
-    const rows = this.db.prepare(`SELECT u.event_seq,u.run,u.session,u.at,u.provider,u.model,
-      u.input_tokens,u.output_tokens,u.cache_read,u.cache_write,u.total_tokens ${scope}${where}
-      ORDER BY u.event_seq DESC LIMIT ?`).all(...args, limit + 1) as {
-      event_seq: number; run: string; session: string; at: number; provider: string; model: string;
-      input_tokens: number; output_tokens: number; cache_read: number; cache_write: number; total_tokens: number;
-    }[];
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const items: UsageEntry[] = page.map(row => ({
-      seq: row.event_seq, run: row.run, session: row.session, at: row.at,
-      provider: row.provider, model: row.model,
-      inputTokens: row.input_tokens, outputTokens: row.output_tokens,
-      cacheRead: row.cache_read, cacheWrite: row.cache_write, totalTokens: row.total_tokens,
-      cost: this.costOf(row, prices),
-    }));
-    return { items, next: hasMore ? page[page.length - 1]!.event_seq : null, total: count };
-  }
-  /** 设置/删除模型单价。单价非负、每百万 token。 */
-  setModelPrice(value: ModelPrice): void {
-    if (!value || typeof value.provider !== "string" || typeof value.model !== "string" ||
-      !value.provider && !value.model) throw Error("模型信息无效");
-    const price = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
-    this.db.prepare(`INSERT INTO model_prices(provider,model,input,output,cache_read,cache_write) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(provider,model) DO UPDATE SET input=excluded.input,output=excluded.output,
-      cache_read=excluded.cache_read,cache_write=excluded.cache_write`)
-      .run(value.provider, value.model, price(value.input), price(value.output), price(value.cacheRead), price(value.cacheWrite));
-  }
-  removeModelPrice(provider: string, model: string): void {
-    this.db.prepare("DELETE FROM model_prices WHERE provider=? AND model=?").run(provider, model);
-  }
-  /** 清空用量记录；owner 为空表示全部（仅本地维护用）。 */
-  clearUsage(owner?: string): number {
-    if (owner === undefined) return Number(this.db.prepare("DELETE FROM token_usage").run().changes);
-    return Number(this.db.prepare(`DELETE FROM token_usage WHERE session IN (
-      SELECT s.id FROM sessions s LEFT JOIN connector_session_owners o ON o.session=s.id
-      WHERE s.teamThread IS NULL AND (o.owner IS NULL OR o.owner=?))`).run(owner).changes);
   }
 }

@@ -1,0 +1,1532 @@
+{
+  "description": "独立 Electron 配置，本地流式模型。t 为相对首个流式正文帧的毫秒数。每项只保留发生变化的帧，空白帧统计依据完整逐帧数据。l / p / f 分别为流式、首个进度块和终稿的字数，h 为回复区高度，positions 为正文块的纵坐标。序号从 1 开始。",
+  "traces": [
+    {
+      "group": "baseline",
+      "case": 1,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 90,
+      "emptyFrames": 50,
+      "emptyMs": 836,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -12.3,
+          "live",
+          3
+        ],
+        [
+          235.5,
+          "live",
+          10
+        ],
+        [
+          409.3,
+          "live",
+          22
+        ],
+        [
+          641.5,
+          "live",
+          0
+        ],
+        [
+          1475.9,
+          "changed"
+        ],
+        [
+          1765.6,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 24 秒"
+        },
+        {
+          "t": 250.3,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 24 秒"
+        },
+        {
+          "t": 417.4,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 25 秒"
+        },
+        {
+          "t": 651.1,
+          "l": 0,
+          "p": 0,
+          "f": 0,
+          "count": 0,
+          "positions": [],
+          "h": 32,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 25 秒"
+        },
+        {
+          "t": 1486.8,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "baseline",
+      "case": 2,
+      "label": "快速结束",
+      "mode": "do",
+      "totalFrames": 94,
+      "emptyFrames": 59,
+      "emptyMs": 984,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -9.4,
+          "live",
+          3
+        ],
+        [
+          234.7,
+          "live",
+          10
+        ],
+        [
+          553.6,
+          "live",
+          0
+        ],
+        [
+          1539,
+          "changed"
+        ],
+        [
+          1785.7,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 12 秒"
+        },
+        {
+          "t": 250.3,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 567.1,
+          "l": 0,
+          "p": 0,
+          "f": 0,
+          "count": 0,
+          "positions": [],
+          "h": 32,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 1550.9,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "baseline",
+      "case": 3,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 94,
+      "emptyFrames": 52,
+      "emptyMs": 869,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -11.2,
+          "live",
+          3
+        ],
+        [
+          242.3,
+          "live",
+          10
+        ],
+        [
+          415.6,
+          "live",
+          22
+        ],
+        [
+          676.9,
+          "live",
+          0
+        ],
+        [
+          1533,
+          "changed"
+        ],
+        [
+          1818.3,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 250.8,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 423.1,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 683.4,
+          "l": 0,
+          "p": 0,
+          "f": 0,
+          "count": 0,
+          "positions": [],
+          "h": 32,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 13 秒"
+        },
+        {
+          "t": 1552.1,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "ablation",
+      "case": 1,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 57,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -10.1,
+          "live",
+          3
+        ],
+        [
+          245.9,
+          "live",
+          10
+        ],
+        [
+          409.7,
+          "live",
+          22
+        ],
+        [
+          974.7,
+          "changed"
+        ],
+        [
+          1134.8,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 250.2,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 417.1,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 984,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "ablation",
+      "case": 2,
+      "label": "快速结束",
+      "mode": "do",
+      "totalFrames": 53,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -8.7,
+          "live",
+          3
+        ],
+        [
+          249.1,
+          "live",
+          10
+        ],
+        [
+          861.1,
+          "changed"
+        ],
+        [
+          965.9,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 254.8,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 871.6,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "ablation",
+      "case": 3,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 70,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -11.1,
+          "live",
+          3
+        ],
+        [
+          232,
+          "live",
+          10
+        ],
+        [
+          411.9,
+          "live",
+          22
+        ],
+        [
+          1132.4,
+          "changed"
+        ],
+        [
+          1432.7,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 7 秒"
+        },
+        {
+          "t": 235.7,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 8 秒"
+        },
+        {
+          "t": 416.3,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 8 秒"
+        },
+        {
+          "t": 1151.3,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "timed",
+      "case": 1,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 62,
+      "emptyFrames": 24,
+      "emptyMs": 400,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -8.5,
+          "live",
+          3
+        ],
+        [
+          245.9,
+          "live",
+          10
+        ],
+        [
+          416.4,
+          "live",
+          22
+        ],
+        [
+          609.7,
+          "live",
+          0
+        ],
+        [
+          1008.4,
+          "changed"
+        ],
+        [
+          1248.3,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 251.7,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 431.6,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 615.1,
+          "l": 0,
+          "p": 0,
+          "f": 0,
+          "count": 0,
+          "positions": [],
+          "h": 32,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 1014.7,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ],
+      "mainMsSinceClear": [
+        [
+          0,
+          "task:live-text",
+          0
+        ],
+        [
+          0,
+          "write message.delta",
+          39
+        ],
+        [
+          43,
+          "write runtime.timing",
+          46
+        ],
+        [
+          89,
+          "write runtime.timing",
+          53
+        ],
+        [
+          142,
+          "write runtime.timing",
+          41
+        ],
+        [
+          184,
+          "write runtime.timing",
+          42
+        ],
+        [
+          227,
+          "write runtime.metrics",
+          48
+        ],
+        [
+          275,
+          "write task.summary",
+          59
+        ],
+        [
+          335,
+          "write run.completed",
+          0
+        ],
+        [
+          335,
+          "sqlite.exec:COMMIT",
+          40
+        ],
+        [
+          399,
+          "changed",
+          null
+        ]
+      ]
+    },
+    {
+      "group": "timed",
+      "case": 2,
+      "label": "快速结束",
+      "mode": "do",
+      "totalFrames": 56,
+      "emptyFrames": 26,
+      "emptyMs": 437,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -4.6,
+          "live",
+          3
+        ],
+        [
+          251.9,
+          "live",
+          10
+        ],
+        [
+          469,
+          "live",
+          0
+        ],
+        [
+          914.7,
+          "changed"
+        ],
+        [
+          1015.6,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 267.8,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 484.3,
+          "l": 0,
+          "p": 0,
+          "f": 0,
+          "count": 0,
+          "positions": [],
+          "h": 32,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 10 秒"
+        },
+        {
+          "t": 921.1,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ],
+      "mainMsSinceClear": [
+        [
+          0,
+          "task:live-text",
+          0
+        ],
+        [
+          0,
+          "write message.delta",
+          129
+        ],
+        [
+          132,
+          "write runtime.timing",
+          59
+        ],
+        [
+          191,
+          "write runtime.timing",
+          42
+        ],
+        [
+          233,
+          "write runtime.timing",
+          88
+        ],
+        [
+          321,
+          "write runtime.timing",
+          38
+        ],
+        [
+          359,
+          "write runtime.metrics",
+          24
+        ],
+        [
+          383,
+          "write task.summary",
+          34
+        ],
+        [
+          418,
+          "write run.completed",
+          0
+        ],
+        [
+          418,
+          "sqlite.exec:COMMIT",
+          23
+        ],
+        [
+          445,
+          "changed",
+          null
+        ]
+      ]
+    },
+    {
+      "group": "trial",
+      "case": 1,
+      "label": "临时构建第一版短回复",
+      "mode": "do",
+      "totalFrames": 54,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -9.9,
+          "live",
+          3,
+          null,
+          null
+        ],
+        [
+          250.6,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          416.3,
+          "live",
+          22,
+          null,
+          null
+        ],
+        [
+          638,
+          "live",
+          0,
+          "message.delta",
+          13
+        ],
+        [
+          874.3,
+          "changed"
+        ],
+        [
+          953.6,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 7 秒"
+        },
+        {
+          "t": 262.1,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 8 秒"
+        },
+        {
+          "t": 429.2,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 8 秒"
+        },
+        {
+          "t": 647.1,
+          "l": 0,
+          "p": 22,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 68,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 8 秒"
+        },
+        {
+          "t": 880.2,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "stable",
+      "case": 1,
+      "label": "短回复",
+      "mode": "do",
+      "totalFrames": 44,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -13.8,
+          "live",
+          3,
+          null,
+          null
+        ],
+        [
+          217.8,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          405,
+          "live",
+          22,
+          null,
+          null
+        ],
+        [
+          536.8,
+          "live",
+          0,
+          "message.delta",
+          13
+        ],
+        [
+          708.6,
+          "changed"
+        ],
+        [
+          781.1,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 233.7,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 417.3,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 11 秒"
+        },
+        {
+          "t": 717.4,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "stable",
+      "case": 2,
+      "label": "快速结束",
+      "mode": "do",
+      "totalFrames": 31,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -15.4,
+          "live",
+          3,
+          null,
+          null
+        ],
+        [
+          231.1,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          377.4,
+          "live",
+          0,
+          "message.delta",
+          33
+        ],
+        [
+          495.5,
+          "changed"
+        ],
+        [
+          559.8,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 233.6,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 382.4,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 4 秒"
+        },
+        {
+          "t": 501.9,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "stable",
+      "case": 3,
+      "label": "带工具调用的任务",
+      "mode": "do",
+      "totalFrames": 101,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -9.7,
+          "live",
+          2,
+          null,
+          null
+        ],
+        [
+          248.1,
+          "live",
+          5,
+          null,
+          null
+        ],
+        [
+          417.9,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          545.4,
+          "live",
+          0,
+          "message.progress",
+          53
+        ],
+        [
+          710,
+          "changed"
+        ],
+        [
+          996.5,
+          "live",
+          3,
+          null,
+          null
+        ],
+        [
+          1251.5,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          1440.8,
+          "live",
+          22,
+          null,
+          null
+        ],
+        [
+          1551,
+          "live",
+          0,
+          "message.delta",
+          60
+        ],
+        [
+          1655.6,
+          "changed"
+        ],
+        [
+          1750.6,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 2,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 252.3,
+          "l": 5,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 433.1,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 550.1,
+          "l": 0,
+          "p": 10,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 68,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 724.6,
+          "l": 0,
+          "p": 10,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 209,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 1005.1,
+          "l": 3,
+          "p": 10,
+          "f": 0,
+          "count": 2,
+          "positions": [
+            186,
+            363
+          ],
+          "h": 229,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 4 秒"
+        },
+        {
+          "t": 1267.1,
+          "l": 10,
+          "p": 10,
+          "f": 0,
+          "count": 2,
+          "positions": [
+            186,
+            363
+          ],
+          "h": 229,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 4 秒"
+        },
+        {
+          "t": 1452.6,
+          "l": 22,
+          "p": 10,
+          "f": 0,
+          "count": 2,
+          "positions": [
+            186,
+            363
+          ],
+          "h": 229,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 4 秒"
+        },
+        {
+          "t": 1671.9,
+          "l": 0,
+          "p": 10,
+          "f": 22,
+          "count": 2,
+          "positions": [
+            186,
+            363
+          ],
+          "h": 229,
+          "scroll": 0
+        }
+      ]
+    },
+    {
+      "group": "stable",
+      "case": 4,
+      "label": "聊天",
+      "mode": "ask",
+      "totalFrames": 32,
+      "emptyFrames": 0,
+      "emptyMs": 0,
+      "sameSession": true,
+      "sameTurn": true,
+      "sameReply": true,
+      "scrollTops": [
+        0
+      ],
+      "duplicateFrames": 0,
+      "ipc": [
+        [
+          -9.1,
+          "live",
+          3,
+          null,
+          null
+        ],
+        [
+          251.8,
+          "live",
+          10,
+          null,
+          null
+        ],
+        [
+          383.2,
+          "live",
+          0,
+          "message.delta",
+          79
+        ],
+        [
+          506.4,
+          "changed"
+        ],
+        [
+          593.6,
+          "changed"
+        ]
+      ],
+      "changes": [
+        {
+          "t": 0,
+          "l": 3,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 266.8,
+          "l": 10,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 385,
+          "l": 22,
+          "p": 0,
+          "f": 0,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0,
+          "status": "正在生成内容… · 已用 3 秒"
+        },
+        {
+          "t": 518.7,
+          "l": 0,
+          "p": 0,
+          "f": 22,
+          "count": 1,
+          "positions": [
+            186
+          ],
+          "h": 52,
+          "scroll": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 export type PlazaMode = "all" | "course" | "experience" | "following" | "favorites" | "mine";
 export type PlazaType = "course" | "experience";
+export const plazaCategories = ["人才培养", "教学设计", "教研协作", "质量管理"] as const;
+export type PlazaCategory = (typeof plazaCategories)[number];
+export type PlazaSort = "latest" | "quotes" | "views";
 
 export interface PlazaItem {
   id: number;
@@ -21,6 +24,10 @@ export interface PlazaItem {
   documents: number;
   featured: boolean;
   updatedAt?: string | null;
+  version?: string | null;
+  organization?: string | null;
+  referenceable?: boolean;
+  category?: string | null;
 }
 
 export interface PlazaFile {
@@ -62,7 +69,7 @@ export interface PlazaReference {
 export type PlazaSource = Omit<PlazaReference, "ref"> & { id: string };
 
 export interface PlazaApi {
-  list(mode: PlazaMode, q: string, page: number, authorId?: number): Promise<{ items: PlazaItem[]; total: number; featured: PlazaItem[] }>;
+  list(mode: PlazaMode, q: string, page: number, authorId?: number, category?: string, sort?: PlazaSort): Promise<{ items: PlazaItem[]; total: number; featured: PlazaItem[] }>;
   detail(id: number): Promise<PlazaItem>;
   files(id: number, page: number): Promise<{ files: PlazaFile[]; folders: PlazaFolder[]; more: boolean }>;
   preview(id: number, file: string): Promise<PlazaPreview>;

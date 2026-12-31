@@ -25,7 +25,7 @@ test("能力扩展专家页可打开，市场不可用不影响入口", async ()
       { timeout: 20_000 },
     );
 
-    await page.getByRole("button", { name: /能力扩展/ }).first().click();
+    await page.getByRole("button", { name: "专家 · 技能 · 连接器", exact: true }).click();
     await page.locator(".dir-tabs button", { hasText: "专家" }).click();
 
     await expect(page.getByRole("button", { name: "分享码安装" })).toBeVisible();
@@ -73,7 +73,7 @@ test("专家详情示例填入返回后可见的任务输入框", async () => {
     app = await electron.launch({ args: [".", "--user-data-dir=" + profile, "--disable-gpu"], env });
     const page = await app.firstWindow();
     async function clickSample() {
-      await page.getByRole("button", { name: "能力扩展", exact: true }).click();
+      await page.getByRole("button", { name: "专家 · 技能 · 连接器", exact: true }).click();
       await page.locator(".dir-tabs button", { hasText: "专家" }).click();
       await page.getByRole("button", { name: /^我的专家/ }).click();
       await page.locator(".cap-open").filter({ hasText: expert.name }).click();

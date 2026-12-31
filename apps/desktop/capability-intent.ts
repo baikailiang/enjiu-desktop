@@ -4,12 +4,15 @@ import type {
   CapabilityIntentDraft,
   CapabilityIntentKind,
   Settings,
+  UsageOutcome,
 } from "../../packages/contracts";
 import {
   activeProvider,
   providerMeta,
   providerSettings,
 } from "../../packages/model-providers";
+import { compatibleTokenUsage } from "../../packages/agent-engine/usage-events";
+import { normalizeDeliveryIntent } from "../../packages/agent-engine/delivery-policy";
 
 const ACTIONS = new Set<CapabilityIntentAction>([
   "normal",
@@ -59,27 +62,23 @@ const OPENAI_COMPATIBLE_BASE: Record<string, string> = {
   xai: "https://api.x.ai/v1",
 };
 
-const SYSTEM_PROMPT = `你是桌面工作台的消息意图分类器。用户可能从「新建聊天」「新建任务」「创建专家」「创建技能」「创建连接器」任一入口输入，但入口不代表意图；只根据本次输入和上下文判断这条消息该走哪条流程。
-
-可选 action：
-- normal：普通问答或执行任务（写 Word、整理记录、总结、咨询怎么做、使用已有连接器查数据等）。
-- create：开始创建专家 / 技能 / 连接器（把一套方法保存成技能、把 MCP 地址加成连接器、新建一个专家等）。
-- continue：在当前草稿上继续修改（改名称、改规则、补充指令等）。
-- trial：对当前草稿试运行。
+const SYSTEM_PROMPT = `你是桌面工作台的消息意图分类器。只根据本次输入、历史和最近产物判断流程与交付方式，入口不代表意图。
+action：
+- normal：普通问答或执行任务（写文档、整理、总结、咨询、使用已有能力）。
+- create：创建专家 / 技能 / 连接器。
+- continue：修改当前草稿。
+- trial：试运行当前草稿。
 - enable：安装或启用当前草稿。
-- clarify：无法确定要创建哪种能力时询问用户要创建哪一类。创建对象明确时，缺少配置细节交给创建助手追问。
-
-kind 只在 create 时给出：expert / skill / connector。
-
-判定要点：
-1. 出现 Word、PPT、表格、报告、总结、整理、翻译、润色等交付物，且不是在建草稿，一律 normal。
-2. 当前已有草稿时，只有明确指向草稿本身（这个、刚才、名称、简介、指令、改成、补充、继续）才判 continue；明确说试运行判 trial；明确说启用/安装判 enable。
-3. 只看创建动作的对象。专家可以引用技能或连接器，也可以声明不需要它们。只有创建对象本身有多种候选且无法确定时才判 clarify。
-4. 不要因为入口是「创建专家」就判 create。
-5. 创建连接器时，如用户明确给了名称或用途，用 connectorName、connectorPurpose 分别摘取原文。不要返回凭据或地址，也不要补造配置。
-
-只输出一个 JSON 对象，不要 markdown、不要解释：
-{"action":"normal|create|continue|trial|enable|clarify","kind":"expert|skill|connector","confidence":0.0,"question":"需要澄清时的一个具体问题","connectorName":"用户给出的名称","connectorPurpose":"用户给出的用途"}`;
+- clarify：无法确定创建哪类能力时提问。
+kind 仅 create 时给出：expert / skill / connector。
+delivery 仅在 action=normal 时给出：
+- mode："chat" 表示普通问答、咨询、解释或用户明确要求只在聊天中回复；"document" 表示方案、报告、总结、会议纪要、计划、说明、调研等普通文本交付；"specialized" 表示需要 Excel/CSV/PPT 等专用结构化格式；"edit" 表示修改已有文件；"auto" 表示无法判断交付方式。
+- formats：只有用户本轮或上下文明确指定格式时才填写，可选 md/docx/pdf/xlsx/csv/pptx；未指定时省略。需要同时交付多个版本时列出多个格式（如 Markdown 和 Word）。
+- explicitFormat：用户明确指定了至少一个文件格式时为 true。
+- useTemplate：用户明确要求使用文档模板时为 true。
+规则：出现 Word/PPT/表格/报告/总结/整理/翻译/润色等交付物且不在建草稿时一律 normal；已有草稿时只有明确指向草稿本身（这个、刚才、名称、简介、指令、改成、补充、继续）才判 continue，明确试运行判 trial，明确启用/安装判 enable；专家可引用技能或连接器，只有创建对象本身有多个候选且无法确定才 clarify；创建连接器时从原文摘取 connectorName、connectorPurpose，不返回凭据或地址；创建能力时不要输出 delivery，描述未来能力格式不代表本轮生成文件。
+只输出一个 JSON 对象：
+{"action":"normal|create|continue|trial|enable|clarify","kind":"expert|skill|connector","confidence":0.0,"question":"澄清问题","connectorName":"原文名称","connectorPurpose":"原文用途","delivery":{"mode":"chat|document|specialized|edit|auto","formats":["md"],"explicitFormat":false,"useTemplate":false}}`;
 
 function text(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -124,7 +123,11 @@ function normalize(value: Record<string, unknown>, message: string): CapabilityI
     const candidate = text(value, limit);
     return candidate && message.includes(candidate) ? candidate : undefined;
   };
+  const delivery = action === "normal"
+    ? normalizeDeliveryIntent(value.delivery) ?? { mode: "auto" as const }
+    : undefined;
   return { action, ...(kind ? { kind } : {}), confidence, ...(question ? { question } : {}),
+    ...(delivery ? { delivery } : {}),
     ...(kind === "connector" ? {
       connectorName: hint(value.connectorName, 120),
       connectorPurpose: hint(value.connectorPurpose, 500),
@@ -160,14 +163,14 @@ export function heuristicCapabilityIntent(
   const kinds = [expert && "expert", skill && "skill", connector && "connector"].filter(
     (item): item is CapabilityIntentKind => Boolean(item),
   );
-  if (asking) return { action: "normal", confidence: 0.65 };
+  if (asking) return { action: "normal", confidence: 0.65, delivery: { mode: "auto" } };
 
   if (draft) {
     if (trial && !normalTask) return { action: "trial", confidence: 0.75 };
     if (enable && !normalTask) return { action: "enable", confidence: 0.75 };
     if (draftField && !normalTask) return { action: "continue", confidence: 0.7 };
     // 草稿里说 Word/整理记录：走普通任务，草稿保留。
-    if (normalTask) return { action: "normal", confidence: 0.8 };
+    if (normalTask) return { action: "normal", confidence: 0.8, delivery: { mode: "auto" } };
   }
 
   if (createVerb && kinds.length === 1 && !normalTask)
@@ -178,28 +181,33 @@ export function heuristicCapabilityIntent(
       confidence: 0.5,
       question: clarificationQuestion,
     };
-  return { action: "normal", confidence: 0.55 };
+  return { action: "normal", confidence: 0.55, delivery: { mode: "auto" } };
 }
 
 function contextText(
   message: string,
   recent: Array<{ role: "user" | "assistant"; text: string }>,
   draft?: CapabilityIntentDraft,
+  recentArtifacts?: Array<{ title: string; format: string }>,
 ) {
   const lines = [
-    "最近对话（只含用户输入，最多 4 条）：",
+    "最近对话（只含用户输入，最多 3 条）：",
     ...(recent.length
-      ? recent.slice(-4).map((item, index) => `${index + 1}. ${item.text.slice(0, 500)}`)
+      ? recent.slice(-3).map((item, index) => `${index + 1}. ${item.text.slice(0, 300)}`)
       : ["（无）"]),
     "",
     draft
       ? `当前草稿：${draft.kind === "skill" ? "技能" : "专家"}「${draft.name || "未命名"}」，` +
-        `${draft.enabled ? "已启用" : "未启用"}；简介：${draft.description.slice(0, 200) || "（空）"}；` +
-        `指令摘要：${draft.instructions.slice(0, 400) || "（空）"}`
+        `${draft.enabled ? "已启用" : "未启用"}；简介：${draft.description.slice(0, 160) || "（空）"}；` +
+        `指令摘要：${draft.instructions.slice(0, 300) || "（空）"}`
       : "当前草稿：无",
+    ...(recentArtifacts?.length
+      ? ["", "最近产物：", ...recentArtifacts.slice(-5).map((item, index) =>
+          `${index + 1}. ${item.title.slice(0, 80)}（${item.format}）`)]
+      : []),
     "",
     "本次输入：",
-    message.slice(0, 4000),
+    message.slice(0, 3000),
   ];
   return lines.join("\n");
 }
@@ -207,9 +215,13 @@ function contextText(
 export async function classifyCapabilityIntent(options: {
   message: string;
   recent?: Array<{ role: "user" | "assistant"; text: string }>;
+  recentArtifacts?: Array<{ title: string; format: string }>;
   draft?: CapabilityIntentDraft;
   settings: Settings;
+  /** 可选的轻量分类模型；留空沿用 settings.model。 */
+  model?: string;
   signal?: AbortSignal;
+  onUsage?: (entry: { provider: string; model: string; usage: unknown; outcome: UsageOutcome }) => void;
 }): Promise<CapabilityIntent> {
   const message = options.message.trim();
   if (!message) return { action: "normal", confidence: 1 };
@@ -232,6 +244,9 @@ export async function classifyCapabilityIntent(options: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   const abort = () => controller.abort();
+  const model = options.model?.trim() || options.settings.model || providerMeta(provider).defaultModel;
+  let usage: unknown;
+  let outcome: UsageOutcome = "failed";
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
     const response = await fetch(base + "/chat/completions", {
@@ -241,23 +256,26 @@ export async function classifyCapabilityIntent(options: {
         authorization: "Bearer " + apiKey,
       },
       body: JSON.stringify({
-        model: options.settings.model || providerMeta(provider).defaultModel,
+        model,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           {
             role: "user",
-            content: contextText(draftText, options.recent ?? [], options.draft),
+            content: contextText(draftText, options.recent ?? [], options.draft, options.recentArtifacts),
           },
         ],
         temperature: 0,
-        max_tokens: 220,
+        max_tokens: 420,
       }),
       signal: controller.signal,
     });
-    if (!response.ok) return fallback();
     const payload = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: unknown;
     };
+    usage = compatibleTokenUsage(payload?.usage);
+    if (!response.ok) return fallback();
+    outcome = "completed";
     const content = payload.choices?.[0]?.message?.content ?? "";
     const parsed = jsonObject(content);
     const intent = parsed && normalize(parsed, draftText);
@@ -265,9 +283,11 @@ export async function classifyCapabilityIntent(options: {
       ? { ...explicit, connectorName: intent.connectorName, connectorPurpose: intent.connectorPurpose } : explicit;
     return intent || fallback();
   } catch {
+    if (controller.signal.aborted) outcome = "interrupted";
     return fallback();
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
+    options.onUsage?.({ provider, model, usage, outcome });
   }
 }

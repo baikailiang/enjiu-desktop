@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新建聊天 · 蓝湖与桌面端对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#202735;font:14px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif;--green:#05655b;--line:#dce2e7}main{max-width:1640px;margin:auto;padding:25px clamp(16px,3.4vw,64px) 30px}a{color:var(--green);text-underline-offset:4px}h1,h2,p,figure{margin:0}h1{font-size:clamp(23px,2.25vw,34px);letter-spacing:.01em;line-height:1.5}header,.toolbar,figcaption,nav,.info,.meta,.tools,.split,.zoomhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:18px}.eyebrow{display:flex;align-items:center;gap:10px;color:#52726f;font-weight:bold;letter-spacing:.1em;font-size:12px;margin-bottom:5px}.eyebrow:before{content:"";width:10px;height:10px;border-radius:3px;background:#097568;transform:rotate(15deg)}.test{font-size:13px;color:#3c5e55;background:#e4f2eb;border-radius:8px;padding:8px 13px}.toolbar{border-bottom:1px solid #cfd8de;gap:8px}nav{justify-content:flex-start;gap:clamp(12px,2vw,38px)}button,select{cursor:pointer;font:inherit;border:0;background:none;color:inherit}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #48b2a7;outline-offset:1px}nav button{padding:11px 0;font-size:15px;color:#556174;position:relative}nav button[aria-pressed=true]{font-weight:bold;color:var(--green)}nav button[aria-pressed=true]:after{content:"";position:absolute;background:var(--green);bottom:-1px;left:0;right:0;height:3px;border-radius:3px}.tools{padding:3px;background:#e8ebef;border-radius:8px;gap:2px;margin-bottom:5px}.tools button{padding:4px 13px;font-size:13px;border-radius:6px;color:#515d6e}.tools button[aria-pressed=true]{background:white;color:#1e433f;box-shadow:0 1px 3px #1f393418}.tools button:disabled{opacity:.46;cursor:default}.meta{padding:14px 0;line-height:1.4;color:#566378;font-size:13px}select{margin-left:8px;background:white;padding:6px 26px 6px 10px;border:1px solid #cdd6de;border-radius:7px;font-size:14px;color:#243140;max-width:78vw}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.panel,.slider{min-width:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 3px 10px #29364305}figcaption{padding:9px 14px;border-bottom:1px solid #e6e9ec;font-size:13px;color:#677486;gap:4px}figcaption b{font-size:14px;color:#28384c}figcaption b:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#697892;margin-right:8px;vertical-align:2px}figure+figure b:before{background:#098273}.photo{display:block;padding:0;cursor:zoom-in;width:100%;background:white}.photo:focus-visible{outline-offset:-4px}img{display:block;width:100%}.info{display:grid;grid-template-columns:1.2fr 1fr;margin:18px 0 15px;gap:30px;padding:20px 23px;border:1px solid var(--line);background:#fff;border-radius:12px}h2{font-size:18px;margin-bottom:6px}.info p{color:#4b596d;font-size:14px;line-height:1.8}.measures{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.measures div{border-left:2px solid #a5ccc3;padding-left:13px}.measures span,.measures b{display:block}.measures span{font-size:12px;color:#5a6979;margin-bottom:4px}.measures b{color:#175c52;font-size:15px}footer{color:#5b697b;font-size:12px;line-height:1.9}dialog{padding:0;max-width:98vw;max-height:96vh;border:0;border-radius:10px}dialog::backdrop{background:#132034ae}.zoomhead{position:sticky;top:0;background:#fff;padding:8px 16px;border-bottom:1px solid var(--line)}.zoomhead button{color:#15665b;text-decoration:underline}.enlarged{width:min(94vw,1440px);max-height:82vh;overflow:auto;background:#fff}.enlarged img{width:auto;min-width:100%}.slider{width:min(100%,1150px);margin:0 auto}.stack{position:relative;--pos:50%}.stack img+img{position:absolute;inset:0;clip-path:inset(0 0 0 var(--pos))}.line{position:absolute;top:0;bottom:0;width:2px;background:#04695e;left:var(--pos);pointer-events:none}.line:after{content:"↔";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#04695e;color:white;text-align:center;border-radius:50%;width:36px;line-height:36px;font-size:21px}.split{padding:8px 16px;font-size:13px;border-bottom:1px solid var(--line);flex-wrap:nowrap;white-space:nowrap}.split input{flex:1;min-width:0;accent-color:#066b60}.stack input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}[hidden]{display:none!important}@media(max-width:1050px){.info{grid-template-columns:1fr;gap:14px}.meta{gap:6px}}@media(max-width:760px){.pair{grid-template-columns:1fr}.tools{margin-bottom:9px}.info{padding:14px}.measures{gap:6px}.measures div{padding-left:7px}.measures b{font-size:13px}figcaption{font-size:12px}nav button{font-size:14px}}
+</style>
+<main>
+<header><div><div class="eyebrow">桌面端设计核对　/　发送前</div><h1>新建聊天与共用加号菜单</h1></div><div class="test">会话页已有 5 项回归测试通过</div></header>
+<div class="toolbar"><nav aria-label="画板"></nav><div class="tools"><button id="side" aria-pressed="true">并排查看</button><button id="slide" aria-pressed="false">滑动对照</button></div></div>
+<div class="meta"><label>桌面端状态<select aria-label="桌面端状态"></select></label><span id="help">点击图片查看原尺寸</span><a id="origin" target="_blank" rel="noopener">打开蓝湖原稿 ↗</a></div>
+<div class="pair">
+<figure class="panel"><figcaption><b>当前桌面端</b><span id="actualLabel"></span></figcaption><button class="photo" aria-label="放大桌面端截图"><img id="actual" alt="桌面端截图"></button></figure>
+<figure class="panel"><figcaption><b>蓝湖设计</b><span id="targetLabel"></span></figcaption><button class="photo" aria-label="放大蓝湖原图"><img id="target" alt="蓝湖设计"></button></figure>
+</div>
+<div class="slider" hidden><div class="split"><b>桌面端</b><input type="range" aria-label="两图分界位置" value="50"><b>蓝湖</b></div><div class="stack"><img alt=""><img alt=""><div class="line"></div><input type="range" tabindex="-1" aria-label="拖动分界" value="50"></div></div>
+<section class="info" aria-live="polite"><div><h2></h2><p></p></div><div class="measures"></div></section>
+<footer id="foot"></footer>
+</main>
+<dialog><div class="zoomhead"><b></b><button autofocus>关闭　Esc</button></div><div class="enlarged"><img alt="放大原图"></div></dialog>
+<script>
+const cases=[["默认首页","default","默认首页",[["clean","空首页"],["ask","有一条最近聊天"]],"输入框上沿会随最近记录移动","空首页的输入框上沿约为 365 px，有一条最近记录时上移到 323 px。蓝湖在两个输入状态下都保持 323 px。建议让标题区决定上沿，输入内容往下增长。",["主列","约 749 → 790 px"],["整框","98 → 60 px"],["示例","三行问题 → 三列卡片"]],["临时聊天","temp","临时模式 · 问题已填",[["typed","普通聊天 · 输入同一问题"]],"已填问题可以复现，临时模式还没有入口","两图输入了同一句话。蓝湖右上有切换按钮，开启后使用紫色图标，说明本次不读写长期记忆。当前有全局记忆设置。实现临时模式需要独立控制本次会话对记忆的访问。",["顶部","新增状态与说明"],["发送","灰色空态 / 深色已填"],["适用范围","仅新建聊天"]],["加号菜单","plus","加号菜单与模型浮层",[["plus","聊天 · 初次打开"],["do-plus","任务 · 初次打开"],["experts","聊天 · 专家"],["ask-skill-list","聊天 · 技能"],["do-skill-list","任务 · 技能"],["ask-connector-list","聊天 · 连接器"],["do-connector-list","任务 · 连接器"],["skills","聊天 · 无可用技能"],["connectors","聊天 · 无连接器"],["narrow","聊天 · 窄窗专家菜单"]],"两个入口共用菜单，候选项仍要按权限过滤","蓝湖把附件与资料拆开，另有工作伙伴。图中的二级菜单只给出了工作伙伴，其尺寸可作为密度参考。切换左图的聊天与任务技能列表，可以看到“检索本地资料”只在当前测试的任务中可用。",["一级菜单","4 项 → 6 项"],["菜单宽度","196 → 182 px"],["选项行高","36 → 30 px"]],["正文引用","mention","正文引用与底部标签",[["ask-all","聊天 · 多项引用"],["ref","聊天 · 只选专家"],["do-all","任务 · 多项引用"],["do-selected","任务 · 只选专家"],["ask-all-sm","聊天 · 窄窗多选"],["do-all-sm","任务 · 窄窗多选"]],"技能和文件进句子，专家和连接器留在底部","当前附件单独成行，技能与专家、连接器并列。蓝湖把技能和 PDF 嵌入句中，底部保留伙伴、专家与连接器。任务页沿用同样的引用规则，并保留权限、分组、宠物与示例。",["聊天多选整框","204 → 144 px 示例"],["句中引用","25 px 高"],["底部标签","32 px 高 · 间距 6 px"]]], urls={"mention":"https://lanhuapp.com/web/#/item/project/stage?pid=6e15cd78-8adf-4097-b791-d117c2e52f0b&image_id=2428bfe6-9ce3-4acd-a340-6ee6ef275d4a&tid=1059f285-3984-4a28-83d3-cd4f0e6e6396","plus":"https://lanhuapp.com/web/#/item/project/stage?pid=6e15cd78-8adf-4097-b791-d117c2e52f0b&image_id=3a61e27f-9a60-4609-af1c-c613e36a0dd7&tid=1059f285-3984-4a28-83d3-cd4f0e6e6396","temp":"https://lanhuapp.com/web/#/item/project/stage?pid=6e15cd78-8adf-4097-b791-d117c2e52f0b&image_id=5afe72ac-5472-4d99-b2fc-9ad331f04d04&tid=1059f285-3984-4a28-83d3-cd4f0e6e6396","default":"https://lanhuapp.com/web/#/item/project/stage?pid=6e15cd78-8adf-4097-b791-d117c2e52f0b&image_id=0ced01f6-aa96-4e1c-ac73-56f92be948fa&tid=1059f285-3984-4a28-83d3-cd4f0e6e6396"};
+const $=s=>document.querySelector(s), list=s=>[...document.querySelectorAll(s)];
+let idx=0,sliding=false;
+function setSplit(v){$('.stack').style.setProperty('--pos',v+'%');list('input').forEach(x=>x.value=v)}
+list('input').forEach(x=>x.oninput=()=>setSplit(x.value))
+function mode(on){
+ sliding=on&&!$('#slide').disabled;
+ $('.pair').hidden=sliding;$('.slider').hidden=!sliding;
+ $('#side').setAttribute('aria-pressed',!sliding);$('#slide').setAttribute('aria-pressed',sliding);
+ $('#help').textContent=sliding?'拖动分界线或使用方向键查看相同坐标':$('#slide').disabled?'窄窗与画板尺寸不同，可点击图片放大':'点击图片查看原尺寸，或切换到滑动对照';
+}
+function render(){
+ const [tab,key,name,states,title,desc,...metrics]=cases[idx], [actual,label]=states[$('select').selectedIndex];
+ const narrow=actual==='narrow'||actual.endsWith('-sm');
+ $('#actual').src='actual/'+actual+'.png';$('#target').src='reference/'+key+'.png';
+ $('#actualLabel').textContent=label+' · '+(narrow?(actual==='narrow'?'960 × 680':'900 × 670'):'1440 × 900');
+ $('#targetLabel').textContent=name+' · 1440 × 900';
+ $('#origin').href=urls[key];
+ $('#actual').alt='当前桌面端 · '+label;$('#target').alt='蓝湖 · '+name;
+ list('.stack img').forEach((x,i)=>x.src=i?$('#target').src:$('#actual').src);
+ $('#slide').disabled=narrow;mode(sliding);
+ $('h2').textContent=title;$('.info p').textContent=desc;
+ $('.measures').replaceChildren(...metrics.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<span></span><b></b>';d.firstChild.textContent=k;d.lastChild.textContent=v;return d}));
+ $('#foot').textContent=(actual.startsWith('do-')?'任务截图只对照共用菜单与引用区域，宠物、标题、示例和权限保持任务页现状。':'')+'桌面端运行于独立测试环境，专家、技能、连接器、附件与历史记录使用测试数据。蓝湖四张图均为原稿。数字按 1440 × 900 对应样例记录，箭头从实测指向设计。';
+}
+function choose(i){
+ idx=i;list('nav button').forEach((x,j)=>x.setAttribute('aria-pressed',i===j));
+ $('select').replaceChildren(...cases[i][3].map(([v,t])=>new Option(t,v)));
+ $('select').selectedIndex=0;setSplit(50);render()
+}
+cases.forEach(([text],i)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>choose(i);$('nav').append(b)});
+$('select').onchange=render;$('#side').onclick=()=>mode(false);$('#slide').onclick=()=>mode(true);
+list('.photo').forEach(b=>b.onclick=()=>{const img=b.firstElementChild;$('.enlarged img').src=img.src;$('.zoomhead b').textContent=img.alt;$('dialog').showModal();$('.enlarged').scrollTo(0,0)});
+$('.zoomhead button').onclick=()=>$('dialog').close();
+choose(0)
+</script>
+</html>

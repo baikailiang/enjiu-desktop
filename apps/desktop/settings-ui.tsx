@@ -1,4 +1,53 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { MaskIcon } from "./mask-icon";
+
+export type SettingsNavIconName =
+  | "general"
+  | "connection"
+  | "memory"
+  | "archived"
+  | "security"
+  | "usage"
+  | "profile";
+
+export function SettingsNavIcon({ name }: { name: SettingsNavIconName }) {
+  if (name === "profile") {
+    return <MaskIcon icon="account/profile" className="settings-nav-mask" />;
+  }
+  if (name === "general") {
+    return <MaskIcon icon="settings/general" className="settings-nav-mask" />;
+  }
+  if (name === "memory") {
+    return <MaskIcon icon="settings/personalization" className="settings-nav-mask" />;
+  }
+  if (name === "usage") {
+    return <MaskIcon icon="settings/model-usage" className="settings-nav-mask" />;
+  }
+  if (name === "security") {
+    return <MaskIcon icon="settings/access-scope" className="settings-nav-mask" />;
+  }
+  const paths: Record<Exclude<SettingsNavIconName, "profile" | "general" | "memory" | "usage" | "security">, ReactNode> = {
+    connection: (
+      <>
+        <path d="M10 13.5a4.5 4.5 0 0 0 6.4 0l2-2a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
+        <path d="M14 10.5a4.5 4.5 0 0 0-6.4 0l-2 2a4.5 4.5 0 0 0 6.4 6.4l1-1" />
+      </>
+    ),
+    archived: (
+      <>
+        <path d="M4 8h16v12H4z" />
+        <path d="M3 4h18v3H3z" />
+        <path d="M9.5 12h5" />
+      </>
+    ),
+  };
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name as Exclude<SettingsNavIconName, "profile" | "general" | "memory" | "usage" | "security">]}
+    </svg>
+  );
+}
 
 /**
  * 通用设置的分组容器。
@@ -62,7 +111,7 @@ export function SettingsRow({
   );
 }
 
-/** 设置页危险操作的二次确认弹框，视觉沿用完全访问授权弹框的对话框层级。 */
+/** 设置页危险操作的二次确认弹框，对齐蓝湖小弹框：标题、说明、右上角关闭与底部操作。 */
 export function ConfirmDialog({
   title,
   description,
@@ -93,16 +142,20 @@ export function ConfirmDialog({
     >
       <div className="confirm-dialog-inner">
         <header className="confirm-dialog-head">
-          <span className="confirm-dialog-mark" aria-hidden="true">!</span>
-          <div>
-            <h2>{title}</h2>
-            <p>{description}</p>
-          </div>
+          <h2>{title}</h2>
+          <button type="button" className="confirm-dialog-close" aria-label="关闭" title="关闭"
+            disabled={busy} onClick={onCancel}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
         </header>
+        <p className="confirm-dialog-desc">{description}</p>
         <div className="confirm-dialog-actions">
           <button type="button" onClick={onCancel} disabled={busy}>取消</button>
           <button type="button" className="confirm-dialog-danger" onClick={onConfirm} disabled={busy}>
-            {busy ? "正在清空…" : confirmLabel}
+            {busy ? (confirmLabel.includes("清空") ? "正在清空…" : "正在处理…") : confirmLabel}
           </button>
         </div>
       </div>

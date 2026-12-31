@@ -26,6 +26,7 @@ prepareFileViewerAssets();
 if (process.platform === "win32") {
   const exe = "node_modules/electron/dist/electron.exe";
   const rcedit = "scripts/tools/rcedit-x64.exe";
+  const brandIcon = "apps/desktop/assets/brand.ico";
   try {
     if (existsSync(exe) && existsSync(rcedit) && existsSync("brand.config.json")) {
       const brand = JSON.parse(readFileSync("brand.config.json", "utf8"));
@@ -33,6 +34,8 @@ if (process.platform === "win32") {
         rcedit,
         [
           exe,
+          // 开发模式任务栏 / 通知左上角图标直接取 exe 内嵌图标，必须一并替换
+          ...(existsSync(brandIcon) ? ["--set-icon", brandIcon] : []),
           "--set-version-string", "ProductName", brand.productName,
           "--set-version-string", "FileDescription", brand.productName,
           "--set-version-string", "InternalName", brand.executableName,

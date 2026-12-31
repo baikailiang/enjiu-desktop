@@ -1,9 +1,9 @@
-export type LibrarySource = "personal" | "artifacts" | "recent" | "favorites" | "team";
+export type LibrarySource = "personal" | "artifacts" | "recent" | "favorites" | "team" | "org";
 export const artifactLibraryRoot = "root";
 
 export interface LibraryEntry {
   ref: string;
-  source: "personal" | "artifact" | "team";
+  source: "personal" | "artifact" | "team" | "org";
   kind: "file" | "folder" | "artifact";
   name: string;
   size: number;
@@ -24,6 +24,10 @@ export interface LibraryEntry {
   canEdit?: boolean;
   createdBy?: number;
   createdByName?: string;
+  orgId?: number;
+  orgName?: string;
+  orgMaterialId?: number;
+  orgVersion?: number;
 }
 
 export interface LibraryBreadcrumb {
@@ -75,7 +79,9 @@ export interface LibraryTeam {
   ownerId: number;
   role: LibraryTeamRole;
   memberCount: number;
+  materialCount?: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface LibraryTeamMember {
@@ -96,6 +102,20 @@ export interface LibraryTeamView {
   items: LibraryEntry[];
   breadcrumbs: LibraryBreadcrumb[];
   folders: LibraryTeamFolder[];
+}
+
+export interface LibraryOrgLibrary {
+  id: number;
+  name: string;
+  unitType: string;
+  path: string;
+  materialCount: number;
+  updatedAt: string;
+}
+
+export interface LibraryOrgLibraryView {
+  org: LibraryOrgLibrary;
+  entries: LibraryEntry[];
 }
 
 export interface LibraryTeamUploadPick {
@@ -141,6 +161,10 @@ export interface LibraryApi {
   teamBytes(teamId: string, fileId: string, name: string): Promise<LibraryFileBytes>;
   teamOpen(teamId: string, fileId: string, name: string): Promise<void>;
   teamDownload(teamId: string, fileId: string, name: string): Promise<boolean>;
+  orgLibraries(): Promise<LibraryOrgLibrary[]>;
+  orgMaterials(orgId: number, query?: string): Promise<LibraryOrgLibraryView>;
+  orgBytes(orgId: number, materialId: number, name: string): Promise<LibraryFileBytes>;
+  orgDownload(orgId: number, materialId: number, name: string): Promise<boolean>;
   onTeamUploadProgress(fn: (progress: LibraryTeamUploadProgress) => void): () => void;
   onTeamAccessLost(fn: () => void): () => void;
 }

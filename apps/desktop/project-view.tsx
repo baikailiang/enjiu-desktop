@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { StorageUsage } from "../../packages/contracts/projects";
-import { SettingsRow, SettingsSection } from "./settings-ui";
+import { ConfirmDialog, SettingsRow, SettingsSection } from "./settings-ui";
 import { InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 
 function bytes(n: number) {
   return n >= 1024 ** 3
@@ -11,24 +12,8 @@ function bytes(n: number) {
       : Math.ceil(n / 1024) + " KB";
 }
 
-/** 与主侧栏图标同一套描边参数（24 视框、1.7 描边、圆角端点）。 */
-function StorageIcon({ name }: { name: "folder" | "data" | "archive" }) {
-  const paths = {
-    folder: <path d="M3 19V5h6l2 2h10v12z" />,
-    data: (
-      <>
-        <ellipse cx="12" cy="6.2" rx="7.4" ry="2.9" />
-        <path d="M4.6 6.2v5.6c0 1.6 3.31 2.9 7.4 2.9s7.4-1.3 7.4-2.9V6.2" />
-        <path d="M4.6 11.8v5.6c0 1.6 3.31 2.9 7.4 2.9s7.4-1.3 7.4-2.9v-5.6" />
-      </>
-    ),
-    archive: (
-      <>
-        <path d="M12 3.5 20.5 8 12 12.5 3.5 8z" />
-        <path d="m3.5 12 8.5 4.5 8.5-4.5" />
-      </>
-    ),
-  } as const;
+/** 安装与发布暂存文件：打包箱图标，与设置行其它图标同一套 24 视框、1.7 描边参数。 */
+function StagingIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -39,7 +24,10 @@ function StorageIcon({ name }: { name: "folder" | "data" | "archive" }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {paths[name]}
+      <path d="M12 3.5 19.5 7v9.2L12 20.5 4.5 16.2V7z" />
+      <path d="M4.5 7 12 10.8 19.5 7" />
+      <path d="M12 10.8v9.7" />
+      <path d="M8.4 5.3 15.9 9" />
     </svg>
   );
 }
@@ -49,6 +37,7 @@ export function StoragePanel() {
   const { notify } = useFeedback();
   const [info, setInfo] = useState<StorageUsage>(),
     [busy, setBusy] = useState(false),
+    [clearConfirmation, setClearConfirmation] = useState(false),
     [error, setError] = useState("");
   async function update(fn?: () => Promise<unknown>, done?: string) {
     setBusy(true);
@@ -71,7 +60,7 @@ export function StoragePanel() {
     <div className="project-storage settings-general">
       <SettingsSection title="任务文件" description="新任务成果的默认保存位置">
         <SettingsRow
-          icon={<StorageIcon name="folder" />}
+          icon={<MaskIcon icon="sidebar/folder-expand" />}
           title="默认成果保存位置"
           description="未选择工作区的新任务，生成的文件默认保存到这里。"
           detail={
@@ -105,7 +94,7 @@ export function StoragePanel() {
       </SettingsSection>
       <SettingsSection title="应用存储" description="会话、记录与缓存占用的本地空间">
         <SettingsRow
-          icon={<StorageIcon name="data" />}
+          icon={<MaskIcon icon="settings/data-privacy" />}
           title="本地应用数据"
           description="存放会话、运行记录、专家、技能和设置。"
           detail={
@@ -120,7 +109,7 @@ export function StoragePanel() {
           }
         />
         <SettingsRow
-          icon={<StorageIcon name="archive" />}
+          icon={<StagingIcon />}
           title="安装与发布暂存文件"
           description="清理上次退出后遗留的安装和发布暂存文件，以及专家卸载后保留的旧版本备份。"
           control={
@@ -133,7 +122,7 @@ export function StoragePanel() {
               </button>
               <button
                 disabled={busy || !info?.cacheBytes}
-                onClick={() => void update(api.clearCache)}
+                onClick={() => setClearConfirmation(true)}
               >
                 清理暂存文件
               </button>
@@ -142,6 +131,14 @@ export function StoragePanel() {
         />
       </SettingsSection>
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
+      {clearConfirmation && <ConfirmDialog
+        title="清理暂存文件？"
+        description="将删除上次退出后遗留的安装、发布暂存文件及专家卸载后的旧版本备份，不影响任务文件和会话数据。"
+        confirmLabel="确认清理"
+        busy={busy}
+        onCancel={() => { if (!busy) setClearConfirmation(false); }}
+        onConfirm={() => void update(api.clearCache).then(() => setClearConfirmation(false))}
+      />}
     </div>
   );
 }

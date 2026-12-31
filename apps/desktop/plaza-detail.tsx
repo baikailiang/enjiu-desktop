@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import FileViewer from "./file-viewer";
-import type { PlazaFile, PlazaFolder, PlazaItem, PlazaPublication, PlazaReference } from "../../packages/contracts/plaza";
+import { plazaCategories, type PlazaFile, type PlazaFolder, type PlazaItem, type PlazaPublication, type PlazaReference } from "../../packages/contracts/plaza";
 import { InlineMessage, friendlyError, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
+import { SecuritySelect } from "./security-select";
 
 const api = window.desk.plaza;
 export const typeName = { general: "知识分享", course: "课程知识", experience: "工作经验" };
@@ -85,11 +87,18 @@ export function PlazaPublicationEditor(props: {
   close: () => void; saved: () => void;
 }) {
   const target = props.item ?? props.candidate!;
+  const legacyCategory = props.item?.course && !plazaCategories.includes(props.item.course as (typeof plazaCategories)[number])
+    ? props.item.course : "";
+  const initialCategory = legacyCategory || "人才培养";
   const [value, setValue] = useState<PlazaPublication>({
     type: props.item?.type === "experience" ? "experience" : "course",
-    course: props.item?.course ?? "", summary: target.description, about: props.item?.about ?? "",
+    course: initialCategory, summary: target.description, about: props.item?.about ?? "",
     tags: props.item?.tags ?? [],
   });
+  const categoryOptions = [
+    ...(legacyCategory ? [{ value: legacyCategory, label: legacyCategory }] : []),
+    ...plazaCategories.map((name) => ({ value: name, label: name })),
+  ];
   const [tags, setTags] = useState(value.tags.join("、"));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -110,11 +119,10 @@ export function PlazaPublicationEditor(props: {
     <form className="plaza-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <div className="plaza-publish-title"><b>{target.title}</b><small>发布后，组织内有权访问的成员可在广场查看此知识库中的可见资料。</small></div>
       <div className="plaza-fields">
-        <label>知识类型<select value={value.type} onChange={(event) => setValue({ ...value, type: event.target.value as PlazaPublication["type"] })}>
-          <option value="course">课程知识</option><option value="experience">工作经验</option></select></label>
-        <label>课程或业务领域<input value={value.course} maxLength={128} onChange={(event) => setValue({ ...value, course: event.target.value })} /></label></div>
-      <label>知识简介<textarea value={value.summary} maxLength={1000} onChange={(event) => setValue({ ...value, summary: event.target.value })} /></label>
-      <label>关于分享人<textarea value={value.about} maxLength={600} onChange={(event) => setValue({ ...value, about: event.target.value })} /></label>
+        <label>所属分类<SecuritySelect label="所属分类" value={value.course} options={categoryOptions}
+          onChange={(next) => setValue({ ...value, course: next })} /></label></div>
+      <label>知识简介<textarea value={value.summary} maxLength={1000} placeholder="用一两句话概括这份知识的内容与价值" onChange={(event) => setValue({ ...value, summary: event.target.value })} /></label>
+      <label>关于分享人<textarea value={value.about} maxLength={600} placeholder="介绍你的专业背景或分享这份知识的初衷" onChange={(event) => setValue({ ...value, about: event.target.value })} /></label>
       <label>标签（{tagList.length}/3）<input value={tags} maxLength={320} placeholder="用顿号分隔，最多 3 个" onChange={(event) => setTags(event.target.value)} /></label>
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
       <div className="plaza-actions"><button type="button" disabled={busy} onClick={props.close}>取消</button>
@@ -291,7 +299,9 @@ export function PlazaDetail(props: {
           ? { gridTemplateColumns: "minmax(250px,.7fr) minmax(190px,.6fr) " + previewWidth + "px" }
           : undefined}>
         <aside className="plaza-profile">
-          <div className="plaza-profile-head"><span aria-hidden="true" className="plaza-avatar">{item.author.slice(0, 1)}</span>
+          <div className="plaza-profile-head"><span aria-hidden="true" className="plaza-avatar">
+            <MaskIcon icon="composer/picker-expert" className="plaza-avatar-icon" />
+          </span>
             <div className="plaza-profile-who"><b>{item.author}{item.mine ? "（我）" : ""}</b></div>
             {!item.mine && item.authorId && <div className="plaza-profile-actions">
               <button type="button" className="plaza-profile-follow" aria-pressed={item.following} disabled={busy} onClick={() => void act(async () => {
@@ -354,11 +364,15 @@ export function PlazaDetail(props: {
       <div className="plaza-detail-actions">
         <button type="button" className="plaza-primary" disabled={busy} onClick={() => void act(async () =>
           props.quote(await api.reference(item.id, selected?.id)))}>{selected ? "引用所选文件到工作" : "引用知识简介到工作"}</button>
-        {!item.mine && <button type="button" disabled={busy} onClick={() => void act(async () => {
-          await api.favorite(item.id);
-          apply(await api.detail(item.id));
-          notify(item.favorited ? "已取消收藏" : "已收藏");
-        })}>{item.favorited ? "★ 已收藏" : "☆ 收藏"}</button>}
+        {!item.mine && <button type="button" className={"plaza-favorite-btn" + (item.favorited ? " on" : "")}
+          aria-pressed={item.favorited} disabled={busy} onClick={() => void act(async () => {
+            await api.favorite(item.id);
+            apply(await api.detail(item.id));
+            notify(item.favorited ? "已取消收藏" : "已收藏");
+          })}>
+          <MaskIcon icon={item.favorited ? "library/favorite-on" : "library/favorite-off"} className="plaza-favorite-icon" />
+          <span>{item.favorited ? "已收藏" : "收藏"}</span>
+        </button>}
         <button type="button" title="复制该知识库的网页链接，可在浏览器中打开或转发给同事"
           disabled={busy} onClick={() => void act(async () => { await api.copyLink(item.id); notify("知识库链接已复制"); })}>复制链接</button>
         {item.mine && <>
@@ -375,9 +389,11 @@ export function PlazaDetail(props: {
     {edit && <PlazaPublicationEditor item={item} close={() => setEdit(false)} saved={() => {
       setEdit(false); void act(async () => { apply(await api.detail(item.id)); notify("分享已更新"); });
     }} />}
-    {remove && <PlazaDialog label="取消分享" close={() => setRemove(false)} variant="plaza-small" busy={busy}>
-      <div className="plaza-modal-head"><h2>取消分享《{item.title}》？</h2></div>
-      <div className="plaza-dialog-body"><p>取消后将从知识广场移除。原知识库和文件保留，历史任务仍显示原有引用记录。</p>
+    {remove && <PlazaDialog label="取消分享" close={() => setRemove(false)} variant="plaza-small plaza-remove" busy={busy}>
+      <div className="plaza-modal-head"><h2>取消分享《{item.title}》？</h2>
+        <button type="button" className="plaza-close" aria-label="关闭" disabled={busy} onClick={() => setRemove(false)}>×</button></div>
+      <div className="plaza-dialog-body">
+        <p className="plaza-remove-note">取消后将从知识广场移除。原知识库和文件保留，历史任务仍显示原有引用记录。</p>
         {error && <InlineMessage tone="error">{error}</InlineMessage>}
         <div className="plaza-actions"><button type="button" disabled={busy} onClick={() => setRemove(false)}>保留分享</button>
           <button type="button" className="plaza-danger" disabled={busy} onClick={() => void act(async () => {

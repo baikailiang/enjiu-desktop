@@ -82,7 +82,7 @@ test("对话创建本地 MCP 连接器，保存后立即可调用，重启后保
     await picker.getByRole("button", { name: /采购系统/ }).click();
     await composer.getByRole("textbox").fill(prompt);
     await composer.getByRole("button", { name: "开始工作", exact: true }).click();
-    for (const title of [/联网准备已选连接器/, /允许调用连接器工具/]) {
+    for (const title of [/允许联网访问所选连接器/, /允许使用连接器.*调用工具/]) {
       const approval = page.getByRole("region", { name: "操作审批" }).filter({ hasText: title });
       await approval.getByRole("button", { name: "允许本次操作", exact: true }).click({ timeout: 50_000 });
     }

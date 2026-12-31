@@ -7,14 +7,16 @@ import { dirname, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { LearnedMemoryState, MemoryEntry, Settings } from "../../packages/contracts";
 import { providerSettings } from "../../packages/model-providers";
+import { usageObject } from "../../packages/agent-engine/usage-events";
+import type { ModelUsage } from "../../packages/agent-engine/usage-store";
 import { containWindowsProcessTree } from "../../packages/agent-engine/windows-job";
 import type { LongMemoryService, MemoryContext, RecallSection } from "../../packages/agent-engine/memory";
 
 type Status = LearnedMemoryState["status"];
 type Endpoint = { port: number; token: string };
-type Model = { baseURL: string; key: string; model: string };
+type Model = { baseURL: string; key: string; model: string; provider: string };
 type Scope = { team_id: string; user_id: string; agent_id: string };
-type Guard = { suppressed: string[]; summariesPaused: boolean };
+type Guard = { suppressed: string[] };
 type Atom = { id: string; content: string; created_at?: string; updated_at?: string };
 type Profile = { content?: string; updated_at?: string };
 type Scenario = { path: string; summary?: string; updated_at?: string };
@@ -22,8 +24,9 @@ type Conversation = { id: string; content: string; role: string; timestamp?: str
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const fingerprint = (value: string) => digest(value.normalize("NFKC").replace(/\s+/g, "").toLowerCase());
-const noGuard: Guard = { suppressed: [], summariesPaused: false };
+const noGuard: Guard = { suppressed: [] };
 const maxText = 8192;
+const MEMORY_PAGE_SIZE = 10;
 const scopeKey = ({ team_id, agent_id }: Scope) => team_id + "/" + agent_id;
 
 function extractionModel(settings: Settings): Model | undefined {
@@ -42,7 +45,7 @@ function extractionModel(settings: Settings): Model | undefined {
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
         url.username || url.password || url.search || url.hash) return;
-    return { baseURL: url.href.replace(/\/+$/, ""), key: connection.apiKey, model: settings.model.trim() };
+    return { baseURL: url.href.replace(/\/+$/, ""), key: connection.apiKey, model: settings.model.trim(), provider: id };
   } catch { return; }
 }
 
@@ -87,14 +90,15 @@ export class MemoryCoreRuntime implements LongMemoryService {
     enabled: () => boolean;
     owner: () => string;
     settings: () => Settings;
+    usageOwner?: () => string;
+    onUsage?: (entry: ModelUsage) => void;
   }) {
     this.root = join(options.appData, "memorycore");
     try {
-      const saved = JSON.parse(readFileSync(join(this.root, "desktop-guards.json"), "utf8")) as Record<string, Guard>;
+      const saved = JSON.parse(readFileSync(join(this.root, "desktop-guards.json"), "utf8")) as Record<string, { suppressed?: unknown }>;
       this.guards = Object.fromEntries(Object.entries(saved).filter(([, guard]) =>
-        guard && typeof guard.summariesPaused === "boolean" && Array.isArray(guard.suppressed) &&
-        guard.suppressed.every(hash => typeof hash === "string"),
-      ));
+        guard && Array.isArray(guard.suppressed) && guard.suppressed.every(hash => typeof hash === "string"),
+      ).map(([key, guard]) => [key, { suppressed: guard.suppressed as string[] }]));
     } catch {}
   }
 
@@ -145,7 +149,7 @@ export class MemoryCoreRuntime implements LongMemoryService {
     const cancel = new AbortController();
     this.cancel = cancel;
     this.status = "starting";
-    this.boot = this.start(model, owner, cancel.signal).catch(() => {
+    this.boot = this.start(model, owner, this.options.usageOwner?.() ?? "", cancel.signal).catch(() => {
       if (this.cancel !== cancel) return;
       this.status = "unavailable";
       this.stop();
@@ -155,7 +159,7 @@ export class MemoryCoreRuntime implements LongMemoryService {
     });
   }
 
-  private async start(model: Model, owner: string, signal: AbortSignal) {
+  private async start(model: Model, owner: string, usageOwner: string, signal: AbortSignal) {
     const port = await freePort();
     signal.throwIfAborted();
     const endpoint = { port, token: randomBytes(32).toString("hex") };
@@ -166,7 +170,7 @@ export class MemoryCoreRuntime implements LongMemoryService {
     const child = spawn(this.options.executable, ["--import", "tsx", "src/gateway/server.ts"], {
       cwd: this.options.runtime,
       windowsHide: true,
-      stdio: "ignore",
+      stdio: this.options.onUsage ? ["ignore", "ignore", "ignore", "ipc"] : "ignore",
       env: {
         ...systemEnv,
         ELECTRON_RUN_AS_NODE: "1",
@@ -188,6 +192,13 @@ export class MemoryCoreRuntime implements LongMemoryService {
       },
     });
     this.process = child;
+    child.on("message", message => {
+      const event = usageObject(message);
+      if (event.type !== "steplume.memory.usage" || this.disposed) return;
+      this.options.onUsage?.({ owner: usageOwner, source: "memory", provider: model.provider,
+        model: typeof event.model === "string" ? event.model.slice(0, 300) : model.model, usage: event.usage,
+        outcome: event.outcome === "failed" ? "failed" : "completed" });
+    });
     let releaseJob: (() => void) | undefined;
     child.on("error", () => {});
     child.once("close", () => {
@@ -228,7 +239,9 @@ export class MemoryCoreRuntime implements LongMemoryService {
     this.cancel = undefined;
     this.boot = undefined;
     this.endpoint = undefined;
-    this.process?.kill();
+    const child = this.process;
+    this.process = undefined;
+    child?.kill();
   }
 
   dispose() {
@@ -290,8 +303,8 @@ export class MemoryCoreRuntime implements LongMemoryService {
     const matches = await Promise.all(scopes.map(async (scope, index) => {
       const [search, persona, listing] = await Promise.all([
         this.request<{ items: Atom[] }>(endpoint, "atomic/search", { ...scope, query: query.slice(0, 2048), limit: 5 }, signal).catch(() => ({ items: [] })),
-        this.guard(scope).summariesPaused ? undefined : this.request<Profile>(endpoint, "core/read", scope, signal).catch(() => undefined),
-        this.guard(scope).summariesPaused ? undefined : this.request<{ entries: Scenario[] }>(endpoint, "scenario/ls", scope, signal).catch(() => undefined),
+        this.request<Profile>(endpoint, "core/read", scope, signal).catch(() => undefined),
+        this.request<{ entries: Scenario[] }>(endpoint, "scenario/ls", scope, signal).catch(() => undefined),
       ]);
       const atoms = this.visible(scope, search.items);
       const name = index === 0 ? "个人记忆" : "当前项目记忆";
@@ -317,25 +330,30 @@ export class MemoryCoreRuntime implements LongMemoryService {
     return revision === this.revision && endpoint === this.endpoint && this.current(context) ? matches : [];
   }
 
-  async list(projectId?: string): Promise<LearnedMemoryState> {
+  async list(projectId?: string, page = 0): Promise<LearnedMemoryState> {
     this.configure();
     const endpoint = this.endpoint;
     const context = this.context(projectId);
     if (!endpoint) return { status: this.status, items: [] };
     const scope = this.scope(context);
-    const guard = this.guard(scope);
+    const pageIndex = Number.isSafeInteger(page) && page > 0 ? page : 0;
     const [rows, profile, index] = await Promise.all([
-      this.request<{ items: Atom[] }>(endpoint, "atomic/query", { ...scope, limit: 50 }),
-      guard.summariesPaused ? undefined : this.request<Profile>(endpoint, "core/read", scope).catch(() => undefined),
-      guard.summariesPaused ? undefined : this.request<{ entries: Scenario[] }>(endpoint, "scenario/ls", scope).catch(() => undefined),
+      this.request<{ items: Atom[]; total?: number }>(endpoint, "atomic/query", {
+        ...scope, limit: MEMORY_PAGE_SIZE, offset: pageIndex * MEMORY_PAGE_SIZE,
+      }),
+      this.request<Profile>(endpoint, "core/read", scope).catch(() => undefined),
+      this.request<{ entries: Scenario[] }>(endpoint, "scenario/ls", scope).catch(() => undefined),
     ]);
     if (!this.current(context) || endpoint !== this.endpoint) return { status: this.status, items: [] };
+    const items = this.visible(scope, rows.items).map(row => entry(row, "自动提取"));
     return {
       status: "ready",
-      items: this.visible(scope, rows.items).map(row => entry(row, "自动提取")),
+      items,
+      total: typeof rows.total === "number" ? rows.total : items.length,
+      page: pageIndex,
+      pageSize: MEMORY_PAGE_SIZE,
       persona: profile?.content?.slice(0, 3000),
       scenes: index?.entries.filter(item => item.path.endsWith(".md")).slice(0, 15),
-      summariesPaused: guard.summariesPaused,
     };
   }
 
@@ -365,7 +383,6 @@ export class MemoryCoreRuntime implements LongMemoryService {
     const updated = {
       ...this.guards,
       [scopeKey(scope)]: {
-        summariesPaused: true,
         suppressed: text === atom.content ? guard.suppressed : [...new Set([...guard.suppressed, fingerprint(atom.content)])],
       },
     };

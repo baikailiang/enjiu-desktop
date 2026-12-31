@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type {
@@ -13,15 +13,17 @@ import type {
   ExpertMarketList,
   SkillInfo,
 } from "../../packages/contracts";
-import { ConnectorMarketView } from "./connector-market-view";
+import { ConnectorMarketView, ConnectorIcon } from "./connector-market-view";
 import type { SkillMarketItem, SkillMarketList } from "./skill-market-service";
 import { EmptyState, useFeedback } from "./feedback";
+import { MaskIcon } from "./mask-icon";
 
 export type MarketTab = "专家" | "技能" | "连接器";
 export type MarketSort = "综合" | "最热" | "最新";
 export interface Detail {
   kind: "expert" | "skill" | "connector";
   id: string;
+  iconIndex?: number;
 }
 
 interface Row {
@@ -40,20 +42,33 @@ interface Row {
   updateAvailable?: boolean;
   marketItem?: ExpertMarketItem;
   skillMarketItem?: SkillMarketItem;
+  source?: string;
+  sourceSchool?: string;
   installedVersion?: string;
+  unavailable?: boolean;
 }
 
 const tabs: MarketTab[] = ["专家", "技能", "连接器"];
+const tabIcons: Record<MarketTab, string> = {
+  专家: "composer/picker-expert",
+  技能: "composer/picker-skill",
+  连接器: "composer/picker-connector",
+};
 const subtitles: Record<MarketTab, string> = {
   专家: "专家是面向角色和业务的智能同事，聘用后即可直接开工。",
   技能: "技能让工作台具备完成特定任务的专业知识。",
   连接器: "连接器把校内业务系统安全地接入工作台。",
 };
 const placeholders: Record<MarketTab, string> = {
-  专家: "搜索专家名称或业务领域",
-  技能: "搜索技能名称或用途",
-  连接器: "搜索业务系统或数据范围",
+  专家: "搜索专家名称",
+  技能: "搜索技能",
+  连接器: "搜索连接器",
 };
+const expertShowcases = [
+  { title: "人才培养", subtitle: "培养方案设计\u00a0·\u00a0课程建设顾问", tone: "lavender", image: "expert-domain-1.png" },
+  { title: "课堂教学", subtitle: "实训教学设计\u00a0·\u00a0教研纪要助手", tone: "blue", image: "expert-domain-2.png" },
+  { title: "质量管理", subtitle: "教学质量分析\u00a0·\u00a0课程评估顾问", tone: "peach", image: "expert-domain-3.png" },
+];
 const createLabels: Record<Exclude<MarketTab, "连接器">, string> = {
   专家: "创建专家",
   技能: "创建技能",
@@ -100,6 +115,45 @@ function hueOf(value: string) {
 }
 const tint = (value: string) => "hsl(" + hueOf(value) + " 45% 90%)";
 const tintInk = (value: string) => "hsl(" + hueOf(value) + " 38% 33%)";
+const expertAvatarIllustrations = [
+  "expert-avatar-1.png",
+  "expert-avatar-2.png",
+  "expert-avatar-3.png",
+  "expert-avatar-4.png",
+  "expert-avatar-5.png",
+];
+
+function ExpertAvatar({ name, large = false }: { name: string; large?: boolean }) {
+  const illustration = expertAvatarIllustrations[hueOf(name) % expertAvatarIllustrations.length];
+  return (
+    <img
+      className={large ? "expert-avatar-large" : "cap-glyph expert-avatar"}
+      src={"./illustrations/" + illustration}
+      alt=""
+      draggable={false}
+    />
+  );
+}
+const skillIconIllustrations = [
+  "skill-icon-1.png",
+  "skill-icon-2.png",
+  "skill-icon-3.png",
+  "skill-icon-4.png",
+  "skill-icon-5.png",
+  "skill-icon-6.png",
+];
+
+function SkillIcon({ index, large = false }: { index: number; large?: boolean }) {
+  const illustration = skillIconIllustrations[index % skillIconIllustrations.length];
+  return (
+    <img
+      className={large ? "skill-avatar-large" : "cap-glyph skill-icon"}
+      src={"./illustrations/" + illustration}
+      alt=""
+      draggable={false}
+    />
+  );
+}
 
 function CatalogGlyph(props: { name: string; kind: Row["kind"] }) {
   if (props.kind === "connector")
@@ -164,7 +218,7 @@ export function CapabilityDirectory(props: {
   marketMoreBusy: boolean;
   marketError: string;
   onMarketRetry: () => void;
-  onMarketQuery: (next: { q?: string; sort?: MarketSort }) => void;
+  onMarketQuery: (next: { q?: string; sort?: MarketSort; category?: string }) => void;
   onMarketMore: () => void;
   skillMarket: SkillMarketList | null;
   skillMarketStatus: Array<{ slug: string; version: string }>;
@@ -173,7 +227,7 @@ export function CapabilityDirectory(props: {
   skillMarketError: string;
   skillMarketHasMore: boolean;
   skillMarketMoreBusy: boolean;
-  onSkillMarketQuery: (next: { q?: string; sort?: MarketSort }) => void;
+  onSkillMarketQuery: (next: { q?: string; sort?: MarketSort; category?: string }) => void;
   onSkillMarketMore: () => void;
   onSkillMarketInstall: (slug: string, version: string) => Promise<void>;
   onSkillMarketUninstall: (slug: string, version: string) => Promise<void>;
@@ -202,7 +256,7 @@ export function CapabilityDirectory(props: {
   onMarketDetail: (bundle: string) => void;
   onMarketShareInstall: (code: string) => Promise<void>;
   onMarketShare: (id: string) => Promise<void>;
-  onMarketPublish: (id: string, version: string, changelog: string) => Promise<void>;
+  onExportExpert: (id: string) => Promise<void>;
   onOpenDraft: (id: string) => void;
   errorText: (error: unknown, fallback?: string) => string;
   onCreate: (tab: Exclude<MarketTab, "连接器">) => void;
@@ -220,6 +274,15 @@ export function CapabilityDirectory(props: {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [shown, setShown] = useState(pageSize);
+  const [featuredOffset, setFeaturedOffset] = useState(0);
+  const standalonePage = (tab === "专家" || tab === "技能" || tab === "连接器") && scope === "mine";
+  const searchPlaceholder = tab === "专家" && scope === "mine"
+    ? "搜索我的专家"
+    : tab === "技能" && scope === "mine"
+      ? "搜索已安装技能"
+      : tab === "连接器" && scope === "mine"
+        ? "搜索我的连接器"
+        : placeholders[tab];
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shareDialog = useRef<HTMLDialogElement>(null);
 
@@ -243,15 +306,18 @@ export function CapabilityDirectory(props: {
     setQuery(value);
     setShown(pageSize);
     if (tab === "技能") {
+      if (scope === "mine") return;
       if (searchTimer.current) clearTimeout(searchTimer.current);
       searchTimer.current = setTimeout(() => props.onSkillMarketQuery({ q: value.trim() }), 300);
       return;
     }
     if (tab === "连接器") {
+      if (scope === "mine") return;
       if (searchTimer.current) clearTimeout(searchTimer.current);
       searchTimer.current = setTimeout(() => props.onConnectorMarketQuery({ q: value.trim() }), 300);
       return;
     }
+    if (scope === "mine") return;
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => props.onMarketQuery({ q: value.trim() }), 300);
   }
@@ -296,7 +362,7 @@ export function CapabilityDirectory(props: {
         .map((item) => ({
           id: "market-" + item.bundle,
           name: item.display_name,
-          domain: item.profession || item.category || "市场专家",
+          domain: item.category || item.profession || "",
           description: item.description,
           meta: item.latest_version ? "v" + item.latest_version : "",
           status: item.access_kind === "paid" || item.access_kind === "subscription"
@@ -309,6 +375,8 @@ export function CapabilityDirectory(props: {
           bundle: item.bundle,
           installed: false,
           marketItem: item,
+          source: item.source,
+          sourceSchool: item.source_school_name,
         }));
       return [
         ...props.catalog.experts.map((expert) => {
@@ -321,13 +389,14 @@ export function CapabilityDirectory(props: {
             domain: expert.domain,
             description: expert.description,
             meta: expert.version,
-            status: expert.hired
+            unavailable: Boolean(expert.unavailableReason),
+            status: expert.unavailableReason ?? (expert.hired
               ? "已聘用"
               : expert.kind === "market"
                 ? "已安装"
                 : expert.kind === "custom"
                   ? "已解聘"
-                  : "可聘用",
+                  : "可聘用"),
             active: expert.hired,
             owned: expert.kind === "custom" || expert.kind === "market",
             kind: "expert" as const,
@@ -339,6 +408,8 @@ export function CapabilityDirectory(props: {
               marketItem?.latest_version && marketItem.latest_version !== expert.enabledVersion,
             ),
             marketItem,
+            source: marketItem?.source,
+            sourceSchool: marketItem?.source_school_name,
           };
         }),
         ...remote,
@@ -363,18 +434,19 @@ export function CapabilityDirectory(props: {
         return {
           id: skill.id,
           name: skill.name,
-          // 市场安装的技能不再用硬编码的「技能市场」分类（否则它会混进筛选下拉），
-          // 改用服务端返回的真实分类；取不到就归入「技能」
-          domain: skill.source === "market" ? (marketItem?.category || "技能") : skill.category,
+          domain: skill.category || (skill.source === "market" ? marketItem?.category : "") || "",
           description: skill.description,
           meta: skill.category,
-          status: skill.installed ? "已安装" : skill.disabled ? "已停用" : "未安装",
+          unavailable: Boolean(skill.unavailableReason),
+          status: skill.unavailableReason ?? (skill.installed ? "已安装" : skill.disabled ? "已停用" : "未安装"),
           active: skill.installed,
-          owned: skill.source === "user",
+          owned: skill.source === "user" || Boolean(skill.unavailableReason),
           kind: "skill" as const,
           heat: marketItem ? marketItem.install_count : null,
           installedVersion: props.skillMarketStatus
             .find((row) => row.slug === skill.packageId)?.version,
+          source: marketItem?.source,
+          sourceSchool: marketItem?.source_school_name,
         };
       });
       // 远程技能与专家市场一样直接进主列表，不再单独渲染一块「远程技能市场」
@@ -383,7 +455,7 @@ export function CapabilityDirectory(props: {
         .map((item) => ({
           id: "market-" + item.slug,
           name: item.name,
-          domain: item.category || "技能",
+          domain: item.category || "",
           description: item.description,
           meta: versionText(item.latest_version),
           status: props.skillMarketDisabled.includes(item.slug) ? "已停用" : "可安装",
@@ -393,22 +465,37 @@ export function CapabilityDirectory(props: {
           heat: item.install_count,
           installed: false,
           skillMarketItem: item,
+          source: item.source,
+          sourceSchool: item.source_school_name,
         }));
       return [...local, ...remote];
     }
     return [];
   }, [props.catalog, props.market, props.skillMarket, props.skillMarketStatus, props.skillMarketDisabled, tab]);
 
+  const filterRows = useMemo(
+    () => tab === "技能" ? rows.filter((row) => !(row.active || row.owned)) : rows,
+    [rows, tab],
+  );
   const filters = useMemo(
-    () => [...new Set(rows.map((row) => row.domain))],
-    [rows],
+    () => [...new Set([
+      ...filterRows.map((row) => row.domain),
+      ...(tab === "技能" ? props.skillMarket?.categories ?? [] : props.market?.categories ?? []),
+    ].filter(Boolean))],
+    [filterRows, props.market?.categories, props.skillMarket?.categories, tab],
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const serverSearch = tab === "专家" || tab === "技能";
     let list = rows.filter((row) => {
-      if (!(scope === "market" || row.active || row.owned)) return false;
+      if (scope === "market" && row.unavailable) return false;
+      if (tab === "技能") {
+        const installed = row.active || row.owned;
+        if (scope === "market" ? installed : !installed) return false;
+      } else if (!(scope === "market" || row.active || row.owned)) {
+        return false;
+      }
       if (filter && row.domain !== filter) return false;
       // 专家市场的远程条目由服务端按关键词筛过，本地只筛已安装的专家
       if (!q || (serverSearch && row.id.startsWith("market-"))) return true;
@@ -435,6 +522,22 @@ export function CapabilityDirectory(props: {
       (tab === "连接器" ? props.connectorPlugins.length : 0),
   };
   const shownRows = filtered;
+  const featuredPool = tab === "技能" && scope === "market"
+    ? shownRows.filter((row) => !row.unavailable)
+    : [];
+  const featuredSkills = featuredPool.length > 0
+    ? Array.from({ length: Math.min(2, featuredPool.length) }, (_, index) => {
+        const row = featuredPool[(featuredOffset + index) % featuredPool.length];
+        return {
+          row,
+          iconIndex: shownRows.indexOf(row),
+          tone: index === 0 ? "lavender" as const : "blue" as const,
+        };
+      })
+    : [];
+  useEffect(() => {
+    setFeaturedOffset(0);
+  }, [tab, query, filter, scope]);
   // 没有数据时整块留白；但只要用户主动搜过（关键词/分类），就必须给出"没找到"的反馈
   const searching = Boolean(query.trim()) || Boolean(filter);
   const expertNothing = tab === "专家" && !searching && filtered.length === 0;
@@ -462,6 +565,16 @@ export function CapabilityDirectory(props: {
     props.onDetail(null);
   };
   const switchScope = (next: "market" | "mine") => {
+    if (tab === "专家" && scope === "market" && (query.trim() || filter)) {
+      props.onMarketQuery({ category: "", q: "" });
+    }
+    if (tab === "技能" && scope === "market" && (query.trim() || filter)) {
+      props.onSkillMarketQuery({ category: "", q: "" });
+    }
+    if (tab === "连接器" && scope === "market" && query.trim()) {
+      props.onConnectorMarketQuery({ q: "" });
+    }
+    if (tab === "专家" || tab === "技能" || tab === "连接器") setQuery("");
     setScope(next);
     setFilter("");
     setShown(pageSize);
@@ -500,8 +613,8 @@ export function CapabilityDirectory(props: {
   const activeConnectorMarket = activeDetail?.kind === "connector"
     ? props.connectorMarket?.items.find((item) => item.slug === activeDetail.id) ?? activeConnectorDetail ?? undefined
     : undefined;
-  const openDetail = (kind: Row["kind"], id: string) => {
-    props.onDetail({ kind, id });
+  const openDetail = (kind: Row["kind"], id: string, iconIndex?: number) => {
+    props.onDetail({ kind, id, iconIndex });
     if (kind === "expert" && id.startsWith("market-"))
       props.onMarketDetail(id.slice("market-".length));
   };
@@ -630,87 +743,207 @@ export function CapabilityDirectory(props: {
   };
 
   return (
-    <section className="directory">
+    <section className="directory" data-tab={tab}>
       <div className="dir-head">
-        <div>
-          <nav className="dir-tabs" aria-label="能力分类">
-            {tabs.map((item) => (
-              <button
-                type="button"
-                key={item}
-                className={tab === item ? "on" : ""}
-                onClick={() => switchTab(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </nav>
-          <p className="dir-sub">{subtitles[tab]}</p>
-        </div>
+        {standalonePage ? (
+          <div className="dir-title-row">
+            <button
+              type="button"
+              className="dir-back"
+              aria-label={tab === "专家" ? "返回专家市场" : tab === "技能" ? "返回技能" : "返回连接器"}
+              title="返回"
+              onClick={() => switchScope("market")}
+            >
+              <MaskIcon icon="composer/back" />
+            </button>
+            <h1>{tab === "专家" ? "我的专家" : tab === "技能" ? "已安装技能" : "我的连接器"}</h1>
+          </div>
+        ) : (
+          <div>
+            <nav className="dir-tabs" aria-label="能力分类">
+              {tabs.map((item) => (
+                <button
+                  type="button"
+                  key={item}
+                  className={tab === item ? "on" : ""}
+                  onClick={() => switchTab(item)}
+                >
+                  <MaskIcon icon={tabIcons[item]} className="dir-tab-icon" />
+                  {item}
+                </button>
+              ))}
+            </nav>
+            <p className="dir-sub">{subtitles[tab]}</p>
+          </div>
+        )}
         <div className="dir-head-actions">
           <label className="search-box">
-            <span>⌕</span>
+            <MaskIcon icon="composer/picker-search" />
             <input
               type="search"
               value={query}
               onChange={(event) => changeQuery(event.target.value)}
-              placeholder={placeholders[tab]}
-              aria-label={placeholders[tab]}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
             />
           </label>
-          {tab === "技能" && (
+          {tab === "技能" && scope === "mine" && (
             <>
               <button type="button" disabled={Boolean(skillBusy)} onClick={() => void runSkillPackage("import")}>导入技能</button>
               <button type="button" disabled={Boolean(skillBusy)} onClick={() => void runSkillPackage("import-directory")}>导入目录</button>
             </>
           )}
-          {tab === "专家" && (
-            <button type="button" onClick={() => setShareOpen(true)}>分享码安装</button>
+          {tab === "专家" && scope === "market" && (
+            <div className="scope-buttons expert-scope-switch">
+              <button type="button" onClick={() => switchScope("mine")}>
+                <MaskIcon icon="composer/picker-expert" className="dir-action-icon" />
+                我的专家
+              </button>
+            </div>
           )}
-          {tab !== "连接器" && (
-            <button type="button" className="primary" onClick={() => props.onCreate(tab)}>
-              ＋ {createLabels[tab]}
+          {tab === "专家" && scope === "mine" && (
+            <>
+              <button type="button" onClick={() => setShareOpen(true)}>分享码安装</button>
+              <button type="button" className="primary" onClick={() => props.onCreate("专家")}>
+                <MaskIcon icon="composer/composer-add" className="dir-action-icon" />
+                创建专家
+              </button>
+            </>
+          )}
+          {tab === "技能" && scope === "market" && (
+            <>
+              <button type="button" className="skill-installed-button" onClick={() => switchScope("mine")}>
+                <MaskIcon icon="composer/installed" className="dir-action-icon" />
+                已安装（{counts.mine}）
+              </button>
+              <button type="button" className="primary" onClick={() => props.onCreate("技能")}>
+                <MaskIcon icon="composer/composer-add" className="dir-action-icon" />
+                创建技能
+              </button>
+            </>
+          )}
+          {tab === "技能" && scope === "mine" && (
+            <button type="button" className="primary" onClick={() => props.onCreate("技能")}>
+              <MaskIcon icon="composer/composer-add" className="dir-action-icon" />
+              创建技能
             </button>
           )}
-          {tab === "连接器" && (
-            <button type="button" className="primary" onClick={props.onCreateConnector}>＋ 创建本地连接器</button>
+          {tab === "连接器" && scope === "market" && (
+            <>
+              <button type="button" onClick={() => switchScope("mine")}>
+                <MaskIcon icon="composer/picker-connector" className="dir-action-icon" />
+                我的连接器
+              </button>
+              <button type="button" className="primary" onClick={props.onCreateConnector}>
+                <MaskIcon icon="composer/composer-add" className="dir-action-icon" />
+                自定义连接器
+              </button>
+            </>
+          )}
+          {tab === "连接器" && scope === "mine" && (
+            <button type="button" className="primary" onClick={props.onCreateConnector}>
+              <MaskIcon icon="composer/composer-add" className="dir-action-icon" />
+              自定义连接器
+            </button>
           )}
         </div>
       </div>
 
-      <div className="dir-scope">
-        <div className="scope-buttons">
-          <button
-            type="button"
-            className={scope === "market" ? "on" : ""}
-            onClick={() => switchScope("market")}
-          >
-            {tab}市场 <b>{counts.market}</b>
-          </button>
-          <button
-            type="button"
-            className={scope === "mine" ? "on" : ""}
-            onClick={() => switchScope("mine")}
-          >
-            我的{tab} <b>{counts.mine}</b>
-          </button>
+      {tab === "专家" && scope === "market" && (
+        <div className="cap-hero-grid expert-showcase-grid" aria-label="专家领域">
+          {expertShowcases.map((item) => (
+            <div
+              key={item.title}
+              className={"cap-hero-card expert-showcase-card tone-" + item.tone}
+            >
+              <span className="cap-hero-copy">
+                <b>{item.title}</b>
+                <span>{item.subtitle}</span>
+              </span>
+              <img
+                className="expert-showcase-art"
+                src={"./illustrations/" + item.image}
+                alt=""
+                draggable={false}
+              />
+            </div>
+          ))}
         </div>
-        {tab !== "连接器" && !scopeNothing && (
-          <div className="sort-buttons" role="group" aria-label="排序">
-            <span>排序</span>
-            {(["综合", "最热", "最新"] as const).map((item) => (
+      )}
+
+      {featuredSkills.length > 0 && (
+        <section className="featured-skills" aria-label="精选技能">
+          <div className="featured-skill-head">
+            <h2>精选技能</h2>
+            {featuredPool.length > 2 && (
               <button
                 type="button"
-                key={item}
-                className={sort === item ? "on" : ""}
-                onClick={() => changeSort(item)}
+                className="featured-refresh"
+                onClick={() => setFeaturedOffset((value) => value + 2)}
               >
-                {item}
+                <img
+                  className="featured-refresh-icon"
+                  src="./illustrations/skill-refresh.png"
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                />
+                换一批
+              </button>
+            )}
+          </div>
+          <div className="featured-skill-grid">
+            {featuredSkills.map(({ row, iconIndex, tone }) => (
+              <button
+                type="button"
+                key={"featured-" + row.id}
+                className={"cap-hero-card featured-skill-card tone-" + tone}
+                onClick={() => openDetail(row.kind, row.id, row.kind === "skill" ? iconIndex : undefined)}
+              >
+                <span className="cap-hero-copy">
+                  <b>{row.name}</b>
+                  {row.description && (
+                    <span className="cap-hero-desc"><DescriptionMarkdown text={row.description} /></span>
+                  )}
+                </span>
+                <img
+                  className="featured-skill-art"
+                  src={"./illustrations/" + (tone === "lavender" ? "skill-featured-1.png" : "skill-featured-2.png")}
+                  alt=""
+                  draggable={false}
+                />
               </button>
             ))}
           </div>
-        )}
-      </div>
+        </section>
+      )}
+
+      {!standalonePage && (
+        <div className="dir-scope">
+          {tab === "专家" ? (
+            <h2 className="dir-section-title">专家</h2>
+          ) : tab === "技能" ? (
+            <h2 className="dir-section-title">技能</h2>
+          ) : (
+            <h2 className="dir-section-title">连接器</h2>
+          )}
+          {tab !== "连接器" && !scopeNothing && (
+            <div className="sort-buttons" role="group" aria-label="排序">
+              <span>排序</span>
+              {(["综合", "最热", "最新"] as const).map((item) => (
+                <button
+                  type="button"
+                  key={item}
+                  className={sort === item ? "on" : ""}
+                  onClick={() => changeSort(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {tab !== "连接器" && scope === "market" && !scopeNothing && (
         <div className="dir-filters">
@@ -722,6 +955,11 @@ export function CapabilityDirectory(props: {
               onClick={() => {
                 setFilter(item);
                 setShown(pageSize);
+                if (tab === "专家" && scope === "market") {
+                  props.onMarketQuery({ category: item, q: query.trim() });
+                } else if (tab === "技能" && scope === "market") {
+                  props.onSkillMarketQuery({ category: item, q: query.trim() });
+                }
               }}
             >
               {item || "全部"}
@@ -745,8 +983,8 @@ export function CapabilityDirectory(props: {
           moreBusy={props.connectorMarketMoreBusy}
           onMore={props.onConnectorMarketMore}
           onBrowseMarket={() => switchScope("market")}
-          onOpen={(slug) => {
-            props.onDetail({ kind: "connector", id: slug });
+          onOpen={(slug, iconIndex) => {
+            props.onDetail({ kind: "connector", id: slug, iconIndex });
             props.onConnectorDetail(slug);
           }}
           onInstall={(slug, version) => {
@@ -766,14 +1004,20 @@ export function CapabilityDirectory(props: {
       {shownRows.length > 0 ? (
         <>
           <div className="cap-list">
-            {visibleRows.map((row) => (
+            {visibleRows.map((row, index) => (
               <article className="cap-card" key={row.id}>
                 <button
                   type="button"
                   className="cap-open"
-                  onClick={() => openDetail(row.kind, row.id)}
+                  onClick={() => openDetail(row.kind, row.id, row.kind === "skill" ? index : undefined)}
                 >
-                  <CatalogGlyph name={row.name} kind={row.kind} />
+                  {row.kind === "expert" ? (
+                    <ExpertAvatar name={row.name} />
+                  ) : row.kind === "skill" ? (
+                    <SkillIcon index={index} />
+                  ) : (
+                    <CatalogGlyph name={row.name} kind={row.kind} />
+                  )}
                   <span className="cap-body">
                     <b>{row.name}</b>
                     <div className="cap-description"><DescriptionMarkdown text={row.description} /></div>
@@ -789,7 +1033,7 @@ export function CapabilityDirectory(props: {
                           {row.status}
                         </span>
                       )}
-                      {row.kind === "skill" && row.status === "已停用" && (
+                      {(row.unavailable || (row.kind === "skill" && row.status === "已停用")) && (
                         <span className="cap-tag">{row.status}</span>
                       )}
                       {row.kind === "connector" && row.status === "不可用" && (
@@ -801,7 +1045,7 @@ export function CapabilityDirectory(props: {
                     </span>
                   </span>
                 </button>
-                <span className="cap-act">
+                {!row.unavailable && <span className="cap-act">
                   {row.kind === "expert" && row.updateAvailable && (
                     <button
                       type="button"
@@ -816,13 +1060,13 @@ export function CapabilityDirectory(props: {
                     row.kind === "expert" ? (
                       <button
                         type="button"
-                        className="cap-done cap-flat"
+                        className="cap-done cap-flat cap-text-action"
                         title={quickActionTitle(row)}
                         aria-label={quickActionTitle(row)}
                         disabled={expertBusy === row.id}
                         onClick={() => quickAction(row)}
                       >
-                        ✓
+                        {quickActionTitle(row)}
                       </button>
                     ) : (
                       <span className="cap-done cap-flat" title={quickActionTitle(row)}>
@@ -832,7 +1076,7 @@ export function CapabilityDirectory(props: {
                   ) : (
                     <button
                       type="button"
-                      className="cap-plus cap-flat"
+                      className={"cap-plus cap-flat" + (row.kind === "expert" ? " cap-text-action" : "")}
                       title={quickActionTitle(row)}
                       aria-label={quickActionTitle(row)}
                       disabled={expertBusy === row.id
@@ -840,10 +1084,10 @@ export function CapabilityDirectory(props: {
                         || Boolean(row.skillMarketItem && props.skillMarketBusy === row.skillMarketItem.slug)}
                       onClick={() => quickAction(row)}
                     >
-                      ＋
+                      {row.kind === "expert" ? quickActionTitle(row) : <MaskIcon icon="composer/composer-add" className="cap-plus-icon" />}
                     </button>
                   )}
-                </span>
+                </span>}
               </article>
             ))}
           </div>
@@ -946,13 +1190,13 @@ export function CapabilityDirectory(props: {
 
       {activeDetail && (
         <div
-          className="drawer-mask"
+          className="drawer-mask drawer-mask-expert"
           onClick={(event) => {
             if (event.target === event.currentTarget) props.onDetail(null);
           }}
         >
           <aside
-            className="cap-drawer expert-drawer"
+            className="cap-drawer expert-drawer expert-detail-modal"
             role="dialog"
             aria-label="能力详情"
           >
@@ -973,6 +1217,7 @@ export function CapabilityDirectory(props: {
                   void props.onConnectorUninstall(activeDetail.id);
                   props.onDetail(null);
                 }}
+                iconIndex={activeDetail.iconIndex}
               />
             )}
             {activeDetail.kind === "expert" && (
@@ -987,10 +1232,10 @@ export function CapabilityDirectory(props: {
                     onUninstall: () => props.onMarketUninstall(activeExpert.id),
                     onShare: () => props.onMarketShare(activeExpert.id),
                   } : undefined}
-                  onPublish={activeExpert.kind === "custom" && !activeMarketItem
-                    ? (version, changelog) => props.onMarketPublish(activeExpert.id, version, changelog)
+                  onExport={activeExpert.kind === "custom"
+                    ? () => props.onExportExpert(activeExpert.id)
                     : undefined}
-                  onError={(cause) => showToast(props.errorText(cause, "发布失败，请重试"), true)}
+                  onError={(cause) => showToast(props.errorText(cause, "导出失败，请重试"), true)}
                   marketInfo={expertMarketInfo ? {
                     installCount: expertMarketInfo.install_count,
                     publisher: expertMarketInfo.publisher_name,
@@ -1027,6 +1272,7 @@ export function CapabilityDirectory(props: {
                 <SkillDetail
                   skill={activeSkill}
                   marketItem={activeSkillMarketItem ?? undefined}
+                  iconIndex={activeDetail.iconIndex}
                   installedVersion={props.skillMarketStatus
                     .find((row) => row.slug === marketSlug)?.version}
                   installed={Boolean(activeSkill?.installed)}
@@ -1066,13 +1312,40 @@ function ExpertHero(props: {
   active: boolean;
   description: string;
   onClose: () => void;
+  expertAvatar?: boolean;
+  avatarKind?: "expert" | "skill" | "connector";
+  avatarIconIndex?: number;
+  action?: ReactNode;
   // 「已安装」默认用琥珀色（与「已聘用」区分）；技能详情传 false，让它与「已聘用」同为绿色。
   installedAmber?: boolean;
 }) {
+  const avatarKind = props.avatarKind ?? (props.expertAvatar ? "expert" : undefined);
   return (
     <section className="expert-hero">
       <div className="expert-hero-top">
-        <h2>{props.name}</h2>
+        <div className="expert-hero-head">
+          {avatarKind === "expert" ? (
+            <ExpertAvatar name={props.name} large />
+          ) : avatarKind === "skill" ? (
+            <SkillIcon index={props.avatarIconIndex ?? 0} large />
+          ) : avatarKind === "connector" ? (
+            <ConnectorIcon index={props.avatarIconIndex ?? 0} large />
+          ) : (
+            <span className="expert-hero-avatar" aria-hidden="true"
+              style={{ background: tint(props.name), color: tintInk(props.name) }}>
+              {props.name.slice(0, 1)}
+            </span>
+          )}
+          <div className="expert-hero-copy">
+            <h2>{props.name}</h2>
+            <div className="expert-lead"><DescriptionMarkdown text={props.description} /></div>
+            <div className="expert-badges">
+              {props.source && <span className="expert-source-pill">{props.source}</span>}
+              {statusPill(props.status, props.active, props.installedAmber !== false && props.status === "已安装")}
+            </div>
+            {props.action && <div className="expert-hero-action">{props.action}</div>}
+          </div>
+        </div>
         <button
           type="button"
           className="expert-close"
@@ -1082,11 +1355,6 @@ function ExpertHero(props: {
           ×
         </button>
       </div>
-      <div className="expert-badges">
-        {props.source && <span className="expert-source-pill">{props.source}</span>}
-        {statusPill(props.status, props.active, props.installedAmber !== false && props.status === "已安装")}
-      </div>
-      <div className="expert-lead"><DescriptionMarkdown text={props.description} /></div>
     </section>
   );
 }
@@ -1109,34 +1377,31 @@ function ExpertPrompts(props: {
   onUse: (sample?: string) => Promise<void>;
   title?: string;
 }) {
+  if (!props.samples.length) return null;
   return (
     <section className="expert-section">
       <h3>{props.title || "专家帮你做"}</h3>
-      {props.samples.length ? (
-        props.samples.map((sample) => (
-          <button
-            type="button"
-            className="expert-prompt"
-            key={sample}
-            onClick={() => props.onUse(sample)}
+      {props.samples.map((sample) => (
+        <button
+          type="button"
+          className="expert-prompt"
+          key={sample}
+          onClick={() => props.onUse(sample)}
+        >
+          <span>{sample}</span>
+          <svg
+            className="expert-prompt-icon"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
           >
-            <span>{sample}</span>
-            <svg
-              className="expert-prompt-icon"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path d="M3.5 5.5h13v9h-6l-3.5 3v-3h-3.5z" strokeLinejoin="round" />
-              <path d="M7 9h6M7 11.5h4" strokeLinecap="round" />
-            </svg>
-          </button>
-        ))
-      ) : (
-        <div className="drawer-note">这个专家还没有示例要求。</div>
-      )}
+            <path d="M3.5 5.5h13v9h-6l-3.5 3v-3h-3.5z" strokeLinejoin="round" />
+            <path d="M7 9h6M7 11.5h4" strokeLinecap="round" />
+          </svg>
+        </button>
+      ))}
     </section>
   );
 }
@@ -1151,7 +1416,7 @@ function ExpertDetail(props: {
     onUninstall: () => Promise<void>;
     onShare: () => Promise<void>;
   };
-  onPublish?: (version: string, changelog: string) => Promise<void>;
+  onExport?: () => Promise<void>;
   onError?: (cause: unknown) => void;
   marketInfo?: {
     installCount: number;
@@ -1164,13 +1429,11 @@ function ExpertDetail(props: {
   onHire: () => Promise<void>;
   onUse: (sample?: string) => Promise<void>;
 }) {
-  const [publishOpen, setPublishOpen] = useState(false);
-  const [publishVersion, setPublishVersion] = useState("1.0.0");
-  const [publishNote, setPublishNote] = useState("");
-  const [publishBusy, setPublishBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   if (!props.expert) return null;
   const expert = props.expert;
   const source = expert.kind === "market" ? "专家市场" : expert.kind === "custom" ? "自定义" : "内置专家";
+  const hasSecondary = Boolean(props.market || props.onExport || props.hired);
   return (
     <>
       <ExpertHero
@@ -1180,7 +1443,19 @@ function ExpertDetail(props: {
         active={props.hired}
         description={expert.description}
         onClose={props.onClose}
+        expertAvatar
+        action={(
+          <button
+            type="button"
+            className="expert-primary-action"
+            disabled={props.pending}
+            onClick={() => void props.onUse()}
+          >
+            {props.pending ? "处理中…" : props.hired ? "发起任务" : "聘用并开工"}
+          </button>
+        )}
       />
+      <ExpertPrompts samples={expert.samples} onUse={props.onUse} />
       <ExpertSpecs
         rows={[
           ["版本", versionText(expert.version)],
@@ -1189,91 +1464,62 @@ function ExpertDetail(props: {
           ["更新时间", dayText(props.marketInfo?.updatedAt)],
         ]}
       />
-      <ExpertPrompts samples={expert.samples} onUse={props.onUse} />
-      <div className="drawer-foot">
-        {props.market?.updateAvailable && (
-          <button
-            type="button"
-            disabled={props.market.pending}
-            onClick={() => void props.market!.onUpdate()}
-          >
-            更新到 v{props.market.latestVersion}
-          </button>
-        )}
-        {props.market && (
-          <>
+      {hasSecondary && (
+        <div className="drawer-foot expert-secondary-actions">
+          {props.market?.updateAvailable && (
             <button
               type="button"
               disabled={props.market.pending}
-              onClick={() => void props.market!.onShare()}
+              onClick={() => void props.market!.onUpdate()}
             >
-              分享码
+              更新到 v{props.market.latestVersion}
             </button>
+          )}
+          {props.market && (
+            <>
+              <button
+                type="button"
+                disabled={props.market.pending}
+                onClick={() => void props.market!.onShare()}
+              >
+                分享码
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                disabled={props.market.pending}
+                onClick={() => void props.market!.onUninstall()}
+              >
+                卸载
+              </button>
+            </>
+          )}
+          {props.onExport && (
             <button
               type="button"
-              className="quiet"
-              disabled={props.market.pending}
-              onClick={() => void props.market!.onUninstall()}
-            >
-              卸载
-            </button>
-          </>
-        )}
-        {props.onPublish && publishOpen && (
-          <div className="publish-form">
-            <label>
-              版本
-              <input
-                value={publishVersion}
-                maxLength={32}
-                placeholder="1.0.0"
-                onChange={(event) => setPublishVersion(event.target.value)}
-              />
-            </label>
-            <label>
-              版本说明
-              <input
-                value={publishNote}
-                maxLength={200}
-                placeholder="本次发布的主要内容"
-                onChange={(event) => setPublishNote(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="primary"
-              disabled={publishBusy}
+              title="导出 .tar.gz 专家包"
+              disabled={props.pending || exportBusy}
               onClick={async () => {
-                setPublishBusy(true);
+                setExportBusy(true);
                 try {
-                  await props.onPublish!(publishVersion.trim(), publishNote.trim());
-                  setPublishOpen(false);
+                  await props.onExport!();
                 } catch (cause) {
                   props.onError?.(cause);
                 } finally {
-                  setPublishBusy(false);
+                  setExportBusy(false);
                 }
               }}
             >
-              提交审核
+              {exportBusy ? "正在导出…" : "导出市场包"}
             </button>
-            <button type="button" className="quiet" onClick={() => setPublishOpen(false)}>取消</button>
-          </div>
-        )}
-        {props.onPublish && !publishOpen && (
-          <button type="button" onClick={() => setPublishOpen(true)}>
-            发布到市场
-          </button>
-        )}
-        {props.hired && (
-          <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onHire()}>
-            解聘
-          </button>
-        )}
-        <button type="button" className="primary" disabled={props.pending} onClick={() => void props.onUse()}>
-          {props.pending ? "处理中…" : props.hired ? "用这个专家开工" : "聘用并开工"}
-        </button>
-      </div>
+          )}
+          {props.hired && (
+            <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onHire()}>
+              解聘
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -1291,34 +1537,32 @@ function MarketExpertDetail(props: {
     <>
       <ExpertHero
         name={item.display_name}
-        source="专家市场"
+        source={item.source === "pool" ? "公共池" : "专家市场"}
         description={item.description}
         status={item.access_kind === "paid" || item.access_kind === "subscription" ? "需授权" : "可安装"}
         active={false}
         onClose={props.onClose}
+        expertAvatar
+        action={(
+          <button
+            type="button"
+            className="expert-primary-action"
+            disabled={props.pending}
+            onClick={() => void props.onInstall()}
+          >
+            {props.pending ? "安装中…" : "安装"}
+          </button>
+        )}
       />
       <ExpertSpecs
         rows={[
           ["版本", versionText(source.latest_version)],
           ["安装量", String(source.install_count)],
           ["发布者", source.publisher_name || "—"],
+          ...(item.source === "pool" ? [["来源学校", item.source_school_name || "—"] as [string, string]] : []),
           ["更新时间", dayText(source.updated_at)],
         ]}
       />
-      <section className="expert-section">
-        <h3>授权说明</h3>
-        <div className="drawer-note">
-          {item.access_kind === "paid" || item.access_kind === "subscription"
-            ? "该专家需要订阅或授权后才能使用；可以先安装，未授权时无法开工。"
-            : "该专家对当前组织开放，安装后即可聘用。"}
-          {" 专家实际使用当前工作台的全局工具。"}
-        </div>
-      </section>
-      <div className="drawer-foot">
-        <button type="button" className="primary" disabled={props.pending} onClick={() => void props.onInstall()}>
-          {props.pending ? "安装中…" : "安装"}
-        </button>
-      </div>
     </>
   );
 }
@@ -1330,6 +1574,7 @@ function ConnectorDetail(props: {
   disabled: boolean;
   busy: boolean;
   oauthBusy: boolean;
+  iconIndex?: number;
   onClose: () => void;
   onInstall: (version: string) => void;
   onConnect: (authType: ConnectorPluginInfo["authType"]) => void;
@@ -1354,7 +1599,6 @@ function ConnectorDetail(props: {
   const installed = Boolean(plugin);
   const name = plugin?.displayName || item?.display_name || item?.name || "连接器";
   const description = plugin?.description || item?.description || "";
-  const category = plugin?.category || item?.category || "—";
   const version = plugin?.version || item?.latest_version || "";
   const status = plugin?.status || (props.disabled ? "已停用" : "未安装");
   const publisher = item?.publisher_name || "—";
@@ -1363,24 +1607,31 @@ function ConnectorDetail(props: {
   const authType = plugin?.authType;
   const connected = status === "已连接";
   const enabled = plugin?.enabled ?? false;
+  const canConnect = Boolean(installed && !props.disabled && authType && authType !== "none" && status !== "已停用");
+  const primaryAction = !installed && !props.disabled ? (
+    <button type="button" className="expert-primary-action" disabled={props.busy || !version}
+      onClick={() => props.onInstall(version)}>
+      {props.busy ? "安装中…" : "安装"}
+    </button>
+  ) : canConnect && !connected ? (
+    <button type="button" className="expert-primary-action" disabled={Boolean(props.busy || props.oauthBusy)}
+      onClick={() => props.onConnect(authType!)}>
+      {props.oauthBusy ? "授权中…" : "连接"}
+    </button>
+  ) : undefined;
+  const hasSecondary = Boolean((canConnect && connected) || installed);
   return (
     <>
       <ExpertHero
         name={name}
-        source={plugin?.source === "local" ? "本地创建" : "连接器市场"}
+        source={plugin?.source === "local" ? "本地创建" : item?.source === "pool" ? "公共池" : "连接器市场"}
         status={status}
         active={connected}
         description={description}
         onClose={props.onClose}
-      />
-      <ExpertSpecs
-        rows={[
-          ["分类", category],
-          ["版本", versionText(version)],
-          ["连接状态", status],
-          ["发布者", publisher],
-          ["发布时间", dayText(published)],
-        ]}
+        avatarKind="connector"
+        avatarIconIndex={props.iconIndex}
+        action={primaryAction}
       />
       {props.disabled && !installed && (
         <section className="expert-section">
@@ -1388,32 +1639,36 @@ function ConnectorDetail(props: {
           <div className="drawer-note">该连接器已被管理员停用，暂不可安装或使用。</div>
         </section>
       )}
-      <div className="drawer-foot">
-        {!installed && !props.disabled && (
-          <button type="button" className="primary" disabled={props.busy || !version}
-            onClick={() => props.onInstall(version)}>
-            {props.busy ? "安装中…" : "安装"}
-          </button>
-        )}
-        {installed && !props.disabled && authType && authType !== "none" && status !== "已停用" && (
-          <button type="button" disabled={props.busy || props.oauthBusy}
-            onClick={() => connected ? props.onDisconnect() : props.onConnect(authType)}>
-            {props.oauthBusy ? "授权中…" : connected ? "断开" : "连接"}
-          </button>
-        )}
-        {installed && !props.disabled && (
-          <button type="button" disabled={props.busy || props.oauthBusy}
-            onClick={() => props.onEnable(!enabled)}>
-            {enabled ? "停用" : "启用"}
-          </button>
-        )}
-        {installed && (
-          <button type="button" className="quiet" disabled={props.busy || props.oauthBusy}
-            onClick={props.onUninstall}>
-            卸载
-          </button>
-        )}
-      </div>
+      <ExpertSpecs
+        rows={[
+          ["版本", versionText(version)],
+          ["连接状态", status],
+          ["发布者", publisher],
+          ["发布时间", dayText(published)],
+        ]}
+      />
+      {hasSecondary && (
+        <div className="drawer-foot">
+          {canConnect && connected && (
+            <button type="button" disabled={Boolean(props.busy || props.oauthBusy)}
+              onClick={props.onDisconnect}>
+              {props.oauthBusy ? "授权中…" : "断开"}
+            </button>
+          )}
+          {installed && !props.disabled && (
+            <button type="button" disabled={Boolean(props.busy || props.oauthBusy)}
+              onClick={() => props.onEnable(!enabled)}>
+              {enabled ? "停用" : "启用"}
+            </button>
+          )}
+          {installed && (
+            <button type="button" className="quiet" disabled={Boolean(props.busy || props.oauthBusy)}
+              onClick={props.onUninstall}>
+              卸载
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -1425,6 +1680,7 @@ function SkillDetail(props: {
   installed: boolean;
   disabled: boolean;
   pending: boolean;
+  iconIndex?: number;
   onClose: () => void;
   onUse: (sample?: string) => void;
   onPackage: (action: "export" | "export-market" | "install" | "disable" | "enable" | "uninstall") => Promise<boolean>;
@@ -1439,10 +1695,15 @@ function SkillDetail(props: {
   // 这类技能的安装/卸载必须走市场流程，不能当本地技能包做停用/导出。
   const marketSkill = Boolean(marketItem) || skill?.source === "market";
   const source = marketSkill
-    ? "技能市场"
+    ? marketItem?.source === "pool" ? "公共池" : "技能市场"
     : skill?.source === "user"
       ? "自定义技能"
       : "内置技能";
+  const canInstall = Boolean(marketItem && !installed);
+  const hasSecondary = Boolean(
+    (marketSkill && props.installedVersion) ||
+    (!marketSkill && skill?.packageId),
+  );
   return (
     <>
       <ExpertHero
@@ -1453,14 +1714,13 @@ function SkillDetail(props: {
         installedAmber={false}
         description={skill?.description || marketItem!.description}
         onClose={props.onClose}
-      />
-      <ExpertSpecs
-        rows={[
-          ["版本", versionText(marketItem?.latest_version || skill?.version)],
-          ["安装量", marketItem ? String(marketItem.install_count) : "—"],
-          ["发布者", marketItem?.publisher_name || "—"],
-          ["更新时间", dayText(marketItem?.updated_at)],
-        ]}
+        avatarKind="skill"
+        avatarIconIndex={props.iconIndex}
+        action={canInstall ? (
+          <button type="button" className="expert-primary-action" disabled={props.pending} onClick={() => void props.onMarketInstall()}>
+            {props.pending ? "安装中…" : "安装"}
+          </button>
+        ) : undefined}
       />
       {!!skill?.samples?.length && (
         <ExpertPrompts
@@ -1469,33 +1729,39 @@ function SkillDetail(props: {
           onUse={async (sample) => props.onUse(sample)}
         />
       )}
-      <div className="drawer-foot">
-        {marketItem && !installed && (
-          <button type="button" className="primary" disabled={props.pending} onClick={() => void props.onMarketInstall()}>
-        {props.pending ? "安装中…" : "安装"}
-      </button>
-    )}
-    {/* 市场技能（含本地已安装的）：安装/卸载走市场流程，不出本地技能包按钮 */}
-    {marketSkill && props.installedVersion && (
-      <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onMarketUninstall()}>
-        卸载
-      </button>
-    )}
-    {/* 本地技能包（自建/导入）才有停用/启用/导出/本地卸载 */}
-    {!marketSkill && skill?.packageId && (
-      <>
-        <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export")}>导出技能包</button>
-        <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export-market")}>导出市场 ZIP</button>
-        {props.installed && (
-          <button type="button" disabled={props.pending} onClick={() => void props.onPackage("disable")}>停用技能</button>
-        )}
-        {props.disabled && (
-          <button type="button" disabled={props.pending} onClick={() => void props.onPackage("enable")}>重新启用</button>
-        )}
-        <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onPackage("uninstall")}>卸载技能</button>
-      </>
-    )}
-  </div>
-</>
-);
+      <ExpertSpecs
+        rows={[
+          ["版本", versionText(marketItem?.latest_version || skill?.version)],
+          ["安装量", marketItem ? String(marketItem.install_count) : "—"],
+          ["发布者", marketItem?.publisher_name || "—"],
+          ...(marketItem?.source === "pool" ? [["来源学校", marketItem.source_school_name || "—"] as [string, string]] : []),
+          ["更新时间", dayText(marketItem?.updated_at)],
+        ]}
+      />
+      {hasSecondary && (
+        <div className="drawer-foot">
+          {/* 市场技能（含本地已安装的）：安装/卸载走市场流程，不出本地技能包按钮 */}
+          {marketSkill && props.installedVersion && (
+            <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onMarketUninstall()}>
+              卸载
+            </button>
+          )}
+          {/* 本地技能包（自建/导入）才有停用/启用/导出/本地卸载 */}
+          {!marketSkill && skill?.packageId && (
+            <>
+              <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export")}>导出技能包</button>
+              <button type="button" disabled={props.pending} onClick={() => void props.onPackage("export-market")}>导出市场 ZIP</button>
+              {props.installed && (
+                <button type="button" disabled={props.pending} onClick={() => void props.onPackage("disable")}>停用技能</button>
+              )}
+              {props.disabled && (
+                <button type="button" disabled={props.pending} onClick={() => void props.onPackage("enable")}>重新启用</button>
+              )}
+              <button type="button" className="quiet" disabled={props.pending} onClick={() => void props.onPackage("uninstall")}>卸载技能</button>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
 }

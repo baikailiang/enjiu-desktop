@@ -1,6 +1,6 @@
 {
   "name": "steplume-desktop",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "main": "build/main.js",
@@ -9,13 +9,14 @@
   "scripts": {
     "build": "tsc --noEmit && node scripts/build.mjs",
     "memorycore:prepare": "node scripts/prepare-memorycore.mjs",
-    "start": "npm run memorycore:prepare && npm run build && electron .",
+    "start": "npm run memorycore:prepare && npm run build && node scripts/start.mjs",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "probe": "tsx scripts/probe.ts",
     "mock": "tsx scripts/mock-site.ts",
     "dist:win": "npm run build && node scripts/package.mjs",
     "release:win": "node scripts/release.mjs",
     "verify:release": "node scripts/verify-release.mjs",
+    "perf:report": "node scripts/performance-report.mjs",
     "typecheck": "tsc --noEmit",
     "dev": "node scripts/dev.mjs",
     "smoke": "node scripts/smoke.mjs",
@@ -70,8 +71,10 @@
     "react-dom": "19.2.0",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
+    "remark-parse": "^11.0.0",
     "sharp": "0.35.5",
-    "tar": "6.2.1"
+    "tar": "6.2.1",
+    "unified": "^11.0.5"
   },
   "devDependencies": {
     "@fontsource/noto-sans-sc": "5.3.1",

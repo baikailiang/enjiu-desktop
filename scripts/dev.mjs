@@ -5,7 +5,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { builds, copyStatic, prepareFileViewerAssets } from "./build-config.mjs";
+import { ensureProtocolLauncher } from "./protocol-launcher.mjs";
 
+ensureProtocolLauncher();
 const require = createRequire(import.meta.url);
 const electron = require("electron");
 const restartNames = new Set(["main", "preload", "web-prompt-preload", "tools"]);

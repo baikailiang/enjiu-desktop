@@ -1,0 +1,122 @@
+/* 仅供新旧样式对照。合入时放在桌面端侧栏现有规则之后，不要让构建依赖 deliverables。 */
+@media (width > 760px) {
+  :where(.app-body:not(.sidebar-collapsed, .settings-mode) > .shell-sidebar) {
+    /* 保留 shell 的 9px gap，主导航下方只在紧接历史区时收起额外外边距。 */
+    & > .primary-nav:has(+ .sidebar-history) {
+      margin-bottom: 0;
+    }
+
+    & > .sidebar-history {
+      /* 默认侧栏内边距 14px，历史区左右各扩 2px，文字内收 10px。 */
+      margin-inline: -2px;
+      --history-inset: 10px;
+      --history-font: "Microsoft YaHei", "Segoe UI", sans-serif;
+
+      & :is(.recent-head, .groups-toggle, .sidebar-task-copy > b,
+            .sidebar-task-time, .recent-more, .recent-more-count, .group-name) {
+        font-family: var(--history-font);
+        letter-spacing: 0;
+      }
+      & :is(.recent-head, .groups-heading, .groups-toggle) {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 400;
+        letter-spacing: 0;
+      }
+      & .recent-head {
+        padding: 4px var(--history-inset) 10px;
+      }
+      /* 保留 22px 新建分组按钮。16px 文字行盒与它垂直居中。 */
+      & .groups-heading {
+        padding: 13px var(--history-inset) 7px;
+      }
+      & .groups-toggle {
+        min-height: 20px;
+      }
+      & .recent-list {
+        gap: 2px;
+      }
+      & .sidebar-session-row > .sidebar-task,
+      & .group-row > .group-label {
+        min-height: 32px;
+        padding-block: 0;
+        padding-left: var(--history-inset);
+        padding-right: 32px;
+      }
+      /* 补偿历史区右侧多出的 2px，维持原更多按钮的位置和空间。 */
+      & :is(.sidebar-session-more, .group-more) {
+        right: 6px;
+      }
+      & .sidebar-task-copy > b {
+        font-weight: 400;
+        font-size: 13px;
+        line-height: 32px;
+      }
+      & .recent-list .sidebar-task-time {
+        flex: none;
+        font-size: 11px;
+        line-height: 32px;
+        font-weight: 400;
+      }
+      & .recent-more {
+        min-height: 32px;
+        padding: 0 var(--history-inset);
+        gap: 0;
+        font-size: 13px;
+        line-height: 32px;
+        font-weight: 400;
+      }
+      & .recent-more-count {
+        background: transparent;
+        padding: 0;
+        font-size: inherit;
+        line-height: inherit;
+        color: inherit;
+      }
+      & .recent-more-count::before { content: "（"; }
+      & .recent-more-count::after { content: "）"; }
+
+      & :is(.groups-list, .group-branch, .group-children) {
+        gap: 0;
+      }
+      & .group-label {
+        gap: 10px;
+      }
+      & .group-label > svg:first-child {
+        width: 16px;
+        height: 16px;
+      }
+      & .group-name {
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 32px;
+      }
+      & .group-children {
+        margin-left: 26px;
+        border-left: 0;
+      }
+      & .group-children .sidebar-task-copy > b {
+        font-size: 12px;
+      }
+      /* 选中态沿用组件的 current，保留批量选择和键盘焦点。 */
+      & .sidebar-task.current .sidebar-task-copy > b {
+        font-weight: 700;
+      }
+    }
+  }
+
+  /* 浅色专用。深色沿用项目原有配色及状态色。 */
+  html:not([data-theme="dark"]) :where(.app-body:not(.sidebar-collapsed, .settings-mode) > .shell-sidebar) > .sidebar-history {
+    & .recent-head,
+    & .groups-heading,
+    & .recent-list .sidebar-task-time { color: #888; }
+    & .recent-list .sidebar-task-copy > b { color: #333; }
+    & .recent-more:not(:hover) { color: #222; }
+    & .group-label,
+    & .group-children .sidebar-task-copy > b { color: #26332b; }
+    & .sidebar-task:not(.current):hover,
+    & .group-label:hover { background-color: #f5f5f5; }
+    & .sidebar-task.current,
+    & .sidebar-task.current:hover { background-color: #e5e5e5; }
+  }
+}

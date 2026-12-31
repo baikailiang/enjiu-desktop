@@ -86,7 +86,7 @@ test("一句话创建通过模型识别时间和能力，确认之前不保存",
 
     const review = page.getByRole("dialog", { name: "确认识别的定时计划" });
     await expect(review).toBeVisible({ timeout: 55_000 });
-    await expect(review.getByLabel("重复")).toHaveValue("monthly");
+    await expect(review.getByLabel("重复")).toHaveText("每月");
     await expect(review.getByLabel("时间", { exact: true })).toHaveValue("09:30");
     await expect(review.getByLabel("每月执行日")).toHaveValue("31");
     await expect(review.getByRole("button", { name: "采购稽核专员", exact: true })).toBeVisible();

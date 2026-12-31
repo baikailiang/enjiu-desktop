@@ -97,8 +97,8 @@ test("试运行在原回合接收选项、文字和补充文件，结束后可�
     await page.getByRole("button", { name: "新建聊天", exact: true }).click();
     await page.getByRole("button", { name: "新建任务", exact: true }).click();
     await expect(page.locator(".entry .task-approval-trigger")).toHaveText("每次询问");
-    await page.getByRole("button", { name: "待处理 · 1 项", exact: true }).click();
-    await page.getByRole("dialog", { name: "待处理事项" }).getByRole("button", { name: /用测试材料试运行这个专家/ }).click();
+    await page.getByRole("button", { name: "消息中心 · 1 项待处理", exact: true }).click();
+    await page.getByRole("region", { name: "消息中心" }).getByRole("button", { name: "去处理", exact: true }).click();
     await expect(page.locator(".session .session-bar b")).toHaveText(title);
     await expect(page.locator(".session .task-approval-trigger")).toHaveText("完全访问");
     await first.getByRole("radio", { name: "工作日" }).check();

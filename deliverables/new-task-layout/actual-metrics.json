@@ -1,0 +1,123 @@
+{
+  "desktop": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "art": [
+      120,
+      160,
+      39,
+      124,
+      36
+    ],
+    "card": [
+      332,
+      790,
+      184,
+      20
+    ],
+    "whiteHeight": 144,
+    "chipHeights": [
+      31,
+      31,
+      31
+    ],
+    "examples": [
+      50,
+      79,
+      12,
+      12
+    ],
+    "whitespace": [
+      208,
+      188
+    ]
+  },
+  "responsive": [
+    {
+      "name": "actual-1220.png",
+      "collapsed": false,
+      "viewport": [
+        1220,
+        820
+      ],
+      "sidebarWidth": 256,
+      "overlap": false,
+      "scrollWidth": 934,
+      "clientWidth": 934,
+      "scrollHeight": 780,
+      "clientHeight": 780,
+      "artWidth": 120,
+      "artRight": 39,
+      "artRise": 124,
+      "categoryRows": 1,
+      "coreTop": 128,
+      "coreBottom": 148,
+      "firstSampleGap": 79
+    },
+    {
+      "name": "actual-1024.png",
+      "collapsed": false,
+      "viewport": [
+        1024,
+        768
+      ],
+      "sidebarWidth": 224,
+      "overlap": false,
+      "scrollWidth": 770,
+      "clientWidth": 770,
+      "scrollHeight": 728,
+      "clientHeight": 728,
+      "artWidth": 120,
+      "artRight": 39,
+      "artRise": 124,
+      "categoryRows": 1,
+      "coreTop": 102,
+      "coreBottom": 122,
+      "firstSampleGap": 79
+    },
+    {
+      "name": "actual-800.png",
+      "collapsed": false,
+      "viewport": [
+        800,
+        560
+      ],
+      "sidebarWidth": 224,
+      "overlap": false,
+      "scrollWidth": 546,
+      "clientWidth": 546,
+      "scrollHeight": 520,
+      "clientHeight": 520,
+      "artWidth": 90,
+      "artRight": 12,
+      "artRise": 93,
+      "categoryRows": 2,
+      "coreTop": 24,
+      "coreBottom": 24,
+      "firstSampleGap": 53
+    },
+    {
+      "name": "actual-800-collapsed.png",
+      "collapsed": true,
+      "viewport": [
+        800,
+        560
+      ],
+      "sidebarWidth": 64,
+      "overlap": false,
+      "scrollWidth": 706,
+      "clientWidth": 706,
+      "scrollHeight": 520,
+      "clientHeight": 520,
+      "artWidth": 90,
+      "artRight": 12,
+      "artRise": 93,
+      "categoryRows": 1,
+      "coreTop": 44.5,
+      "coreBottom": 44.5,
+      "firstSampleGap": 53
+    }
+  ]
+}

@@ -116,7 +116,7 @@ test("普通对话完成批量整理、历史查找、Word 修订、PDF 转换�
     await composer.fill(task);
     await composer.press("Enter");
 
-    const approval = page.locator('.task-card[data-awaiting="true"]');
+    const approval = page.locator('.interaction-panel[data-awaiting="true"]');
     const readRun = () => page.evaluate(async task => {
       const state = await window.desk.state();
       const run = state.runs.find(item => item.prompt === task);

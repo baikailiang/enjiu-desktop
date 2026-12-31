@@ -36,6 +36,13 @@ function folderPaths(item: Artifact, run?: ScheduleArtifactRun): Folder[][] {
   return [primary, [workspace, ...schedulePath({ ref: workspace.ref + "/scheduled", name: scheduled.name }, run)]];
 }
 
+export function artifactDisplayName(title: string, format: string | undefined) {
+  const base = String(title || "").trim();
+  const ext = String(format || "").trim().replace(/^\./, "");
+  if (!base || !ext) return base;
+  return base.toLowerCase().endsWith("." + ext.toLowerCase()) ? base : base + "." + ext;
+}
+
 export function listLocalArtifacts(
   items: Artifact[],
   scheduleRuns: ReadonlyMap<string, ScheduleArtifactRun | null>,
@@ -111,7 +118,7 @@ export function listLocalArtifacts(
       .join(" ").toLowerCase().includes(keyword)) continue;
     const ref = artifactRef(artifact.id);
     entries.push({
-      ref, source: "artifact", kind: "artifact", name: artifact.title, detail, parent,
+      ref, source: "artifact", kind: "artifact", name: artifactDisplayName(artifact.title, artifact.format), detail, parent,
       session: artifact.session, size: file.size, favorite: isFavorite(ref), opened: 0, updated: timestamp,
       artifactFormat: artifact.format, artifactState: artifact.state,
     });

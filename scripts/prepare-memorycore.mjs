@@ -12,7 +12,7 @@ const repo = fileURLToPath(new URL("../", import.meta.url));
 const dependencies = join(repo, "scripts", "memorycore");
 export const memoryCoreDirectory = join(repo, ".memorycore-runtime");
 export const memoryCoreCommit = "b388ad7da4080b0edf1ea26276b0b3727b0ead49";
-const integration = 2;
+const integration = 3;
 const marker = { commit: memoryCoreCommit, integration, platform: process.platform, arch: process.arch };
 
 async function ready() {
@@ -73,6 +73,35 @@ export async function finalizeMemoryCore(directory) {
       throw Error("MemoryCore 写入接口已变化，请重新验证跨会话更正");
     await writeFile(writer, (source.slice(0, oldStart) + source.slice(oldEnd)).replace(upsert, deleteAfterUpsert));
   }
+  await change("../../adapters/standalone/llm-runner.ts",
+    "const TAG = \"[memory-tdai] [standalone-runner]\";",
+    `const TAG = "[memory-tdai] [standalone-runner]";
+
+function desktopUsage(model: string, usage: unknown, outcome: "completed" | "failed") {
+  if (process.connected) process.send?.({ type: "steplume.memory.usage", model, usage, outcome }, () => {});
+}`);
+  await change("../../adapters/standalone/llm-runner.ts",
+    "      const callParams = {\n        model: provider.chat(this.model),",
+    `      const callParams = {
+        model: provider.chat(this.model),
+        onStepFinish: ({ usage, finishReason }: {
+          usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number;
+            inputTokenDetails?: { noCacheTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } };
+          finishReason: string;
+        }) => {
+          const read = usage.inputTokenDetails?.cacheReadTokens ?? 0;
+          const write = usage.inputTokenDetails?.cacheWriteTokens ?? 0;
+          desktopUsage(this.model, {
+            inputTokens: usage.inputTokenDetails?.noCacheTokens ??
+              (usage.inputTokens === undefined ? undefined : Math.max(0, usage.inputTokens - read - write)),
+            outputTokens: usage.outputTokens, totalTokens: usage.totalTokens,
+            cacheReadTokens: read, cacheWriteTokens: write,
+          }, finishReason === "error" ? "failed" : "completed");
+        },`);
+  await change("../../adapters/standalone/llm-runner.ts",
+    "      if (APICallError.isInstance(err)) {",
+    `      if (APICallError.isInstance(err)) {
+        desktopUsage(this.model, undefined, "failed");`);
   await writeFile(join(directory, "runtime.json"), JSON.stringify(marker));
 }
 
